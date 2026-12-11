@@ -3,6 +3,8 @@ name: Build Windows Installer (v0)
 on:
   workflow_dispatch:
   push:
+    branches: [main, "fix/*", "feat/*"]
+  pull_request:
     branches: [main]
 
 jobs:
@@ -17,10 +19,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Instalar dependências
         run: npm ci
-      - name: Compilar frontend e testes unitários
+      - name: Compilar frontend e rodar testes Rust (inclui testes #[cfg(windows)] DPAPI e Zone.Identifier)
         run: |
           npm run build
-          cargo test --manifest-path src-tauri/Cargo.toml --lib
+          cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
       - name: Gerar instaladores .msi e .exe (Tauri 2)
         run: npm run tauri build
       - name: Publicar instaladores como artefato
