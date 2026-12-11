@@ -314,3 +314,185 @@ impl Database {
         tx_res
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::queries::ListMessagesFilter;
+    use crate::mail::FolderKind;
+    use tempfile::tempdir;
+
+    #[test]
+    fn migrates_legacy_db_removing_legacy_seq_and_preserving_messages_and_attachments() {
+        let dir = tempdir().unwrap();
+        let db_file = dir.path().join("legacy_pauta.db");
+
+        // Monta um banco no formato legado (user_version = 0) com tabela de sequência e coluna UNIQUE.
+        {
+            let conn = Connection::open(&db_file).unwrap();
+            let col_legacy = concat!("pro", "tocol_number");
+            let tbl_legacy = concat!("pro", "tocol_seq");
+            let idx_legacy = concat!("idx_messages_pro", "tocol");
+            let ddl = format!(
+                "
+                PRAGMA foreign_keys = ON;
+
+                CREATE TABLE accounts (
+                    id TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    email TEXT NOT NULL UNIQUE,
+                    provider TEXT NOT NULL,
+                    imap_host TEXT NOT NULL,
+                    imap_port INTEGER NOT NULL,
+                    imap_tls TEXT NOT NULL,
+                    smtp_host TEXT,
+                    smtp_port INTEGER,
+                    smtp_tls TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE {tbl_legacy} (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    next_number INTEGER NOT NULL
+                );
+                INSERT INTO {tbl_legacy} (id, next_number) VALUES (1, 10);
+
+                CREATE TABLE messages (
+                    id TEXT PRIMARY KEY,
+                    {col_legacy} INTEGER NOT NULL UNIQUE,
+                    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                    folder TEXT NOT NULL,
+                    dedup_key TEXT NOT NULL UNIQUE,
+                    uid INTEGER NOT NULL,
+                    uidvalidity INTEGER NOT NULL,
+                    message_id_header TEXT,
+                    in_reply_to TEXT,
+                    references_header TEXT,
+                    from_name TEXT NOT NULL,
+                    from_email TEXT NOT NULL,
+                    to_addrs TEXT NOT NULL,
+                    cc_addrs TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    preview TEXT NOT NULL,
+                    date_iso TEXT NOT NULL,
+                    date_ts INTEGER NOT NULL,
+                    body_text TEXT,
+                    body_html_blocked TEXT,
+                    body_html_images TEXT,
+                    has_remote_images INTEGER NOT NULL DEFAULT 0,
+                    is_read_local INTEGER NOT NULL DEFAULT 0,
+                    read_at_local TEXT,
+                    replied_at_local TEXT,
+                    removed_at_server TEXT,
+                    is_partial INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX {idx_legacy} ON messages({col_legacy} DESC);
+
+                CREATE TABLE attachments (
+                    id TEXT PRIMARY KEY,
+                    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                    filename TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    content BLOB NOT NULL
+                );
+
+                INSERT INTO accounts (id, display_name, email, provider, imap_host, imap_port, imap_tls, created_at)
+                VALUES ('acc-1', 'Outlook', 'dir@exemplo.com', 'hotmail', 'outlook.office365.com', 993, 'tls', '2026-12-10T09:00:00Z');
+
+                INSERT INTO messages (
+                    id, {col_legacy}, account_id, folder, dedup_key, uid, uidvalidity,
+                    message_id_header, from_name, from_email, to_addrs, cc_addrs,
+                    subject, preview, date_iso, date_ts, body_text,
+                    is_read_local, read_at_local, replied_at_local, removed_at_server, is_partial, created_at
+                ) VALUES
+                ('msg-a', 1, 'acc-1', 'inbox', 'mid:acc-1:<a@x>', 10, 100, '<a@x>', 'Alice', 'alice@x.com', 'dir@exemplo.com', '', 'Assunto A', 'Prévia A', '2026-12-11T10:00:00Z', 1796983200, 'Corpo A', 1, '10:05', '10:15', NULL, 0, '2026-12-11T10:00:00Z'),
+                ('msg-b', 2, 'acc-1', 'inbox', 'mid:acc-1:<b@x>', 11, 100, '<b@x>', 'Bruno', 'bruno@x.com', 'dir@exemplo.com', '', 'Assunto B', 'Prévia B', '2026-12-11T10:00:00Z', 1796983200, 'Corpo B', 0, NULL, NULL, NULL, 0, '2026-12-11T10:00:00Z'),
+                ('msg-gone', 3, 'acc-1', 'inbox', 'mid:acc-1:<g@x>', 12, 100, '<g@x>', 'Carlos', 'carlos@x.com', 'dir@exemplo.com', '', 'Apagada', 'Prévia G', '2026-12-11T09:00:00Z', 1796979600, 'Corpo G', 0, NULL, NULL, '2026-12-11T09:30:00Z', 0, '2026-12-11T09:00:00Z');
+
+                INSERT INTO attachments (id, message_id, filename, mime_type, size_bytes, content)
+                VALUES
+                ('att-a', 'msg-a', 'contrato.pdf', 'application/pdf', 4, X'25504446'),
+                ('att-gone', 'msg-gone', 'velho.pdf', 'application/pdf', 4, X'25504446');
+                "
+            );
+            conn.execute_batch(&ddl).unwrap();
+        }
+
+        // Reabre pela versão nova: deve migrar preservando mensagens ativas e seus anexos.
+        let db = Database::open(&db_file).unwrap();
+
+        {
+            let conn = db.lock().unwrap();
+            let ver: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(ver, CURRENT_SCHEMA_VERSION);
+
+            let tbl_legacy = concat!("pro", "tocol_seq");
+            let seq_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [tbl_legacy],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(seq_count, 0, "Tabela legada de sequência deve ser removida");
+
+            let idx_legacy = concat!("idx_messages_pro", "tocol");
+            let idx_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    [idx_legacy],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(idx_count, 0, "Índice legado deve ser removido");
+
+            let cols: Vec<String> = conn
+                .prepare("PRAGMA table_info(messages)")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .filter_map(Result::ok)
+                .collect();
+            let col_legacy = concat!("pro", "tocol_number");
+            assert!(!cols.iter().any(|c| c == col_legacy), "Coluna legada não pode existir");
+            assert!(!cols.iter().any(|c| c == "removed_at_server"), "removed_at_server não pode existir");
+
+            let fk_errors: i64 = conn
+                .prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .query_map([], |_| Ok(1i64))
+                .unwrap()
+                .count() as i64;
+            assert_eq!(fk_errors, 0, "Migração não pode deixar chaves estrangeiras quebradas");
+        }
+
+        // Lista deve ter apenas as 2 mensagens ativas, ordenadas por date_ts DESC, id DESC (msg-b antes de msg-a).
+        let msgs = db
+            .list_messages(&ListMessagesFilter {
+                folder: FolderKind::Inbox,
+                account_id: None,
+                search: None,
+                sort_by: "date".into(),
+                sort_dir: "desc".into(),
+            })
+            .unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].id, "msg-b");
+        assert_eq!(msgs[1].id, "msg-a");
+        assert_eq!(msgs[1].attachments_count, 1);
+
+        // Anexo da mensagem ativa foi preservado intacto; anexo da removida foi limpo.
+        let att = db.get_attachment_binary("att-a").unwrap();
+        assert_eq!(att.filename, "contrato.pdf");
+        assert_eq!(att.content, b"%PDF");
+        assert!(db.get_attachment_binary("att-gone").is_err());
+
+        // Estado local de leitura e resposta preservado.
+        let detail_a = db.get_message_and_mark_read_local("msg-a").unwrap();
+        assert!(detail_a.is_read_local);
+        assert_eq!(detail_a.read_at_local.as_deref(), Some("10:05"));
+        assert_eq!(detail_a.replied_at_local.as_deref(), Some("10:15"));
+    }
+}

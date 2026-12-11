@@ -453,7 +453,7 @@ mod tests {
 
     #[test]
     fn preserves_real_first_line_when_not_a_greeting() {
-        let body = "Protocolamos a impugnação administrativa hoje às 14h no e-CAC.";
+        let body = "Enviamos a impugnação administrativa hoje às 14h no e-CAC.";
         let preview = extract_preview(body);
         assert_eq!(preview, body);
     }

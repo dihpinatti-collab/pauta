@@ -121,7 +121,7 @@ fn imap_search_seen_raw(host: &str, port: u16, user: &str, pass: &str) -> Vec<u3
 
 #[tokio::test]
 #[ignore = "Requer container Docker GreenMail ativo (docker/docker-compose.test.yml)"]
-async fn greenmail_sync_preserves_server_unseen_state_and_protocol_numbers() {
+async fn greenmail_sync_preserves_server_unseen_state_and_dedup() {
     let host = std::env::var("GREENMAIL_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let imap_port: u16 = std::env::var("GREENMAIL_IMAP_PORT")
         .ok()
@@ -359,7 +359,7 @@ fn imap_delete_by_subject_raw(host: &str, port: u16, user: &str, pass: &str, sub
 
 #[tokio::test]
 #[ignore = "Requer container Docker GreenMail ativo (docker/docker-compose.test.yml)"]
-async fn greenmail_deleted_message_disappears_without_reusing_protocol_number() {
+async fn greenmail_deleted_message_and_attachments_disappear_on_next_sync() {
     let host = std::env::var("GREENMAIL_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let imap_port: u16 = std::env::var("GREENMAIL_IMAP_PORT")
         .ok()
@@ -375,15 +375,26 @@ async fn greenmail_deleted_message_disappears_without_reusing_protocol_number() 
     let keep_token = format!("KEEP-{batch}");
     let next_token = format!("NEXT-{batch}");
 
-    smtp_send_raw(
-        &host,
-        smtp_port,
-        "a@cliente.com.br",
-        "diretor@pauta.local",
-        &format!(
-            "From: A <a@cliente.com.br>\r\nTo: diretor@pauta.local\r\nSubject: {del_token}\r\nMessage-ID: <{del_token}@cliente.com.br>\r\nDate: Fri, 11 Dec 2026 12:00:00 -0300\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPrimeira mensagem para excluir no servidor."
-        ),
+    // Primeira mensagem leva anexo PDF para validar que a remoção no servidor apaga mensagem e anexo do cache local.
+    let del_raw = format!(
+        "From: A <a@cliente.com.br>\r\n\
+         To: diretor@pauta.local\r\n\
+         Subject: {del_token}\r\n\
+         Message-ID: <{del_token}@cliente.com.br>\r\n\
+         Date: Fri, 11 Dec 2026 12:00:00 -0300\r\n\
+         MIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"bnd-del\"\r\n\r\n\
+         --bnd-del\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\n\
+         Primeira mensagem com anexo para excluir no servidor.\r\n\
+         --bnd-del\r\n\
+         Content-Type: application/pdf; name=\"comprovante.pdf\"\r\n\
+         Content-Disposition: attachment; filename=\"comprovante.pdf\"\r\n\
+         Content-Transfer-Encoding: base64\r\n\r\n\
+         JVBERi0xLjQ=\r\n\
+         --bnd-del--\r\n"
     );
+    smtp_send_raw(&host, smtp_port, "a@cliente.com.br", "diretor@pauta.local", &del_raw);
     smtp_send_raw(
         &host,
         smtp_port,
@@ -426,6 +437,12 @@ async fn greenmail_deleted_message_disappears_without_reusing_protocol_number() 
         .unwrap();
     assert_eq!(before.len(), 2);
 
+    let del_summary = before.iter().find(|m| m.subject == del_token).unwrap();
+    assert_eq!(del_summary.attachments_count, 1, "Mensagem a remover deve ter 1 anexo no cache");
+    let del_detail = db.get_message_and_mark_read_local(&del_summary.id).unwrap();
+    let del_att_id = del_detail.attachments[0].id.clone();
+    assert!(db.get_attachment_binary(&del_att_id).is_ok());
+
     // Apaga a primeira mensagem no servidor (webmail) e sincroniza novamente.
     imap_delete_by_subject_raw(&host, imap_port, "diretor@pauta.local", "senha123", &del_token);
     sync_account_readonly(&acc, ImapAuth::Password("senha123".into()), &db)
@@ -443,6 +460,10 @@ async fn greenmail_deleted_message_disappears_without_reusing_protocol_number() 
         .unwrap();
     assert_eq!(after_del.len(), 1, "Mensagem apagada no servidor deve sumir da lista");
     assert_eq!(after_del[0].subject, keep_token);
+    assert!(
+        db.get_attachment_binary(&del_att_id).is_err(),
+        "Anexo da mensagem apagada no servidor também deve sumir do cache local"
+    );
 
     // Envia uma 3ª mensagem e confirma que entra normalmente na lista.
     smtp_send_raw(

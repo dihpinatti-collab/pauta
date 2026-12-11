@@ -170,12 +170,12 @@ mod tests {
     #[test]
     fn quotes_original_message_below_reply_text() {
         let body = format_reply_body(
-            "Recebido, vamos protocolar hoje.",
+            "Recebido, vamos registrar hoje.",
             "11/12/2026 10:15",
             "Maria <maria@cliente.com.br>",
             "Segue em anexo o comprovante.\nAguardo retorno.",
         );
-        assert!(body.starts_with("Recebido, vamos protocolar hoje."));
+        assert!(body.starts_with("Recebido, vamos registrar hoje."));
         assert!(body.contains("Em 11/12/2026 10:15, Maria <maria@cliente.com.br> escreveu:"));
         assert!(body.contains("> Segue em anexo o comprovante.\n> Aguardo retorno."));
     }

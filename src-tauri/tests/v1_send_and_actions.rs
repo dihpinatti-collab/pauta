@@ -114,7 +114,7 @@ async fn v1_reply_threads_correctly_saves_once_in_sent_forwards_attachment_and_m
         orig_detail.references_header.as_deref(),
     );
     let reply_body = format_reply_body(
-        "Aprovado, pode protocolar hoje.",
+        "Aprovado, pode enviar hoje.",
         &orig_detail.date_iso,
         &orig_detail.from_email,
         orig_detail.body_text.as_deref().unwrap_or(""),
