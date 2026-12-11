@@ -3,7 +3,7 @@ import { setupShortcuts } from "./shortcuts";
 import { state } from "./state";
 import { setupAccountModal } from "./ui/accountModal";
 import { renderProtocolList, scrollSelectedRowIntoView } from "./ui/protocolList";
-import { renderReader } from "./ui/reader";
+import { isSpoofedLinkText, renderReader } from "./ui/reader";
 import { renderSidebar } from "./ui/sidebar";
 import { renderStatusBar } from "./ui/statusBar";
 
@@ -52,6 +52,7 @@ async function refreshMessages(): Promise<void> {
   renderReader({
     onShowImages: handleShowImages,
     onOpenAttachment: (attId) => void handleOpenAttachment(attId),
+    onOpenLink: (href, text) => void handleOpenLink(href, text),
   });
 }
 
@@ -111,6 +112,7 @@ async function selectMessage(messageId: string): Promise<void> {
     renderReader({
       onShowImages: handleShowImages,
       onOpenAttachment: (attId) => void handleOpenAttachment(attId),
+      onOpenLink: (href, text) => void handleOpenLink(href, text),
     });
     renderSidebar({
       onSelectFolder: (f) => void selectFolder(f),
@@ -129,7 +131,22 @@ function handleShowImages(messageId: string): void {
   renderReader({
     onShowImages: handleShowImages,
     onOpenAttachment: (attId) => void handleOpenAttachment(attId),
+    onOpenLink: (href, text) => void handleOpenLink(href, text),
   });
+}
+
+async function handleOpenLink(href: string, visibleText: string): Promise<void> {
+  if (isSpoofedLinkText(visibleText, href)) {
+    const ok = window.confirm(
+      `O texto do link mostra "${visibleText.trim()}", mas aponta para:\n\n${href}\n\nDeseja abrir este endereço no navegador?`
+    );
+    if (!ok) return;
+  }
+  try {
+    await api.openExternalLink(href);
+  } catch (err) {
+    window.alert(typeof err === "string" ? err : String(err));
+  }
 }
 
 async function handleOpenAttachment(attachmentId: string): Promise<void> {

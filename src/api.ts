@@ -135,6 +135,8 @@ export const api = {
     invoke<OpenAttachmentResponse>("open_attachment", { attachmentId, confirmed }),
   revealAttachmentInFolder: (savedPath: string) =>
     invoke<void>("reveal_attachment_in_folder", { savedPath }),
+  openExternalLink: (url: string) =>
+    invoke<void>("open_external_link", { url }),
   onSyncUpdated: (handler: () => void): Promise<UnlistenFn> =>
     listen("pauta://sync-updated", () => handler()),
   window: {

@@ -7,9 +7,29 @@ import {
   renderAccountMarkSvg,
 } from "./marks";
 
+export function isSpoofedLinkText(visibleText: string, href: string): boolean {
+  const text = visibleText.trim();
+  if (!text) return false;
+
+  // Detecta se o texto visível parece uma URL ou domínio (ex.: "https://receita.gov.br" ou "www.banco.com.br").
+  const looksLikeUrl = /^(https?:\/\/|www\.|[a-z0-9-]+\.[a-z]{2,}(\/|$))/i.test(text);
+  if (!looksLikeUrl) return false;
+
+  try {
+    const normalizedText = /^https?:\/\//i.test(text) ? text : `https://${text}`;
+    const textUrl = new URL(normalizedText);
+    const realUrl = new URL(href);
+    const normHost = (h: string) => h.toLowerCase().replace(/^www\./, "");
+    return normHost(textUrl.hostname) !== normHost(realUrl.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function renderReader(callbacks: {
   onShowImages: (messageId: string) => void;
   onOpenAttachment: (attachmentId: string) => void;
+  onOpenLink: (href: string, visibleText: string) => void;
 }): void {
   const pane = document.getElementById("reader-pane");
   if (!pane) return;
@@ -129,4 +149,18 @@ export function renderReader(callbacks: {
       if (id) callbacks.onOpenAttachment(id);
     };
   });
+
+  // Único listener delegado em .email-html-body para interceptar cliques em links.
+  const htmlBody = pane.querySelector<HTMLElement>(".email-html-body");
+  if (htmlBody) {
+    htmlBody.addEventListener("click", (e) => {
+      const anchor = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a[href]");
+      if (!anchor) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const href = anchor.getAttribute("href") || "";
+      if (!href || href.startsWith("#")) return;
+      callbacks.onOpenLink(href, anchor.textContent || "");
+    });
+  }
 }

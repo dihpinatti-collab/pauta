@@ -4,6 +4,7 @@ pub mod commands;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod links;
 pub mod mail;
 pub mod secrets;
 
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(feature = "desktop")]
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(feature = "desktop")]
 use crate::commands::AppState;
@@ -63,9 +64,17 @@ pub fn run() {
                 }
             });
 
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_title("Pauta — Livro de Protocolo");
-            }
+            let _main_window =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("Pauta — Livro de Protocolo")
+                    .inner_size(1340.0, 840.0)
+                    .min_inner_size(900.0, 600.0)
+                    .decorations(false)
+                    .transparent(false)
+                    .resizable(true)
+                    .center()
+                    .on_navigation(|url| crate::links::is_allowed_app_origin(url))
+                    .build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -81,6 +90,7 @@ pub fn run() {
             commands::get_inbox_counts,
             commands::open_attachment,
             commands::reveal_attachment_in_folder,
+            commands::open_external_link,
         ])
         .run(tauri::generate_context!())
         .expect("Erro ao executar Pauta");

@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::attachments::{classify_attachment, write_attachment_safely, AttachmentPolicy};
 use crate::config::{attachments_temp_dir, data_dir, load_config};
+use crate::links::validate_external_url;
 use crate::db::queries::ListMessagesFilter;
 use crate::db::Database;
 use crate::error::{PautaError, PautaResult};
@@ -385,6 +386,15 @@ pub fn open_attachment(
             Ok(OpenAttachmentResponse::Opened { path: path_str })
         }
     }
+}
+
+#[tauri::command]
+pub fn open_external_link(app: AppHandle, url: String) -> PautaResult<()> {
+    let valid = validate_external_url(&url)?;
+    app.opener()
+        .open_url(&valid, None::<&str>)
+        .map_err(|e| PautaError::Internal(format!("Não foi possível abrir o link: {e}")))?;
+    Ok(())
 }
 
 #[tauri::command]
