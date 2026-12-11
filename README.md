@@ -183,3 +183,15 @@ Seção própria, ao lado da Entrada: lista de reuniões, ficha com Escopo, Perg
 3. Cadastrar a chave de um projeto OpenAI com limite de gasto também configurado no painel da OpenAI.
 4. Fazer uma reunião de teste interna de 5 minutos, com fone de ouvido, e conferir: a transcrição dos dois canais, a ausência de eco, uma pergunta com resposta citada e o custo registrado.
 5. Conferir que, depois de 90 dias, a reunião some, ou testar com a data do sistema avançada numa máquina de teste.
+
+## 9. Licença e assinatura
+
+O Pauta é código aberto, sob a licença MIT (`LICENSE`). Os instaladores das tags `v*` são assinados de graça pela SignPath Foundation, para o Windows (inclusive com o Controle de Aplicativos Inteligente ligado) aceitar o app sem aviso. Regras, papéis e privacidade: `CODE_SIGNING_POLICY.md`.
+
+Para ligar a assinatura, depois de o projeto ser aceito na SignPath:
+
+1. Na SignPath, criar o projeto `pauta`, a política `release-signing` e as configurações de artefato `app` e `installers` (copiar de `.signpath/app.xml` e `.signpath/installers.xml`), com este repositório como origem confiável.
+2. No GitHub, em Settings › Secrets and variables › Actions, cadastrar `SIGNPATH_API_TOKEN` e `SIGNPATH_ORGANIZATION_ID`.
+3. Criar uma tag `v*`. O build para em cada assinatura até alguém aprovar o pedido na SignPath.
+
+Sem os segredos, o build continua gerando instaladores sem assinatura.
