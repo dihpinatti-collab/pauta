@@ -3,8 +3,8 @@ import {
   escapeHtml,
   formatFileSize,
   formatFullDate,
-  formatProtocolNumber,
-  formatStampDate,
+  formatStampDayOnly,
+  formatTimeHm,
   providerLabel,
   renderAccountMark,
 } from "./marks";
@@ -37,7 +37,7 @@ export function renderReader(callbacks: {
 
   const m = state.selectedDetail;
   if (!m) {
-    readEl.innerHTML = `<div class="none">Selecione um e-mail no livro de protocolo.</div>`;
+    readEl.innerHTML = `<div class="none">Selecione um e-mail.</div>`;
     return;
   }
 
@@ -51,7 +51,8 @@ export function renderReader(callbacks: {
   const showImagesBanner = m.body_text === null && m.has_remote_images && !imagesAllowed;
 
   const acctLabel = providerLabel(m.provider);
-  const stampDate = formatStampDate(m.date_iso);
+  const stampTime = formatTimeHm(m.date_iso);
+  const stampDay = formatStampDayOnly(m.date_iso);
   const lidoLine = m.read_at_local ? `<span class="lido">Lido ${escapeHtml(m.read_at_local)}</span>` : "";
 
   const ccRow = m.cc_addrs ? `<dt>Cc</dt><dd>${escapeHtml(m.cc_addrs)}</dd>` : "";
@@ -107,8 +108,8 @@ export function renderReader(callbacks: {
             <dt>Data</dt><dd class="num">${escapeHtml(formatFullDate(m.date_iso))}</dd>
           </dl>
         </div>
-        <div class="stamp${animateStamp ? " press" : ""}" aria-label="Carimbo de protocolo">
-          Recebido<b>Nº ${formatProtocolNumber(m.protocol_number)}</b>${escapeHtml(stampDate)}<br />${escapeHtml(acctLabel)}${lidoLine}
+        <div class="stamp${animateStamp ? " press" : ""}" aria-label="Carimbo de recebimento">
+          Recebido<b>${escapeHtml(stampTime)}</b>${escapeHtml(stampDay)}<br />${escapeHtml(acctLabel)}${lidoLine}
         </div>
       </div>
       ${imagesBannerHtml}

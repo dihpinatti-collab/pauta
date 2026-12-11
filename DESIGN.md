@@ -1,6 +1,6 @@
 ---
 name: Pauta
-description: Consolidated e-mail inbox kept as a protocol ledger under glass, with a tax-reform agent in a side drawer.
+description: Consolidated e-mail inbox kept as a mail register under glass, with a tax-reform agent in a side drawer.
 colors:
   stamp: "#5B7C99"
   stamp-deep: "#46647F"
@@ -217,7 +217,7 @@ components:
     textColor: "{colors.ink}"
     typography: "{typography.body-reading}"
     padding: "24px 32px 40px"
-  protocol-stamp:
+  receipt-stamp:
     backgroundColor: "{colors.stamp-tint}"
     textColor: "{colors.stamp}"
     typography: "{typography.stamp}"
@@ -290,9 +290,9 @@ components:
 
 ## Overview
 
-**Creative North Star: "The Protocol Ledger, Under Glass"**
+**Creative North Star: "The Mail Register, Under Glass"**
 
-Pauta is a single desktop window that behaves like an office's incoming-mail register. Every message from every account (Outlook, Gmail, IMAP) is entered in one ledger with a four-digit protocol number and an arrival time, and opening it strikes a receipt stamp. Half of the frame is still classic Mac: a menu bar across the top, a pinstriped title bar with close and zoom boxes, 1px structure lines between regions, mono protocol numbers. The other half is modern Apple: the window, menu bar, drawer and dialogs are frosted glass over a sky-mist desk, corners are softly rounded, and shadows are diffuse and blue-grey.
+Pauta is a single desktop window that behaves like an office's incoming-mail register. Every message from every account (Outlook, Gmail, IMAP) is entered in one ledger with its account mark and arrival time, and opening it strikes a receipt stamp. There are no protocol numbers: the director asked for none (2026-12-11), so nothing invents an identifier the mail does not have. Half of the frame is still classic Mac: a menu bar across the top, a pinstriped title bar with close and zoom boxes, 1px structure lines between regions, mono times and dates. The other half is modern Apple: the window, menu bar, drawer and dialogs are frosted glass over a sky-mist desk, corners are softly rounded, and shadows are diffuse and blue-grey.
 
 The window is for a tax-firm director who reads it between and during video calls, so nothing in it competes for attention. Opaque white paper carries the content. Light glass chrome frames it. One misty-blue stamp ink marks what is selected, what is new, what is primary and what is official. Red, green and amber only report state. The agent lives in a collapsible glass drawer on the right edge and speaks only in cited, sealed answers.
 
@@ -302,16 +302,16 @@ The world refuses the Gmail clone: coloured avatars, pill labels and AI summarie
 - Frosted glass chrome (window, menu bar, drawer, dialog) over a sky-mist desk; opaque white paper inside.
 - One misty-blue stamp ink for selection, unread marks, primary action, focus and stamps; its deep shade carries every white-on-accent fill.
 - Classic structure kept: menu bar, pinstriped title bar, close and zoom boxes, 1px lines between regions.
-- Monospace tabular numerals for every protocol number, time, date and count.
+- Monospace tabular numerals for every time, date and count. No protocol numbers anywhere.
 - A soft corner scale (3, 4, 6, 7, 8, 10px) with circles reserved for status dots.
-- Signature gesture: the protocol stamp, struck once when a new mail is first opened.
+- Signature gesture: the receipt stamp (Recebido, time, date, account), struck once when a new mail is first opened.
 
 ## Colors
 
 A cool, airy blue-grey system: sky-mist desk, translucent pale chrome, white paper, a single misty-blue ink and three state colours.
 
 ### Primary
-- **Misty Stamp Blue** (`stamp`): the accent as a mark and an outline. Focus outline, unread protocol number and dot, account marks, the protocol stamp, the citation reference line, the checked provider card's border, the menu-bar brand glyph.
+- **Misty Stamp Blue** (`stamp`): the accent as a mark and an outline. Focus outline, unread dot, account marks, the receipt stamp, the citation reference line, the checked provider card's border, the menu-bar brand glyph.
 - **Deep Stamp Blue** (`stamp-deep`): the accent as a fill. Selected ledger row, selected source-list item, menu-bar hover, the primary button's lower gradient stop and border. Every white label on the accent sits on this shade.
 - **Primary Top** (`stamp-primary-top`) and **Primary Hover** (`stamp-primary-hover`): the primary button's gradient top stop and its flat hover fill.
 - **Stamp Wash** (`stamp-tint`): the ink at its faintest. Citation background, the detected-question highlight in the transcript, the arrival flash on a new row, the checked provider card, the stamp's paper wash.
@@ -337,7 +337,7 @@ A cool, airy blue-grey system: sky-mist desk, translucent pale chrome, white pap
 - **Paper** (`paper`): ledger rows, reading pane, transcript, answers, recording row, law list, fields, provider cards.
 - **Paper Alt** (`paper-alt`): ledger header, day-group bars, attachment chips, keyboard hint, scrollbar track.
 - **Rule** (`rule`): hairlines inside paper. **Row Rule** (`row-rule`): the lighter line between ledger rows and law-list items. **Scroll Thumb** (`scroll-thumb`): scrollbar thumb.
-- **Ink** (`ink`), **Ink 2** (`ink-2`), **Ink 3** (`ink-3`): primary text, secondary text and labels, tertiary text (protocol numbers, times, metadata labels, placeholders).
+- **Ink** (`ink`), **Ink 2** (`ink-2`), **Ink 3** (`ink-3`): primary text, secondary text and labels, tertiary text (times, metadata labels, placeholders).
 - **Toast Ink** (`toast-ink`): the translucent ink fill of the toast.
 
 ### Named Rules
@@ -365,11 +365,11 @@ A cool, airy blue-grey system: sky-mist desk, translucent pale chrome, white pap
 - **Body Dense** (400, 12.5px): agent drawer copy: transcript, citation, refusal.
 - **Caption** (400, 12px): ledger header, status bar, attachments, quota lines, notices, field errors.
 - **Label** (600, 11px, 0.06em, uppercase): source-list group headings ("Contas", "Pastas") and drawer section headings. Day-group bars use the same size at 0.04em, sentence case.
-- **Numeral** (mono, 12px, tabular): protocol numbers zero-padded to four digits, times, dates, counts, the recording clock, the port field.
-- **Stamp** (mono, 11px, 0.04em, uppercase; number line 15px, 700, 0.06em): the protocol stamp and the "Não revisado" seal.
+- **Numeral** (mono, 12px, tabular): times, dates, counts, the recording clock, the port field.
+- **Stamp** (mono, 11px, 0.04em, uppercase; time line 15px, 700, 0.06em): the receipt stamp and the "Não revisado" seal.
 
 ### Named Rules
-**The Ledger Numeral Rule.** Every number a person might compare (protocol number, time, date, count, clock) is set in the monospace with tabular figures. Proportional digits never appear in a column.
+**The Ledger Numeral Rule.** Every number a person might compare (time, date, count, clock) is set in the monospace with tabular figures. Proportional digits never appear in a column.
 
 **The No Display Rule.** Nothing in the window is larger than the 20px subject line. Chrome never enlarges type to make a point; emphasis comes from weight and stamp ink.
 
@@ -377,15 +377,15 @@ A cool, airy blue-grey system: sky-mist desk, translucent pale chrome, white pap
 
 One window on a desk. A 26px glass menu bar spans the top of the screen, above the desk. The desk pads the window by 16px (20px at the bottom). Inside the window, top to bottom: the 28px title bar, the toolbar (8px by 12px padding), the body, and the 26px status bar.
 
-The body is four columns: source list (224px fixed), protocol ledger (46% of the body, minimum 420px), reading pane (fills the rest), and a 30px vertical Agent tab at the right edge. The drawer opens to 400px over the reading pane, anchored to the tab, and never reflows the ledger.
+The body is four columns: source list (224px fixed), mail ledger (46% of the body, minimum 420px), reading pane (fills the rest), and a 30px vertical Agent tab at the right edge. The drawer opens to 400px over the reading pane, anchored to the tab, and never reflows the ledger.
 
-The ledger is a five-column grid: Nº (72px), account mark (28px), sender (120 to 170px), subject with preview (fluid), time (64px, right-aligned). Rows are 34px. Day groups ("Hoje — quinta, 11 de dezembro") are sticky bars.
+The ledger is a five-column grid: unread dot (26px), account mark (28px), sender (120 to 170px), subject with preview (fluid), time (64px, right-aligned). Rows are 34px. Day groups ("Hoje — quinta, 11 de dezembro") are sticky bars.
 
 Spacing runs on an 8px unit (`--u`) with 4px half-steps: 4, 8, 12, 16, 20, 24, 32, 48.
 
 Responsive behaviour:
 - At 1100px and below the ledger takes 50% with no minimum.
-- At 820px and below the desk padding drops to 0 and the window loses its radius and side borders. The menu items, the sync status and the sidebar hide, and the ledger takes the full width. Rows become two lines (Nº, mark, sender, time; then the subject at 12.5px). Opening a mail swaps the ledger for the reading pane, with a "Lista" back button in the toolbar, and the reading padding drops to 16px. The drawer is capped at the viewport minus the tab.
+- At 820px and below the desk padding drops to 0 and the window loses its radius and side borders. The menu items, the sync status and the sidebar hide, and the ledger takes the full width. Rows become two lines (dot, mark, sender, time; then the subject at 12.5px). Opening a mail swaps the ledger for the reading pane, with a "Lista" back button in the toolbar, and the reading padding drops to 16px. The drawer is capped at the viewport minus the tab.
 - The reading pane is a container. Below 600px of its own width, the stamp moves above the subject and the padding drops to 20px.
 
 ## Elevation & Depth
@@ -414,7 +414,7 @@ Hybrid, and strictly divided. Chrome is glass: translucent fills with `saturate(
 
 ## Shapes
 
-Softly rounded, on a fixed scale. The window and dialogs take 10px. Containers inside the drawer (recording row, transcript, answer, law list), the provider cards and the toast take 8px. Push buttons and the search field take 7px. Source-list items, text inputs, the compose textarea and the citation take 6px. The title plate, the protocol stamp and the drawer tabs (top corners only) take 4px. The close and zoom boxes and the keyboard hint take 3px. Menu-bar items take 5px. The scrollbar thumb is 8px. Circles appear only as status dots: unread (9px), sync (7px), live recording (8px to 9px).
+Softly rounded, on a fixed scale. The window and dialogs take 10px. Containers inside the drawer (recording row, transcript, answer, law list), the provider cards and the toast take 8px. Push buttons and the search field take 7px. Source-list items, text inputs, the compose textarea and the citation take 6px. The title plate, the receipt stamp and the drawer tabs (top corners only) take 4px. The close and zoom boxes and the keyboard hint take 3px. Menu-bar items take 5px. The scrollbar thumb is 8px. Circles appear only as status dots: unread (9px), sync (7px), live recording (8px to 9px).
 
 Structure stays classic: 1px Chrome Line borders between regions, a 1px translucent border around the window and dialogs (`rgba(70,90,110,.30)`), and the menu bar's 1px bottom line (`rgba(120,135,150,.28)`).
 
@@ -447,18 +447,18 @@ Classic application menu bar in glass. 26px, Menu Bar Glass with the chrome blur
 ### Source list (sidebar)
 224px, transparent over the window glass, 12px vertical padding, a 1px Chrome Line on the right. Group labels are uppercase 11px. Items are 28px (accounts 40px, with the address on a second 11px line in Ink 3), with 8px padding and a 6px radius. Hover is 60% white. Selected is a Deep Stamp Blue fill with white text and counts, and the address in Stamp Mist. Unread counts sit at the right in numerals. The foot holds a full-width "Adicionar conta…" button above a Chrome Line.
 
-### Protocol ledger
-The signature list, on opaque paper. A 26px Paper Alt header with Rule column dividers. Sortable headers (Nº, Remetente, Hora) show a small filled triangle only when active, and the active header goes to Ink at weight 600. Sticky day-group bars in Paper Alt at 92% with an 8px blur. Rows:
-- **Number:** four-digit mono numeral in Ink 3. Unread rows show it in stamp ink at weight 600, after a filled 9px stamp-ink dot. Read rows keep the dot's width as blank space so numbers stay aligned.
+### Mail ledger
+The signature list, on opaque paper. A 26px Paper Alt header with Rule column dividers. Sortable headers (Remetente, Hora) show a small filled triangle only when active, and the active header goes to Ink at weight 600. Sticky day-group bars in Paper Alt at 92% with an 8px blur. Rows:
+- **Unread dot:** a filled 7px stamp-ink circle, right-aligned in the first column; read rows leave the column empty. There is no protocol number.
 - **Content:** account mark, sender, then the subject in Ink with the first line of the body after an em dash in Ink 2. Urgent mail prefixes "Urgente ·" in Docket Red.
 - **Time:** right-aligned numerals. A replied mail adds a 13px green reply tick.
 - **States:** hover is Ledger Hover (0.12s). Selected is a full Deep Stamp Blue fill with every child in white. A new arrival flashes from Stamp Wash (0.5s). An archived row slides 24px right and fades (0.22s).
 - **Keyboard:** arrows or j/k move, "e" archives, "/" focuses search.
 
-### Reading pane with protocol stamp
-Opaque white paper with 24px by 32px padding. A head block holds the subject (Headline) and a two-column metadata list (De, Para, Conta, Data), with the stamp to the right, and a rule below. The body text follows as received, with no summary. Attachments are Paper Alt chips with a Rule border and a paper-clip icon. Empty state: "Selecione um e-mail no livro de protocolo." centred in Ink 3.
+### Reading pane with receipt stamp
+Opaque white paper with 24px by 32px padding. A head block holds the subject (Headline) and a two-column metadata list (De, Para, Conta, Data), with the stamp to the right, and a rule below. The body text follows as received, with no summary. Attachments are Paper Alt chips with a Rule border and a paper-clip icon. Empty state: "Selecione um e-mail." centred in Ink 3.
 
-**The protocol stamp:** a 1.5px stamp-ink border at a 4px radius, a 2px white gap and a fine inner line in stamp ink at 55%, on Stamp Wash at 55%, rotated -2deg and multiplied over the paper. Uppercase mono reads "Recebido", then "Nº 0418" at 15px, then the date, time and account. A dashed rule separates "Lido 14:32".
+**The receipt stamp:** a 1.5px stamp-ink border at a 4px radius, a 2px white gap and a fine inner line in stamp ink at 55%, on Stamp Wash at 55%, rotated -2deg and multiplied over the paper. Uppercase mono reads "Recebido", then the arrival time ("14:27") at 15px, then the date and account. A dashed rule separates "Lido 14:32".
 
 ### Agent drawer
 - **Agent tab:** a 30px strip on the window's right edge, transparent over the glass, a 1px Chrome Line on the left. Vertical text reads "Agente · Ctrl+J" above a red live dot with the Live halo. Hover goes to 60% white.
@@ -495,7 +495,7 @@ One easing for everything: `cubic-bezier(.16,1,.3,1)`, an exponential ease-out. 
 
 ### Do:
 - **Do** use stamp ink for every selected, unread, primary, focused or official mark, and for nothing else: `stamp` for marks, outlines and tints, `stamp-deep` for fills under white text.
-- **Do** set protocol numbers as four-digit zero-padded mono numerals, with tabular figures in every column of numbers.
+- **Do** set times, dates and counts as mono numerals with tabular figures. **Don't** invent protocol or sequence numbers for mail or meetings.
 - **Do** keep glass on chrome: window body, menu bar, drawer, dialog and toast, with `saturate(1.5) blur(28px)`.
 - **Do** keep paper panes opaque and flat, and separate their parts with hairline rules (`rule`, `row-rule`).
 - **Do** draw structure with 1px lines and give raised controls a 1px white top highlight.

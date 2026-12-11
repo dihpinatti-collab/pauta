@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 export type Provider = "hotmail" | "gmail" | "imap";
 export type TlsMode = "tls" | "starttls" | "none";
 export type FolderKind = "inbox" | "sent" | "archive" | "trash";
-export type SortBy = "date" | "protocol" | "sender";
+export type SortBy = "date" | "sender";
 export type SortDir = "asc" | "desc";
 
 export interface Account {
@@ -38,7 +38,7 @@ export interface AttachmentMeta {
 
 export interface MessageSummary {
   id: string;
-  protocol_number: number;
+  protocol_number?: number;
   account_id: string;
   account_email: string;
   provider: Provider;
@@ -57,7 +57,7 @@ export interface MessageSummary {
 
 export interface MessageDetail {
   id: string;
-  protocol_number: number;
+  protocol_number?: number;
   account_id: string;
   account_email: string;
   provider: Provider;
@@ -170,7 +170,6 @@ function createPreviewMock() {
   const details: MessageDetail[] = [
     {
       id: "m-418",
-      protocol_number: 418,
       account_id: "sim-gmail",
       account_email: "diretor.rt@gmail.exemplo",
       provider: "gmail",
@@ -199,7 +198,6 @@ function createPreviewMock() {
     },
     {
       id: "m-417",
-      protocol_number: 417,
       account_id: "sim-outlook",
       account_email: "diretor@escritorio.exemplo",
       provider: "hotmail",
@@ -226,7 +224,6 @@ function createPreviewMock() {
     },
     {
       id: "m-416",
-      protocol_number: 416,
       account_id: "sim-imap",
       account_email: "contato@dominio.exemplo",
       provider: "imap",
@@ -253,7 +250,6 @@ function createPreviewMock() {
     },
     {
       id: "m-415",
-      protocol_number: 415,
       account_id: "sim-outlook",
       account_email: "diretor@escritorio.exemplo",
       provider: "hotmail",
@@ -280,7 +276,6 @@ function createPreviewMock() {
     },
     {
       id: "m-414",
-      protocol_number: 414,
       account_id: "sim-gmail",
       account_email: "diretor.rt@gmail.exemplo",
       provider: "gmail",
@@ -307,7 +302,6 @@ function createPreviewMock() {
     },
     {
       id: "m-413",
-      protocol_number: 413,
       account_id: "sim-imap",
       account_email: "contato@dominio.exemplo",
       provider: "imap",
@@ -336,7 +330,6 @@ function createPreviewMock() {
     },
     {
       id: "m-411",
-      protocol_number: 411,
       account_id: "sim-gmail",
       account_email: "diretor.rt@gmail.exemplo",
       provider: "gmail",
@@ -363,7 +356,6 @@ function createPreviewMock() {
     },
     {
       id: "m-410",
-      protocol_number: 410,
       account_id: "sim-outlook",
       account_email: "diretor@escritorio.exemplo",
       provider: "hotmail",
@@ -392,7 +384,6 @@ function createPreviewMock() {
     },
     {
       id: "m-409",
-      protocol_number: 409,
       account_id: "sim-imap",
       account_email: "contato@dominio.exemplo",
       provider: "imap",
@@ -454,20 +445,19 @@ function createPreviewMock() {
           m.folder === input.folder &&
           (!input.account_id || m.account_id === input.account_id) &&
           (!q ||
-            `${m.from_name} ${m.from_email} ${m.subject} ${m.body_text ?? ""} ${m.protocol_number}`
+            `${m.from_name} ${m.from_email} ${m.subject} ${m.body_text ?? ""}`
               .toLowerCase()
               .includes(q))
       );
       list = [...list].sort((a, b) => {
-        let d = 0;
-        if (input.sort_by === "protocol") d = a.protocol_number - b.protocol_number;
-        else if (input.sort_by === "sender") d = a.from_name.localeCompare(b.from_name, "pt-BR");
-        else d = a.date_ts - b.date_ts;
+        const d =
+          input.sort_by === "sender"
+            ? a.from_name.localeCompare(b.from_name, "pt-BR")
+            : a.date_ts - b.date_ts || a.id.localeCompare(b.id);
         return input.sort_dir === "asc" ? d : -d;
       });
       return list.map((m) => ({
         id: m.id,
-        protocol_number: m.protocol_number,
         account_id: m.account_id,
         account_email: m.account_email,
         provider: m.provider,

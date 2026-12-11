@@ -3,7 +3,6 @@ import { state } from "../state";
 import {
   escapeHtml,
   formatDayGroupLabel,
-  formatProtocolNumber,
   formatTimeHm,
   providerLabel,
   renderAccountMark,
@@ -21,7 +20,7 @@ export function renderSortIndicators(): void {
   });
 }
 
-export function renderProtocolList(callbacks: {
+export function renderMailList(callbacks: {
   onSelectMessage: (id: string) => void;
   onClearSearch: () => void;
   onAddAccount: () => void;
@@ -35,7 +34,7 @@ export function renderProtocolList(callbacks: {
       rowsEl.innerHTML = `
         <div class="empty">
           <strong>Nenhuma conta conectada</strong>
-          Adicione Outlook, Gmail ou IMAP para começar o livro de protocolo.
+          Adicione Outlook, Gmail ou IMAP para começar a caixa de entrada.
           <br />
           <button class="btn" id="emptyAddAcct" type="button">Adicionar conta…</button>
         </div>
@@ -62,7 +61,7 @@ export function renderProtocolList(callbacks: {
       return;
     }
 
-    rowsEl.innerHTML = `<div class="empty"><strong>Nenhum e-mail nesta pasta</strong>Tudo sincronizado em modo somente leitura.</div>`;
+    rowsEl.innerHTML = `<div class="empty"><strong>Nenhum e-mail nesta pasta</strong>Tudo sincronizado.</div>`;
     return;
   }
 
@@ -88,6 +87,10 @@ export function renderProtocolList(callbacks: {
       ? `<svg class="i rep" role="img" aria-label="Respondido ${escapeHtml(m.replied_at_local)}"><title>Respondido ${escapeHtml(m.replied_at_local)}</title><use href="#i-reply"/></svg>`
       : "";
 
+    const unreadDot = m.is_read_local
+      ? `<span class="udot"></span>`
+      : `<span class="udot" role="img" aria-label="Não lido"></span>`;
+
     parts.push(`
       <div
         class="row${m.is_read_local ? "" : " unread"}"
@@ -95,7 +98,7 @@ export function renderProtocolList(callbacks: {
         data-id="${escapeHtml(m.id)}"
         aria-selected="${isSelected ? "true" : "false"}"
       >
-        <span class="no">${formatProtocolNumber(m.protocol_number)}</span>
+        ${unreadDot}
         ${renderAccountMark(m.provider)}
         <span class="from" title="${escapeHtml(m.from_email)}">${escapeHtml(m.from_name)}</span>
         <span class="subj">${isUrgent ? '<span class="flag">Urgente · </span>' : ""}<b>${escapeHtml(cleanSubj)}</b>${previewSuffix}</span>

@@ -634,15 +634,15 @@
       },
       "numeral": {
         "displayName": "Numeral",
-        "purpose": "Protocol numbers, times, dates, counts; tabular figures."
+        "purpose": "Times, dates, counts; tabular figures."
       },
       "stamp": {
         "displayName": "Stamp",
-        "purpose": "Protocol stamp and 'Não revisado' seal text."
+        "purpose": "Receipt stamp and 'Não revisado' seal text."
       },
       "stamp-number": {
         "displayName": "Stamp Number",
-        "purpose": "The 'Nº 0418' line inside the protocol stamp."
+        "purpose": "The arrival-time line inside the receipt stamp."
       }
     },
     "shadows": [
@@ -704,7 +704,7 @@
       {
         "name": "stamp-ring",
         "value": "inset 0 0 0 2px #fff, inset 0 0 0 2.5px rgba(91,124,153,.55)",
-        "purpose": "White gap and fine inner line of the protocol stamp."
+        "purpose": "White gap and fine inner line of the receipt stamp."
       }
     ],
     "materials": [
@@ -871,19 +871,19 @@
       "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-mark{width:12px;height:12px;flex:none;display:block;color:var(--stamp);overflow:visible}.ds-side{width:224px;padding:12px 8px;background:#ECF1F5;font:13px/1.45 var(--sans);color:var(--ink)}.ds-side h2{margin:0 8px 6px;font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:.06em;text-transform:uppercase}.ds-item{width:100%;display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border:0;background:none;text-align:left;cursor:default;border-radius:6px;font:inherit;color:inherit}.ds-item:hover{background:rgba(255,255,255,.6)}.ds-item:focus-visible{outline:2px solid var(--stamp);outline-offset:2px}.ds-item[aria-current=true]{background:var(--stamp-deep);color:#fff}.ds-item[aria-current=true] .ds-count{color:#fff}.ds-item[aria-current=true] .ds-addr{color:var(--stamp-soft)}.ds-item[aria-current=true] .ds-mark{color:#fff}.ds-acct{height:40px}.ds-lab{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ds-addr{display:block;font-size:11px;color:var(--ink-3);line-height:1.2}.ds-count{font-family:var(--mono);font-size:12px;color:var(--ink-2)}"
     },
     {
-      "name": "Protocol Ledger",
+      "name": "Mail Ledger",
       "kind": "custom",
       "refersTo": "ledger-row",
       "description": "The signature list on opaque paper: mono four-digit numbers, shape marks, sticky day group, stamp-deep selection.",
-      "html": "<div class=\"ds-ledger\"><div class=\"ds-head\"><span>Nº</span><span></span><span>Remetente</span><span>Assunto</span><span class=\"ds-on\">Hora</span></div><div class=\"ds-group\">Hoje — quinta, 11 de dezembro</div><div class=\"ds-r ds-unread\"><span class=\"ds-no\">0417</span><span><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\"1\" y=\"1\" width=\"8\" height=\"8\" fill=\"currentColor\"/></svg></span><span>Ricardo Teixeira</span><span class=\"ds-subj\"><b>Pauta do comitê de sexta</b> — Incluí na pauta de sexta o item…</span><span class=\"ds-time\">14:05</span></div><div class=\"ds-r ds-sel\"><span class=\"ds-no\">0416</span><span><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><path d=\"M5 .9 9.1 5 5 9.1.9 5z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/></svg></span><span>Associação Comercial Exemplo</span><span class=\"ds-subj\"><b>Convite: painel sobre a transição</b> — Prezado…</span><span class=\"ds-time\">13:40</span></div><div class=\"ds-r ds-unread\"><span class=\"ds-no\">0415</span><span><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"3.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg></span><span>Fernanda Rocha</span><span class=\"ds-subj\"><span class=\"ds-flag\">Urgente · </span><b>Prazo de resposta ao cliente</b> — Precisamos…</span><span class=\"ds-time\">12:58</span></div></div>",
+      "html": "<div class=\"ds-ledger\"><div class=\"ds-head\"><span></span><span></span><span>Remetente</span><span>Assunto</span><span class=\"ds-on\">Hora</span></div><div class=\"ds-group\">Hoje — quinta, 11 de dezembro</div><div class=\"ds-r ds-unread\"><span class=\"ds-no\"></span><span><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\"1\" y=\"1\" width=\"8\" height=\"8\" fill=\"currentColor\"/></svg></span><span>Ricardo Teixeira</span><span class=\"ds-subj\"><b>Pauta do comitê de sexta</b> — Incluí na pauta de sexta o item…</span><span class=\"ds-time\">14:05</span></div><div class=\"ds-r ds-sel\"><span class=\"ds-no\"></span><span><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><path d=\"M5 .9 9.1 5 5 9.1.9 5z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/></svg></span><span>Associação Comercial Exemplo</span><span class=\"ds-subj\"><b>Convite: painel sobre a transição</b> — Prezado…</span><span class=\"ds-time\">13:40</span></div><div class=\"ds-r ds-unread\"><span class=\"ds-no\"></span><span><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"3.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg></span><span>Fernanda Rocha</span><span class=\"ds-subj\"><span class=\"ds-flag\">Urgente · </span><b>Prazo de resposta ao cliente</b> — Precisamos…</span><span class=\"ds-time\">12:58</span></div></div>",
       "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-mark{width:12px;height:12px;flex:none;display:block;color:var(--stamp);overflow:visible}.ds-ledger{background:var(--paper);font:13px/1.45 var(--sans);color:var(--ink);border:1px solid var(--chrome-lo)}.ds-head,.ds-r{display:grid;grid-template-columns:72px 28px minmax(120px,170px) minmax(0,1fr) 64px;align-items:center}.ds-head{height:26px;background:var(--paper-alt);border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink-2)}.ds-head span{padding:0 8px;border-right:1px solid var(--rule)}.ds-head .ds-on{color:var(--ink);font-weight:600}.ds-group{padding:4px 12px;font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:.04em;background:rgba(245,248,250,.92);border-bottom:1px solid var(--rule)}.ds-r{height:34px;border-bottom:1px solid #EEF2F5;transition:background .12s var(--ease)}.ds-r:hover{background:#F3F7FA}.ds-r>span{padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ds-r>span:nth-child(2){display:flex;justify-content:center}.ds-no{font-family:var(--mono);font-size:12px;color:var(--ink-3);padding-left:12px!important}.ds-no::before{content:'';display:inline-block;width:9px;margin-right:6px}.ds-unread .ds-no{color:var(--stamp);font-weight:600}.ds-unread .ds-no::before{width:6px;height:6px;border:1.5px solid var(--stamp);border-radius:50%;background:var(--stamp);vertical-align:1px}.ds-unread>span:nth-child(3),.ds-unread .ds-subj b{font-weight:650}.ds-subj{color:var(--ink-2)}.ds-subj b{color:var(--ink);font-weight:500}.ds-flag{color:var(--urgent);font-weight:600}.ds-time{font-family:var(--mono);font-size:12px;color:var(--ink-3);text-align:right;padding-right:12px!important}.ds-sel{background:var(--stamp-deep)}.ds-sel,.ds-sel *{color:#fff!important}.ds-sel:hover{background:var(--stamp-deep)}"
     },
     {
-      "name": "Protocol Stamp",
+      "name": "Receipt Stamp",
       "kind": "custom",
-      "refersTo": "protocol-stamp",
+      "refersTo": "receipt-stamp",
       "description": "Receipt stamp on the reading pane: misty-blue double line at 4px radius, -2deg, multiplied over paper. Strikes once per mail.",
-      "html": "<div class=\"ds-paper\"><div class=\"ds-stamp\">Recebido<b>Nº 0418</b>11 dez 2026 · 14:27<br>Gmail<span class=\"ds-lido\">Lido 14:32</span></div></div>",
+      "html": "<div class=\"ds-paper\"><div class=\"ds-stamp\">Recebido<b>14:27</b>11 dez 2026<br>Gmail<span class=\"ds-lido\">Lido 14:32</span></div></div>",
       "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-paper{background:var(--paper);padding:24px;display:flex;justify-content:flex-end}.ds-stamp{transform:rotate(-2deg);color:var(--stamp);border:1.5px solid currentColor;border-radius:4px;padding:6px 10px 5px;font-family:var(--mono);font-size:11px;line-height:1.35;letter-spacing:.04em;text-transform:uppercase;text-align:center;box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 2.5px rgba(91,124,153,.55);background:rgba(231,238,244,.55);mix-blend-mode:multiply;animation:ds-press .32s var(--ease)}.ds-stamp b{display:block;font-size:15px;letter-spacing:.06em}.ds-lido{display:block;margin-top:3px;padding-top:3px;border-top:1px dashed currentColor}@keyframes ds-press{0%{transform:rotate(-2deg) scale(1.35);opacity:0;filter:blur(2px)}60%{opacity:1;filter:blur(0)}100%{transform:rotate(-2deg) scale(1)}}@media (prefers-reduced-motion:reduce){.ds-stamp{animation:none}}"
     },
     {
@@ -904,15 +904,15 @@
     }
   ],
   "narrative": {
-    "northStar": "The Protocol Ledger, Under Glass",
-    "overview": "**Creative North Star: \"The Protocol Ledger, Under Glass\"**\n\nPauta is a single desktop window that behaves like an office's incoming-mail register. Every message from every account (Outlook, Gmail, IMAP) is entered in one ledger with a four-digit protocol number and an arrival time, and opening it strikes a receipt stamp. Half of the frame is still classic Mac: a menu bar across the top, a pinstriped title bar with close and zoom boxes, 1px structure lines between regions, mono protocol numbers. The other half is modern Apple: the window, menu bar, drawer and dialogs are frosted glass over a sky-mist desk, corners are softly rounded, and shadows are diffuse and blue-grey.\n\nThe window is for a tax-firm director who reads it between and during video calls, so nothing in it competes for attention. Opaque white paper carries the content. Light glass chrome frames it. One misty-blue stamp ink marks what is selected, what is new, what is primary and what is official. Red, green and amber only report state. The agent lives in a collapsible glass drawer on the right edge and speaks only in cited, sealed answers.\n\nThe world refuses the Gmail clone: coloured avatars, pill labels and AI summaries in the list. Mail is shown as it arrived.",
+    "northStar": "The Mail Register, Under Glass",
+    "overview": "**Creative North Star: \"The Mail Register, Under Glass\"**\n\nPauta is a single desktop window that behaves like an office's incoming-mail register. Every message from every account (Outlook, Gmail, IMAP) is entered in one ledger with its account mark and arrival time, and opening it strikes a receipt stamp. Half of the frame is still classic Mac: a menu bar across the top, a pinstriped title bar with close and zoom boxes, 1px structure lines between regions, mono times and dates. The other half is modern Apple: the window, menu bar, drawer and dialogs are frosted glass over a sky-mist desk, corners are softly rounded, and shadows are diffuse and blue-grey.\n\nThe window is for a tax-firm director who reads it between and during video calls, so nothing in it competes for attention. Opaque white paper carries the content. Light glass chrome frames it. One misty-blue stamp ink marks what is selected, what is new, what is primary and what is official. Red, green and amber only report state. The agent lives in a collapsible glass drawer on the right edge and speaks only in cited, sealed answers.\n\nThe world refuses the Gmail clone: coloured avatars, pill labels and AI summaries in the list. Mail is shown as it arrived.",
     "keyCharacteristics": [
       "Frosted glass chrome (window, menu bar, drawer, dialog) over a sky-mist desk; opaque white paper inside.",
       "One misty-blue stamp ink for selection, unread marks, primary action, focus and stamps; its deep shade carries every white-on-accent fill.",
       "Classic structure kept: menu bar, pinstriped title bar, close and zoom boxes, 1px lines between regions.",
-      "Monospace tabular numerals for every protocol number, time, date and count.",
+      "Monospace tabular numerals for every time, date and count. No protocol numbers.",
       "A soft corner scale (3, 4, 6, 7, 8, 10px) with circles reserved for status dots.",
-      "Signature gesture: the protocol stamp, struck once when a new mail is first opened."
+      "Signature gesture: the receipt stamp, struck once when a new mail is first opened."
     ],
     "rules": [
       {
@@ -937,7 +937,7 @@
       },
       {
         "name": "The Ledger Numeral Rule",
-        "body": "Every number a person might compare (protocol number, time, date, count, clock) is set in the monospace with tabular figures. Proportional digits never appear in a column.",
+        "body": "Every number a person might compare (time, date, count, clock) is set in the monospace with tabular figures. Proportional digits never appear in a column.",
         "section": "typography"
       },
       {
@@ -978,7 +978,7 @@
     ],
     "dos": [
       "Do use stamp ink for every selected, unread, primary, focused or official mark, and for nothing else: `stamp` for marks, outlines and tints, `stamp-deep` for fills under white text.",
-      "Do set protocol numbers as four-digit zero-padded mono numerals, with tabular figures in every column of numbers.",
+      "Do set times, dates and counts as mono numerals with tabular figures. Don't invent protocol or sequence numbers for mail or meetings.",
       "Do keep glass on chrome: window body, menu bar, drawer, dialog and toast, with `saturate(1.5) blur(28px)`.",
       "Do keep paper panes opaque and flat, and separate their parts with hairline rules (`rule`, `row-rule`).",
       "Do draw structure with 1px lines and give raised controls a 1px white top highlight.",

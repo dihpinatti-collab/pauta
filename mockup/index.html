@@ -112,7 +112,7 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 
 /* list */
 .list{width:46%;min-width:420px;flex:none;display:flex;flex-direction:column;background:var(--paper);border-right:1px solid var(--chrome-lo)}
-.list-head{flex:none;display:grid;grid-template-columns:72px 28px minmax(120px,170px) minmax(0,1fr) 64px;align-items:center;height:26px;
+.list-head{flex:none;display:grid;grid-template-columns:26px 28px minmax(120px,170px) minmax(0,1fr) 64px;align-items:center;height:26px;
   background:var(--paper-alt);border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink-2)}
 .list-head button{all:unset;cursor:default;padding:0 8px;height:100%;display:flex;align-items:center;gap:4px;border-right:1px solid var(--rule)}
 .list-head button:focus-visible{outline:2px solid var(--stamp);outline-offset:-2px}
@@ -123,14 +123,12 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .rows{flex:1;min-height:0}
 .group{position:sticky;top:0;z-index:1;padding:4px 12px;font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:.04em;
   background:rgba(245,248,250,.92);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-bottom:1px solid var(--rule)}
-.row{display:grid;transition:background .12s var(--ease);grid-template-columns:72px 28px minmax(120px,170px) minmax(0,1fr) 64px;align-items:center;height:34px;border-bottom:1px solid #EEF2F5;cursor:default;position:relative}
+.row{display:grid;transition:background .12s var(--ease);grid-template-columns:26px 28px minmax(120px,170px) minmax(0,1fr) 64px;align-items:center;height:34px;border-bottom:1px solid #EEF2F5;cursor:default;position:relative}
 .row:hover{background:#F3F7FA}
 .row>*{padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .row>.mark{width:auto;display:flex;justify-content:center;overflow:visible}
-.row .no{font-family:var(--mono);font-size:12px;color:var(--ink-3);padding-left:12px}
-.row.unread .no{color:var(--stamp-deep);font-weight:600}
-.row.unread .no::before{content:"";display:inline-block;width:6px;height:6px;border:1.5px solid var(--stamp);border-radius:50%;margin-right:6px;vertical-align:1px;background:var(--stamp)}
-.row:not(.unread) .no::before{content:"";display:inline-block;width:9px;margin-right:6px}
+.row>.udot{display:flex;align-items:center;justify-content:flex-end;padding:0 0 0 12px}
+.row.unread .udot::before{content:"";display:block;width:7px;height:7px;border-radius:50%;background:var(--stamp)}
 .row .from{font-weight:400}
 .row.unread .from,.row.unread .subj b{font-weight:650}
 .row .subj{color:var(--ink-2)}
@@ -140,7 +138,7 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .row[aria-selected="true"]{background:var(--stamp-deep);color:#fff}
 .row[aria-selected="true"] *{color:#fff!important}
 .row[aria-selected="true"] .mark{color:#fff}
-.row[aria-selected="true"] .no::before{border-color:#fff;background:#fff}
+.row[aria-selected="true"] .udot::before{background:#fff}
 .row .flag{color:var(--urgent);font-weight:600}
 .row.gone{animation:gone .22s var(--ease) forwards}
 @keyframes gone{to{opacity:0;transform:translateX(24px)}}
@@ -264,10 +262,10 @@ dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
   .menubar .right{white-space:nowrap}
   .side{display:none}
   .list{width:auto;flex:1;min-width:0;border-right:0}
-  .list-head,.row{grid-template-columns:64px 24px minmax(0,1fr) 76px}
+  .list-head,.row{grid-template-columns:22px 24px minmax(0,1fr) 76px}
   .list-head .c-subj{display:none}
   .row{height:auto;padding:7px 0;grid-template-rows:auto auto;row-gap:2px}
-  .row .no,.row>.mark,.row .from,.row .time{grid-row:1}
+  .row>.udot,.row>.mark,.row .from,.row .time{grid-row:1}
   .row .subj{grid-row:2;grid-column:3 / 5;font-size:12.5px;padding-right:12px}
   .read{display:none}
   .body.reading .list{display:none}
@@ -354,9 +352,9 @@ dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
       <div class="foot"><button class="btn" id="addAcct"><svg class="i"><use href="#i-plus"/></svg>Adicionar conta…</button></div>
     </nav>
 
-    <section class="list" aria-label="Livro de protocolo">
+    <section class="list" aria-label="Caixa de entrada">
       <div class="list-head" role="row">
-        <button aria-sort="none" data-sort="no">Nº<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
+        <span aria-hidden="true"></span>
         <button aria-label="Conta" disabled></button>
         <button aria-sort="none" data-sort="from">Remetente<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
         <button class="c-subj" aria-sort="none">Assunto</button>
@@ -538,7 +536,7 @@ function render(){
     for(const m of v){
       if(m.d!==last){html+=`<div class="group">${DAYS[m.d]}</div>`;last=m.d;}
       html+=`<div class="row${m.unread?' unread':''}" role="option" data-no="${m.no}" aria-selected="${sel===m.no}">
-        <span class="no">${pad(m.no)}</span>
+        <span class="udot"${m.unread?' role="img" aria-label="Não lido"':''}></span>
         <span class="mark" title="${ACCT[m.a]}"><svg><use href="#${MARK[m.a]}"/></svg></span>
         <span class="from">${esc(m.from)}</span>
         <span class="subj">${m.urgent?'<span class="flag">Urgente · </span>':''}<b>${esc(m.subj.replace(/^URGENTE — /,''))}</b> — ${esc(preview(m.body))}</span>
@@ -555,7 +553,7 @@ function render(){
 function renderRead(stampNow){
   const m=mails.find(x=>x.no===sel);
   ['reply','fwd','archive','del'].forEach(id=>$('#'+id).disabled=!m);
-  if(!m){readEl.innerHTML=`<div class="none">Selecione um e-mail no livro de protocolo.</div>`;return;}
+  if(!m){readEl.innerHTML=`<div class="none">Selecione um e-mail.</div>`;return;}
   readEl.innerHTML=`<div class="read-inner scroll">
     <div class="head-wrap">
       <div>
@@ -567,7 +565,7 @@ function renderRead(stampNow){
       <dt>Data</dt><dd class="num">${m.d?'10':'11'}/12/2026 ${m.t}</dd>
     </dl>
       </div>
-      <div class="stamp${stampNow?' press':''}" aria-label="Carimbo de protocolo">Recebido<b>Nº ${pad(m.no)}</b>${m.d?'10':'11'} dez 2026 · ${m.t}<br>${ACCT[m.a]}<span class="lido">Lido 14:32</span></div>
+      <div class="stamp${stampNow?' press':''}" aria-label="Carimbo de recebimento">Recebido<b>${m.t}</b>${m.d?'10':'11'} dez 2026<br>${ACCT[m.a]}<span class="lido">Lido 14:32</span></div>
     </div>
     <div class="text">${esc(m.body)}</div>
     ${m.att?`<div class="att">${m.att.map(a=>`<span><svg class="i"><use href="#i-clip"/></svg>${esc(a)}</span>`).join('')}</div>`:''}

@@ -57,7 +57,6 @@
     <button class="m" role="menuitem" type="button" data-menu="caixa">Caixa</button>
     <div class="menu-pop" data-dropdown="caixa" hidden>
       <button type="button" data-action="sort-date">Ordenar por Hora</button>
-      <button type="button" data-action="sort-protocol">Ordenar por Nº</button>
       <button type="button" data-action="sort-sender">Ordenar por Remetente</button>
       <hr />
       <button type="button" data-action="filter-all">Todas as contas</button>
@@ -146,9 +145,9 @@
         </div>
       </nav>
 
-      <section class="list" aria-label="Livro de protocolo">
+      <section class="list" aria-label="Caixa de entrada">
         <div class="list-head" role="row">
-          <button type="button" aria-sort="none" data-sort="protocol">Nº<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
+          <span aria-hidden="true"></span>
           <button type="button" aria-label="Conta" disabled></button>
           <button type="button" aria-sort="none" data-sort="sender">Remetente<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
           <button type="button" class="c-subj" aria-sort="none" disabled>Assunto</button>
@@ -158,7 +157,7 @@
       </section>
 
       <article class="read" id="read" aria-live="polite">
-        <div class="none">Selecione um e-mail no livro de protocolo.</div>
+        <div class="none">Selecione um e-mail.</div>
       </article>
 
       <button
@@ -378,7 +377,7 @@
     <h1 id="aboutTitle">Sobre o Pauta</h1>
   </div>
   <div class="dbody">
-    <p><strong>Pauta</strong> — caixa de entrada consolidada em livro de protocolo.</p>
+    <p><strong>Pauta</strong> — caixa de entrada consolidada.</p>
     <p id="aboutVer"></p>
     <p>Dados locais: <code id="aboutDir"></code></p>
     <p>Nada é enviado sem o seu clique em Enviar.</p>

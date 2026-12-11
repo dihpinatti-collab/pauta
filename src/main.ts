@@ -12,7 +12,7 @@ import {
   showConfirmAttachmentDialog,
   showSuspiciousLinkDialog,
 } from "./ui/noticeDialog";
-import { renderProtocolList, scrollSelectedRowIntoView } from "./ui/protocolList";
+import { renderMailList, scrollSelectedRowIntoView } from "./ui/mailList";
 import { isSpoofedLinkText, renderReader } from "./ui/reader";
 import { renderSidebar } from "./ui/sidebar";
 import { renderStatusBar } from "./ui/statusBar";
@@ -119,7 +119,7 @@ async function refreshMessages(): Promise<void> {
     state.selectedDetail = null;
   }
 
-  renderProtocolList({
+  renderMailList({
     onSelectMessage: (id) => void selectMessage(id),
     onClearSearch: clearSearchNow,
     onAddAccount: () => openAddAccountFn(),
@@ -177,7 +177,7 @@ async function removeAccount(accountId: string, email: string): Promise<void> {
   showToast(`Conta ${email} removida do Pauta.`);
 }
 
-async function selectMessage(messageId: string): Promise<void> {
+async function selectMessage(messageId: string, openReadingOnNarrow = true): Promise<void> {
   disarmDelete();
   const summary = state.messages.find((m) => m.id === messageId);
   const wasUnread = summary ? !summary.is_read_local : false;
@@ -204,11 +204,13 @@ async function selectMessage(messageId: string): Promise<void> {
 
     state.counts = await api.getInboxCounts();
 
-    document.getElementById("body")?.classList.add("reading");
-    const backBtn = document.getElementById("back");
-    if (backBtn) backBtn.dataset.on = "1";
+    if (openReadingOnNarrow) {
+      document.getElementById("body")?.classList.add("reading");
+      const backBtn = document.getElementById("back");
+      if (backBtn) backBtn.dataset.on = "1";
+    }
 
-    renderProtocolList({
+    renderMailList({
       onSelectMessage: (id) => void selectMessage(id),
       onClearSearch: clearSearchNow,
       onAddAccount: () => openAddAccountFn(),
@@ -423,9 +425,6 @@ function setupMenus(actions: {
         case "sort-date":
           toggleSort("date");
           break;
-        case "sort-protocol":
-          toggleSort("protocol");
-          break;
         case "sort-sender":
           toggleSort("sender");
           break;
@@ -592,7 +591,7 @@ async function bootstrap(): Promise<void> {
     state.appInfo = await api.getAppInfo();
     await refreshAll();
     if (!("__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>)) && state.messages.length > 0) {
-      await selectMessage(state.messages[0].id);
+      await selectMessage(state.messages[0].id, false);
     }
     await api.onSyncUpdated(() => {
       void refreshAll();

@@ -43,11 +43,6 @@ export function renderAccountMark(provider: Provider): string {
   return `<span class="mark" title="${title}"><svg role="img" aria-label="${title}"><use href="#${sym}"/></svg></span>`;
 }
 
-/** Número de protocolo em 4 dígitos monoespaçados (conforme DESIGN.md). */
-export function formatProtocolNumber(num: number): string {
-  return String(num).padStart(4, "0");
-}
-
 export function formatTimeHm(dateIso: string): string {
   const d = new Date(dateIso);
   if (Number.isNaN(d.getTime())) return "--:--";
@@ -63,12 +58,12 @@ export function formatFullDate(dateIso: string): string {
   return `${day}/${mon}/${yr} ${formatTimeHm(dateIso)}`;
 }
 
-export function formatStampDate(dateIso: string): string {
+export function formatStampDayOnly(dateIso: string): string {
   const d = new Date(dateIso);
   if (Number.isNaN(d.getTime())) return "";
   const months = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   const day = String(d.getDate()).padStart(2, "0");
-  return `${day} ${months[d.getMonth()]} ${d.getFullYear()} · ${formatTimeHm(dateIso)}`;
+  return `${day} ${months[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 export function formatMenuClock(now = new Date()): string {
