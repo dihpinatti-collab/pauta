@@ -64,17 +64,36 @@ pub fn run() {
                 }
             });
 
-            let _main_window =
+            let main_window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("Pauta — Livro de Protocolo")
-                    .inner_size(1340.0, 840.0)
-                    .min_inner_size(900.0, 600.0)
+                    .title("Pauta — Entrada")
+                    .inner_size(1440.0, 900.0)
+                    .min_inner_size(820.0, 600.0)
                     .decorations(false)
-                    .transparent(false)
+                    .transparent(true)
                     .resizable(true)
                     .center()
                     .on_navigation(|url| crate::links::is_allowed_app_origin(url))
                     .build()?;
+
+            // Aplica Mica/Acrylic nativo do Windows 11 somente na moldura; fallback para --chrome-solid.
+            #[cfg(target_os = "windows")]
+            {
+                let applied = window_vibrancy::apply_mica(&main_window, Some(false))
+                    .or_else(|_| {
+                        window_vibrancy::apply_acrylic(&main_window, Some((236, 241, 245, 200)))
+                    })
+                    .is_ok();
+                let _ = main_window.eval(if applied {
+                    "document.documentElement.classList.add('vibrancy-on');"
+                } else {
+                    "document.documentElement.classList.add('vibrancy-off');"
+                });
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = main_window.eval("document.documentElement.classList.add('vibrancy-off');");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -1,49 +1,45 @@
-/* Tokens oficiais de DESIGN.md */
+/* Tokens oficiais de DESIGN.md / .impeccable/design.json */
 :root {
-  /* Cores principais */
-  --accent: #5B7C99;
-  --accent-fill: #46647F;
-  --accent-fill-hover: #3B556D;
-  --accent-soft: rgba(91, 124, 153, 0.13);
-  --accent-soft-hover: rgba(91, 124, 153, 0.08);
+  --chrome: rgba(236, 241, 245, 0.74);
+  --chrome-solid: #ECF1F5;
+  --chrome-hi: #FFFFFF;
+  --chrome-lo: #C9D1D9;
+  --chrome-edge: #B3BCC6;
+  --menubar-glass: rgba(255, 255, 255, 0.55);
+  --drawer-glass: rgba(245, 248, 250, 0.82);
+  --dialog-glass: rgba(240, 244, 247, 0.86);
+  --button-face-low: #F1F5F8;
+  --button-pressed: #E2E9EF;
+  --box-edge: #7D8894;
 
-  /* Moldura translúcida (vidro SÓ na moldura, nunca na área de leitura) */
-  --frame-glass: rgba(238, 242, 246, 0.88);
-  --frame-glass-strong: rgba(232, 237, 243, 0.94);
-  --frame-blur: blur(14px);
+  --paper: #FFFFFF;
+  --paper-alt: #F5F8FA;
+  --rule: #E1E7EC;
+  --row-rule: #EEF2F5;
+  --row-hover: #F3F7FA;
+  --scroll-thumb: #C9D3DC;
 
-  /* Superfícies de leitura 100% opacas */
-  --surface-paper: #FFFFFF;
-  --surface-subtle: #F7F9FB;
-  --surface-hover: #F2F5F8;
+  --ink: #1C2026;
+  --ink-2: #48505A;
+  --ink-3: #5A636E;
+  --toast-ink: rgba(28, 32, 38, 0.88);
 
-  /* Tintas */
-  --ink-primary: #1C242B;
-  --ink-secondary: #52606D;
-  --ink-muted: #7B8794;
-  --ink-on-accent: #FFFFFF;
+  --stamp: #5B7C99;
+  --stamp-tint: #E7EEF4;
+  --stamp-deep: #46647F;
+  --stamp-primary-top: #52728E;
+  --stamp-primary-hover: #4D6C88;
+  --stamp-soft: #DCE6EE;
 
-  /* Bordas e semântica */
-  --border-hairline: #D6DFE7;
-  --border-strong: #BCC9D6;
-  --danger: #9B3B3B;
-  --danger-soft: rgba(155, 59, 59, 0.09);
-  --ok-ink: #2D6A4F;
-  --warn-bg: #FBF6E8;
-  --warn-border: #DFC88A;
-  --warn-ink: #6E5412;
+  --urgent: #9C2B2B;
+  --urgent-deep: #7A1F1F;
+  --done: #2E6A4E;
+  --warn: #8A5A12;
 
-  /* Carimbo */
-  --stamp-ink: #46647F;
-
-  /* Tipografia */
-  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-
-  /* Raios e sombras */
-  --radius-xs: 3px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --shadow-modal: 0 18px 48px rgba(20, 32, 46, 0.24);
-  --shadow-menu: 0 8px 24px rgba(20, 32, 46, 0.14);
+  --u: 8px;
+  --r: 10px;
+  --glass-blur: saturate(1.5) blur(28px);
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
 }

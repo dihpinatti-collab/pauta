@@ -1,204 +1,686 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="pt-BR">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Pauta — Mockup Visual Aprovado (v0)</title>
-    <link rel="stylesheet" href="../src/styles/tokens.css" />
-    <link rel="stylesheet" href="../src/styles/app.css" />
-  </head>
-  <body>
-    <div class="app-shell">
-      <header class="titlebar glass-frame">
-        <div class="titlebar-left">
-          <span class="app-emblem"></span>
-          <span class="titlebar-title">Pauta</span>
-          <span class="titlebar-sep">·</span>
-          <span class="titlebar-sub">Livro de Protocolo (v0 · somente leitura)</span>
-        </div>
-        <div class="titlebar-controls">
-          <button class="win-btn" type="button">&#x2212;</button>
-          <button class="win-btn" type="button">&#x25A1;</button>
-          <button class="win-btn win-btn-close" type="button">&#x2715;</button>
-        </div>
-      </header>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pauta — Entrada (mockup)</title>
+<style>
+:root{
+  --chrome:rgba(236,241,245,.74); --chrome-solid:#ECF1F5; --chrome-hi:#FFFFFF; --chrome-lo:#C9D1D9; --chrome-edge:#B3BCC6;
+  --paper:#FFFFFF; --paper-alt:#F5F8FA; --rule:#E1E7EC;
+  --ink:#1C2026; --ink-2:#48505A; --ink-3:#5A636E;
+  --stamp:#5B7C99; --stamp-tint:#E7EEF4; --stamp-deep:#46647F; --stamp-soft:#DCE6EE;
+  --urgent:#9C2B2B; --urgent-deep:#7A1F1F; --done:#2E6A4E; --warn:#8A5A12;
+  --u:8px; --r:10px;
+  --glass-blur:saturate(1.5) blur(28px);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+  --ease:cubic-bezier(.16,1,.3,1);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{
+  font:13px/1.45 var(--sans);color:var(--ink);
+  background-color:#D7E1EA;
+  background-image:
+    radial-gradient(60% 55% at 18% 8%,#F7FAFC 0%,rgba(247,250,252,0) 70%),
+    radial-gradient(55% 60% at 88% 92%,#BFCFDD 0%,rgba(191,207,221,0) 70%),
+    radial-gradient(40% 45% at 70% 25%,#E9EEF5 0%,rgba(233,238,245,0) 70%);
+  background-attachment:fixed;
+  -webkit-font-smoothing:antialiased;
+  display:flex;flex-direction:column;overflow:hidden;
+}
+::selection{background:var(--stamp-deep);color:#fff}
+:focus-visible{outline:2px solid var(--stamp);outline-offset:2px}
+button,input,select{font:inherit;color:inherit}
+svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
 
-      <nav class="menubar glass-frame">
-        <button class="menu-trigger" type="button">Arquivo</button>
-        <button class="menu-trigger" type="button">Editar</button>
-        <button class="menu-trigger" type="button">Exibir</button>
-        <button class="menu-trigger" type="button">Contas</button>
-        <button class="menu-trigger" type="button">Ajuda</button>
-      </nav>
+/* scrollbars */
+.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:#C9D3DC var(--paper-alt)}
+.scroll::-webkit-scrollbar{width:12px;height:12px}
+.scroll::-webkit-scrollbar-track{background:var(--paper-alt)}
+.scroll::-webkit-scrollbar-thumb{background:#C9D3DC;border:3px solid var(--paper-alt);border-radius:8px}
 
-      <div class="toolbar glass-frame">
-        <div class="toolbar-actions">
-          <button class="tb-btn" type="button" disabled>Responder</button>
-          <button class="tb-btn" type="button" disabled>Encaminhar</button>
-          <button class="tb-btn" type="button" disabled>Arquivar</button>
-          <span class="tb-divider"></span>
-          <button class="tb-btn tb-btn-accent" type="button">Sincronizar</button>
-          <button class="tb-btn" type="button">Adicionar conta…</button>
-        </div>
-        <div class="toolbar-right">
-          <div class="search-wrap">
-            <input class="search-input" type="search" placeholder="Buscar remetente, assunto, corpo ou Nº (/)" />
-            <kbd class="search-kbd">/</kbd>
-          </div>
-          <span class="tb-spacer-danger"></span>
-          <button class="tb-btn tb-btn-danger" type="button" disabled>Excluir</button>
-        </div>
+/* menu bar */
+.menubar{height:26px;flex:none;display:flex;align-items:center;gap:2px;padding:0 var(--u);position:relative;z-index:2;
+  background:rgba(255,255,255,.55);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border-bottom:1px solid rgba(120,135,150,.28);font-size:13px}
+.menubar .brand{display:flex;align-items:center;gap:6px;font-weight:700;padding:0 10px 0 4px}
+.menubar .brand svg{width:14px;height:14px;color:var(--stamp)}
+.menubar button{border:0;background:none;padding:2px 10px;height:22px;border-radius:5px;cursor:default}
+.menubar button:hover{background:var(--stamp-deep);color:#fff}
+.menubar .right{margin-left:auto;display:flex;gap:16px;align-items:center;color:var(--ink-2)}
+.menubar .sync{display:flex;align-items:center;gap:6px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--done);display:inline-block}
+
+/* window */
+.desk{flex:1;min-height:0;padding:16px 16px 20px;display:flex}
+.window{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--chrome);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
+  border:1px solid rgba(70,90,110,.30);border-radius:var(--r);overflow:hidden;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 28px 70px rgba(52,78,104,.20),0 3px 10px rgba(52,78,104,.10)}
+.titlebar{height:28px;flex:none;position:relative;display:flex;align-items:center;justify-content:center;
+  border-bottom:1px solid var(--chrome-lo);
+  background:repeating-linear-gradient(to bottom,transparent 0 1px,rgba(150,166,182,.32) 1px 2px) 0 8px/100% 12px no-repeat}
+.titlebar .close{position:absolute;left:12px;top:7px;width:13px;height:13px;border:1px solid #7D8894;border-radius:3px;background:linear-gradient(#FFFFFF,#E4EAEF);
+  box-shadow:inset 0 1px 0 #fff}
+.titlebar .zoom{left:auto;right:12px}
+.titlebar h1{margin:0;font-size:13px;font-weight:600;padding:0 12px;line-height:20px;background:var(--chrome-solid);border-radius:4px;letter-spacing:.005em}
+
+.toolbar{flex:none;display:flex;align-items:center;gap:var(--u);padding:var(--u) 12px;border-bottom:1px solid var(--chrome-lo);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.7)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:1px solid var(--chrome-edge);border-radius:7px;
+  background:linear-gradient(#FFFFFF,#F1F5F8);box-shadow:inset 0 1px 0 #fff,0 1px 2px rgba(52,78,104,.10);cursor:default;white-space:nowrap;transition:background .15s var(--ease),box-shadow .15s var(--ease)}
+.btn:hover{background:#fff}
+.btn:active{background:#E2E9EF;box-shadow:inset 0 1px 2px rgba(52,78,104,.18)}
+.btn[disabled]{color:var(--ink-3);opacity:.55;pointer-events:none}
+.btn.primary{background:linear-gradient(#52728E,var(--stamp-deep));border-color:var(--stamp-deep);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 1px 3px rgba(70,100,127,.30)}
+.btn.primary:hover{background:#4D6C88}
+.btn.primary:active{background:var(--stamp-deep)}
+.btn.danger{color:var(--urgent)}
+.btn.danger.armed{background:var(--urgent);border-color:var(--urgent-deep);color:#fff}
+.sep{width:1px;align-self:stretch;margin:2px 12px;background:var(--chrome-lo);box-shadow:1px 0 0 rgba(255,255,255,.8)}
+.search{margin-left:auto;display:flex;align-items:center;gap:6px;height:28px;width:280px;padding:0 10px;background:rgba(255,255,255,.85);
+  border:1px solid var(--chrome-edge);border-radius:7px;box-shadow:inset 0 1px 2px rgba(52,78,104,.10)}
+.search input{border:0;outline:0;flex:1;min-width:0;background:none}
+.search input::placeholder{color:var(--ink-3)}
+.search:focus-within{outline:2px solid var(--stamp);outline-offset:1px}
+.kbd{font-family:var(--mono);font-size:11px;color:var(--ink-3);border:1px solid var(--rule);padding:0 4px;border-radius:3px;background:var(--paper-alt)}
+
+.body{flex:1;min-height:0;display:flex;position:relative}
+
+/* sidebar */
+.side{width:224px;flex:none;display:flex;flex-direction:column;border-right:1px solid var(--chrome-lo);padding:12px 0}
+.side h2{margin:16px 16px 6px;font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:.06em;text-transform:uppercase}
+.side h2:first-child{margin-top:0}
+.side ul{list-style:none;margin:0;padding:0 8px}
+.side li button{width:100%;display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border:0;background:none;text-align:left;cursor:default;border-radius:6px}
+.side li button:hover{background:rgba(255,255,255,.6)}
+.side li button[aria-current="true"]{background:var(--stamp-deep);color:#fff}
+.side li button[aria-current="true"] .count{color:#fff}
+.side .label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .addr{display:block;font-size:11px;color:var(--ink-3);line-height:1.2}
+.side li button[aria-current="true"] .addr{color:var(--stamp-soft)}
+.side li button.acct{height:40px}
+.count{font-family:var(--mono);font-size:12px;color:var(--ink-2)}
+.side .foot{margin-top:auto;padding:12px 16px 0;border-top:1px solid var(--chrome-lo)}
+.side .foot .btn{width:100%;justify-content:center}
+
+/* account marks: fixed ramp */
+.mark{width:12px;height:12px;flex:none;display:inline-block;color:var(--stamp)}
+.mark svg{width:12px;height:12px;display:block;overflow:visible}
+
+/* list */
+.list{width:46%;min-width:420px;flex:none;display:flex;flex-direction:column;background:var(--paper);border-right:1px solid var(--chrome-lo)}
+.list-head{flex:none;display:grid;grid-template-columns:72px 28px minmax(120px,170px) minmax(0,1fr) 64px;align-items:center;height:26px;
+  background:var(--paper-alt);border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink-2)}
+.list-head button{all:unset;cursor:default;padding:0 8px;height:100%;display:flex;align-items:center;gap:4px;border-right:1px solid var(--rule)}
+.list-head button:focus-visible{outline:2px solid var(--stamp);outline-offset:-2px}
+.list-head button[aria-sort="descending"],.list-head button[aria-sort="ascending"]{color:var(--ink);font-weight:600}
+.list-head .tri{width:8px;height:8px;fill:currentColor;display:none}
+.list-head [aria-sort="descending"] .tri,.list-head [aria-sort="ascending"] .tri{display:block}
+.list-head [aria-sort="ascending"] .tri{transform:rotate(180deg)}
+.rows{flex:1;min-height:0}
+.group{position:sticky;top:0;z-index:1;padding:4px 12px;font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:.04em;
+  background:rgba(245,248,250,.92);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-bottom:1px solid var(--rule)}
+.row{display:grid;transition:background .12s var(--ease);grid-template-columns:72px 28px minmax(120px,170px) minmax(0,1fr) 64px;align-items:center;height:34px;border-bottom:1px solid #EEF2F5;cursor:default;position:relative}
+.row:hover{background:#F3F7FA}
+.row>*{padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.row>.mark{width:auto;display:flex;justify-content:center;overflow:visible}
+.row .no{font-family:var(--mono);font-size:12px;color:var(--ink-3);padding-left:12px}
+.row.unread .no{color:var(--stamp-deep);font-weight:600}
+.row.unread .no::before{content:"";display:inline-block;width:6px;height:6px;border:1.5px solid var(--stamp);border-radius:50%;margin-right:6px;vertical-align:1px;background:var(--stamp)}
+.row:not(.unread) .no::before{content:"";display:inline-block;width:9px;margin-right:6px}
+.row .from{font-weight:400}
+.row.unread .from,.row.unread .subj b{font-weight:650}
+.row .subj{color:var(--ink-2)}
+.row .subj b{color:var(--ink);font-weight:500}
+.row .time{font-family:var(--mono);font-size:12px;color:var(--ink-3);text-align:right;padding-right:12px;display:flex;align-items:center;justify-content:flex-end;gap:4px}
+.row .rep{width:13px;height:13px;flex:none;color:var(--done);stroke-width:1.8}
+.row[aria-selected="true"]{background:var(--stamp-deep);color:#fff}
+.row[aria-selected="true"] *{color:#fff!important}
+.row[aria-selected="true"] .mark{color:#fff}
+.row[aria-selected="true"] .no::before{border-color:#fff;background:#fff}
+.row .flag{color:var(--urgent);font-weight:600}
+.row.gone{animation:gone .22s var(--ease) forwards}
+@keyframes gone{to{opacity:0;transform:translateX(24px)}}
+.row.arrive{animation:arrive .5s var(--ease)}
+@keyframes arrive{from{background:var(--stamp-tint)}}
+.empty{padding:48px 24px;text-align:center;color:var(--ink-2)}
+.empty strong{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
+.empty .btn{margin-top:16px}
+
+/* reading pane */
+.read{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--paper);container-type:inline-size;overflow:hidden}
+@container (max-width:600px){.read .head-wrap{grid-template-columns:1fr}.read .stamp{justify-self:start;order:-1;margin-bottom:8px}.read .read-inner{padding:20px}}
+.read-inner{flex:1;min-height:0;padding:24px 32px 40px}
+.read .meta{display:grid;grid-template-columns:72px 1fr;gap:4px 12px;font-size:13px;margin:0 0 20px;padding-bottom:16px;border-bottom:1px solid var(--rule)}
+.read .meta dt{color:var(--ink-3)}
+.read .meta dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.read h3{margin:0 0 16px;font-size:20px;line-height:1.3;font-weight:650;letter-spacing:-.01em;text-wrap:balance;max-width:28em}
+.read .text{font-size:15px;line-height:1.6;max-width:68ch;white-space:pre-wrap}
+.read .att{display:flex;gap:8px;flex-wrap:wrap;margin-top:24px}
+.read .att span{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--paper-alt);font-size:12px}
+.head-wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 24px;align-items:start;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--rule)}
+.head-wrap .meta{margin:0;padding:0;border:0}
+
+/* signature: protocol stamp */
+.stamp{margin-top:4px;transform:rotate(-2deg);color:var(--stamp);border:1.5px solid currentColor;border-radius:4px;padding:6px 10px 5px;
+  font-family:var(--mono);font-size:11px;line-height:1.35;letter-spacing:.04em;text-transform:uppercase;text-align:center;
+  box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 2.5px rgba(91,124,153,.55);background:rgba(231,238,244,.55);mix-blend-mode:multiply}
+.stamp b{display:block;font-size:15px;letter-spacing:.06em}
+.stamp .lido{display:block;margin-top:3px;padding-top:3px;border-top:1px dashed currentColor;color:var(--stamp)}
+.stamp.press{animation:press .32s var(--ease)}
+@keyframes press{0%{transform:rotate(-2deg) scale(1.35);opacity:0;filter:blur(2px)}60%{opacity:1;filter:blur(0)}100%{transform:rotate(-2deg) scale(1)}}
+.none{flex:1;display:flex;align-items:center;justify-content:center;color:var(--ink-3)}
+
+/* status bar */
+.status{flex:none;height:26px;display:flex;align-items:center;gap:16px;padding:0 14px;font-size:12px;color:var(--ink-2);
+  border-top:1px solid var(--chrome-lo)}
+.status .grow{flex:1}
+.status .sample{color:var(--warn)}
+
+/* agent drawer */
+.tab-agent{flex:none;width:30px;border:0;border-left:1px solid var(--chrome-lo);background:transparent;cursor:default;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:12px 0;color:var(--ink-2);
+}
+.tab-agent:hover{background:rgba(255,255,255,.6);color:var(--ink)}
+.tab-agent span{writing-mode:vertical-rl;transform:rotate(180deg);font-size:12px;font-weight:600;letter-spacing:.05em}
+.tab-agent .live{width:8px;height:8px;border-radius:50%;background:var(--urgent);box-shadow:0 0 0 3px rgba(156,43,43,.18)}
+.drawer{position:absolute;right:30px;top:0;bottom:0;z-index:5;width:0;overflow:hidden;background:rgba(245,248,250,.82);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
+  transition:width .24s var(--ease);display:flex;flex-direction:column}
+.drawer.open{width:400px;border-left:1px solid var(--chrome-lo);box-shadow:-16px 0 40px rgba(52,78,104,.16)}
+.drawer-in{width:400px;flex:1;min-height:0;display:flex;flex-direction:column}
+.dhead{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--chrome-lo)}
+.dhead strong{font-size:13px}
+.quota-chip{font-size:12px;color:var(--ink-2)}
+.quota-chip.low{color:var(--warn);font-weight:600}
+.dhead .x{margin-left:auto}
+.tabs{flex:none;display:flex;gap:0;padding:8px 12px 0;border-bottom:1px solid var(--chrome-edge)}
+.tabs button{border:1px solid var(--chrome-edge);border-bottom:0;background:rgba(220,228,235,.7);padding:4px 14px;margin-right:-1px;border-radius:4px 4px 0 0;cursor:default;position:relative;top:1px}
+.tabs button[aria-selected="true"]{background:#F6F9FB;font-weight:600;z-index:1}
+.panel{flex:1;min-height:0;padding:16px}
+.panel[hidden]{display:none}
+.rec{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#fff;border:1px solid var(--rule);border-radius:8px;margin-bottom:12px}
+.rec .live{width:9px;height:9px;border-radius:50%;background:var(--urgent)}
+.rec .t{flex:1;min-width:0}
+.rec .t b{display:block}
+.rec .t small{color:var(--ink-3)}
+.notice{font-size:12px;color:var(--ink-2);margin:0 0 16px;display:flex;gap:6px;align-items:flex-start}
+.notice svg{color:var(--done);margin-top:1px}
+.dsec{margin:0 0 8px;font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:.06em;text-transform:uppercase}
+.transcript{background:#fff;border:1px solid var(--rule);border-radius:8px;padding:8px 12px;max-height:168px;margin-bottom:16px}
+.transcript p{margin:0 0 6px;font-size:12.5px}
+.transcript p .who{font-weight:600}
+.transcript p .tm{font-family:var(--mono);color:var(--ink-3);font-size:11px;margin-right:6px}
+.transcript p.q{background:var(--stamp-tint);margin:0 -6px 6px;padding:2px 6px}
+.qrow{display:grid;grid-template-columns:44px 1fr;gap:8px;padding:10px 0;border-top:1px solid var(--rule)}
+.qrow .tm{font-family:var(--mono);font-size:12px;color:var(--ink-3)}
+.qrow p{margin:0 0 8px}
+.answer{margin-top:4px;background:#fff;border:1px solid var(--rule);border-radius:8px;padding:12px;position:relative}
+.answer p{margin:0 0 10px}
+.cite{border:1px solid rgba(91,124,153,.45);border-radius:6px;background:var(--stamp-tint);padding:8px 10px;font-size:12.5px}
+.cite .ref{display:block;font-family:var(--mono);font-size:11px;color:var(--stamp-deep);margin-bottom:4px;letter-spacing:.02em}
+.cite q{quotes:"“" "”";font-style:normal}
+.sealrow{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px}
+.seal{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--warn);border:1.5px solid currentColor;padding:2px 6px;transform:rotate(-1.5deg)}
+.ask{display:flex;gap:8px;margin-bottom:16px}
+.ask input{flex:1;min-width:0;height:28px;padding:0 8px;border:1px solid var(--chrome-edge);border-radius:6px;box-shadow:inset 0 1px 2px rgba(52,78,104,.08);background:#fff}
+.refused{background:#fff;border:1px dashed var(--chrome-edge);border-radius:8px;padding:12px;color:var(--ink-2);font-size:12.5px}
+.refused b{color:var(--ink)}
+.laws{list-style:none;margin:0;padding:0;background:#fff;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.laws li{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:8px 12px;border-bottom:1px solid #EEF2F5}
+.laws li:last-child{border-bottom:0}
+.laws small{grid-column:1;color:var(--ink-3)}
+.laws .num{font-size:12px;color:var(--ink-2)}
+.quota{margin-top:16px;font-size:12px;color:var(--ink-2)}
+
+/* dialog */
+dialog{border:1px solid rgba(70,90,110,.30);border-radius:var(--r);padding:0;background:rgba(240,244,247,.86);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);width:min(520px,92vw);box-shadow:0 30px 80px rgba(52,78,104,.30),0 4px 12px rgba(52,78,104,.12)}
+dialog::backdrop{background:rgba(200,214,226,.45);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+dialog .titlebar{cursor:default}
+dialog .dbody{padding:20px 24px}
+dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
+.prov{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px}
+.prov label{display:flex;flex-direction:column;gap:2px;padding:10px 12px;background:#fff;border:1px solid var(--chrome-edge);border-radius:8px;cursor:default}
+.prov label:has(input:checked){border-color:var(--stamp);box-shadow:inset 0 0 0 1px var(--stamp);background:var(--stamp-tint)}
+.prov input{position:absolute;opacity:0}
+.prov small{color:var(--ink-3)}
+.field{display:grid;grid-template-columns:96px 1fr;align-items:center;gap:8px;margin-bottom:8px}
+.field input{height:28px;padding:0 8px;border:1px solid var(--chrome-edge);border-radius:6px;box-shadow:inset 0 1px 2px rgba(52,78,104,.08);background:#fff;min-width:0}
+.field .err{grid-column:2;color:var(--urgent);font-size:12px}
+.imap[hidden]{display:none}
+.dfoot{display:flex;justify-content:flex-end;gap:8px;padding:12px 24px;border-top:1px solid var(--chrome-lo)}
+
+.back{display:none}
+@media (max-width:1100px){
+  .list{min-width:0;width:50%}
+
+}
+@media (max-width:820px){
+  .desk{padding:0}
+  .window{border-radius:0;border-left:0;border-right:0}
+  .menubar .m,.menubar .sync{display:none}
+  .menubar .right{white-space:nowrap}
+  .side{display:none}
+  .list{width:auto;flex:1;min-width:0;border-right:0}
+  .list-head,.row{grid-template-columns:64px 24px minmax(0,1fr) 76px}
+  .list-head .c-subj{display:none}
+  .row{height:auto;padding:7px 0;grid-template-rows:auto auto;row-gap:2px}
+  .row .no,.row>.mark,.row .from,.row .time{grid-row:1}
+  .row .subj{grid-row:2;grid-column:3 / 5;font-size:12.5px;padding-right:12px}
+  .read{display:none}
+  .body.reading .list{display:none}
+  .body.reading .read{display:flex;flex:1}
+  .back[data-on]{display:inline-flex}
+  .search{width:auto;flex:1;margin-left:8px}
+  .hide-s{display:none}
+  .search{min-width:0}
+  .status{gap:8px;white-space:nowrap;overflow:hidden}
+  .drawer.open{width:min(400px,calc(100vw - 30px))}
+  .drawer-in{width:min(400px,calc(100vw - 30px))}
+  .read-inner{padding:16px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-stamp" viewBox="0 0 16 16"><path d="M6 2h4v4.5l1.5 2.5h-7L6 6.5z"/><path d="M2.5 11h11v2.5h-11z"/></symbol>
+  <symbol id="i-reply" viewBox="0 0 16 16"><path d="M6.5 4 2.5 8l4 4"/><path d="M2.5 8H10a3.5 3.5 0 0 1 3.5 3.5V13"/></symbol>
+  <symbol id="i-fwd" viewBox="0 0 16 16"><path d="M9.5 4l4 4-4 4"/><path d="M13.5 8H6A3.5 3.5 0 0 0 2.5 11.5V13"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 16 16"><path d="M2 3h12v3H2z"/><path d="M3 6v7h10V6"/><path d="M6.5 8.5h3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.5 4h11"/><path d="M6 4V2.5h4V4"/><path d="M3.5 4l.8 9.5h7.4l.8-9.5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9.5 4 3h8l2 6.5V13H2z"/><path d="M2 9.5h3.5l1 1.5h3l1-1.5H14"/></symbol>
+  <symbol id="i-sent" viewBox="0 0 16 16"><path d="M14 2 2 7l5 2 2 5z"/><path d="M14 2 7 9"/></symbol>
+  <symbol id="i-box" viewBox="0 0 16 16"><path d="M2 4h12v9H2z"/><path d="M2 4l1-2h10l1 2"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 16 16"><path d="M10.5 4.5 5.8 9.2a1.5 1.5 0 0 0 2.1 2.1l5-5a3 3 0 0 0-4.2-4.2l-5 5a4.5 4.5 0 0 0 6.4 6.4l3.4-3.4"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8 13 3.6v4c0 3-2.2 5.3-5 6.6-2.8-1.3-5-3.6-5-6.6v-4z"/><path d="m5.8 8 1.6 1.6 3-3.2"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></symbol>
+  <symbol id="m-outlook" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="m-gmail" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="m-imap" viewBox="0 0 10 10"><path d="M5 .9 9.1 5 5 9.1.9 5z" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+</svg>
+
+<header class="menubar" role="menubar">
+  <span class="brand"><svg class="i"><use href="#i-stamp"/></svg>Pauta</span>
+  <button class="m" role="menuitem">Arquivo</button>
+  <button class="m" role="menuitem">Editar</button>
+  <button class="m" role="menuitem">Caixa</button>
+  <button class="m" role="menuitem" id="menuAgent">Agente</button>
+  <button class="m" role="menuitem">Janela</button>
+  <button class="m" role="menuitem">Ajuda</button>
+  <div class="right">
+    <span class="sync"><span class="dot" aria-hidden="true"></span>3 contas sincronizadas</span>
+    <span class="num">qui 11 dez · 14:32</span>
+  </div>
+</header>
+
+<div class="desk">
+<main class="window" aria-label="Pauta — Entrada">
+  <div class="titlebar"><span class="close" aria-hidden="true"></span><h1 id="winTitle">Entrada — todas as contas</h1><span class="close zoom" aria-hidden="true"></span></div>
+
+  <div class="toolbar" role="toolbar" aria-label="Ações do e-mail">
+    <button class="btn back" id="back"><svg class="i"><use href="#i-back"/></svg>Lista</button>
+    <button class="btn primary" id="reply"><svg class="i"><use href="#i-reply"/></svg>Responder</button>
+    <button class="btn hide-s" id="fwd"><svg class="i"><use href="#i-fwd"/></svg>Encaminhar</button>
+    <button class="btn" id="archive" title="Arquivar (E)"><svg class="i"><use href="#i-archive"/></svg><span class="hide-s">Arquivar</span></button>
+    <span class="sep hide-s" aria-hidden="true"></span>
+    <button class="btn danger hide-s" id="del" title="Clique duas vezes para excluir"><svg class="i"><use href="#i-trash"/></svg><span id="delLabel">Excluir</span></button>
+    <label class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="q" type="search" size="1" placeholder="Buscar nas 3 contas" aria-label="Buscar e-mails"><span class="kbd hide-s">/</span></label>
+  </div>
+
+  <div class="body" id="body">
+    <nav class="side" aria-label="Contas e pastas">
+      <h2>Contas</h2>
+      <ul id="accts">
+        <li><button aria-current="true" data-acct="all"><svg class="i"><use href="#i-inbox"/></svg><span class="label">Todas as contas</span><span class="count" data-c="all"></span></button></li>
+        <li><button class="acct" data-acct="outlook"><span class="mark"><svg><use href="#m-outlook"/></svg></span><span class="label">Outlook<span class="addr">diretor@escritorio.exemplo</span></span><span class="count" data-c="outlook"></span></button></li>
+        <li><button class="acct" data-acct="gmail"><span class="mark"><svg><use href="#m-gmail"/></svg></span><span class="label">Gmail<span class="addr">diretor.rt@gmail.exemplo</span></span><span class="count" data-c="gmail"></span></button></li>
+        <li><button class="acct" data-acct="imap"><span class="mark"><svg><use href="#m-imap"/></svg></span><span class="label">IMAP<span class="addr">contato@dominio.exemplo</span></span><span class="count" data-c="imap"></span></button></li>
+      </ul>
+      <h2>Pastas</h2>
+      <ul>
+        <li><button data-folder="sent"><svg class="i"><use href="#i-sent"/></svg><span class="label">Enviados</span></button></li>
+        <li><button data-folder="arch"><svg class="i"><use href="#i-box"/></svg><span class="label">Arquivados</span><span class="count" id="archCount">0</span></button></li>
+        <li><button data-folder="trash"><svg class="i"><use href="#i-trash"/></svg><span class="label">Lixeira</span></button></li>
+      </ul>
+      <div class="foot"><button class="btn" id="addAcct"><svg class="i"><use href="#i-plus"/></svg>Adicionar conta…</button></div>
+    </nav>
+
+    <section class="list" aria-label="Livro de protocolo">
+      <div class="list-head" role="row">
+        <button aria-sort="none" data-sort="no">Nº<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
+        <button aria-label="Conta" disabled></button>
+        <button aria-sort="none" data-sort="from">Remetente<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
+        <button class="c-subj" aria-sort="none">Assunto</button>
+        <button aria-sort="descending" data-sort="time">Hora<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
       </div>
+      <div class="rows scroll" id="rows" role="listbox" aria-label="E-mails" tabindex="0"></div>
+    </section>
 
-      <main class="workspace">
-        <aside class="sidebar glass-frame">
-          <section class="sidebar-section">
-            <h2 class="sidebar-heading">Pastas</h2>
-            <ul class="nav-list">
-              <li><button class="nav-item is-active" type="button"><span>Entrada</span><span class="nav-count">2</span></button></li>
-              <li><button class="nav-item" type="button"><span>Enviados</span><span class="nav-ro">leitura</span></button></li>
-              <li><button class="nav-item" type="button"><span>Arquivados</span><span class="nav-ro">leitura</span></button></li>
-            </ul>
-          </section>
-          <section class="sidebar-section">
-            <div class="sidebar-heading-row">
-              <h2 class="sidebar-heading">Contas</h2>
-              <button class="link-btn" type="button">+ Adicionar</button>
-            </div>
-            <ul class="nav-list">
-              <li><button class="nav-item is-active" type="button"><span>Todas as contas</span><span class="nav-count">3</span></button></li>
-              <li>
-                <button class="nav-item" type="button">
-                  <span class="account-nav-label">
-                    <svg class="acct-mark" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="currentColor" /></svg>
-                    <span class="account-nav-text">diretor@hotmail.com</span>
-                  </span>
-                </button>
-              </li>
-              <li>
-                <button class="nav-item" type="button">
-                  <span class="account-nav-label">
-                    <svg class="acct-mark" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
-                    <span class="account-nav-text">diretor@gmail.com</span>
-                  </span>
-                </button>
-              </li>
-              <li>
-                <button class="nav-item" type="button">
-                  <span class="account-nav-label">
-                    <svg class="acct-mark" viewBox="0 0 12 12"><rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" /></svg>
-                    <span class="account-nav-text">diretoria@escritorio.com.br</span>
-                  </span>
-                </button>
-              </li>
-            </ul>
-          </section>
-          <div class="sidebar-legend">
-            <span class="legend-item"><svg class="acct-mark" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="currentColor" /></svg> Outlook</span>
-            <span class="legend-item"><svg class="acct-mark" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.8" /></svg> Gmail</span>
-            <span class="legend-item"><svg class="acct-mark" viewBox="0 0 12 12"><rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" /></svg> IMAP</span>
-          </div>
-        </aside>
+    <article class="read" id="read" aria-live="polite"></article>
 
-        <section class="protocol-pane">
-          <div class="protocol-header">
-            <button class="col-sort col-proto" type="button">Nº</button>
-            <span class="col-mark"></span>
-            <button class="col-sort col-sender" type="button">Remetente</button>
-            <span class="col-subject">Assunto e prévia</span>
-            <button class="col-sort col-time is-sorted" type="button">Hora ↓</button>
-          </div>
-          <div class="protocol-list">
-            <div class="day-group-header">Hoje</div>
-            <div class="protocol-row is-selected">
-              <span class="row-proto">00003</span>
-              <span class="row-mark"><svg class="acct-mark" viewBox="0 0 12 12"><rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" /></svg></span>
-              <span class="row-sender">Cartório 2º Ofício</span>
-              <span class="row-content">
-                <span class="row-subject-line"><span class="row-subject">Certidão positiva com efeitos de negativa</span><span class="row-att-pill">1 anexo</span></span>
-                <span class="row-preview">A certidão positiva com efeitos de negativa está disponível para conferência.</span>
-              </span>
-              <span class="row-time">11:00</span>
-            </div>
-            <div class="protocol-row is-unread">
-              <span class="row-proto">00002</span>
-              <span class="row-mark"><svg class="acct-mark" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.8" /></svg></span>
-              <span class="row-sender">Cliente Alfa</span>
-              <span class="row-content">
-                <span class="row-subject-line"><span class="row-subject">Comprovante DARF 11/2026</span></span>
-                <span class="row-preview">Segue o comprovante recolhido hoje conforme orientação do escritório.</span>
-              </span>
-              <span class="row-time">10:15</span>
-            </div>
-            <div class="protocol-row is-unread">
-              <span class="row-proto">00001</span>
-              <span class="row-mark"><svg class="acct-mark" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="currentColor" /></svg></span>
-              <span class="row-sender">Receita Estadual</span>
-              <span class="row-content">
-                <span class="row-subject-line"><span class="row-subject">Intimação ICMS — Processo 8841</span></span>
-                <span class="row-preview">Notificamos a abertura de prazo de 15 dias para manifestação documental.</span>
-              </span>
-              <span class="row-time">09:30</span>
-            </div>
-          </div>
-        </section>
+    <aside class="drawer" id="drawer" aria-label="Agente">
+      <div class="drawer-in">
+        <div class="dhead"><strong>Agente</strong><span class="quota-chip" id="quota" title="Cota de uso do Claude Desktop">Claude · 71% da cota de hoje</span>
+          <button class="btn x" id="closeDrawer" aria-label="Fechar agente"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="tabs" role="tablist">
+          <button role="tab" aria-selected="true" data-tab="meet">Reunião</button>
+          <button role="tab" aria-selected="false" data-tab="ask">Perguntar</button>
+          <button role="tab" aria-selected="false" data-tab="base">Base legal</button>
+        </div>
 
-        <section class="reader-pane">
-          <header class="reader-header">
-            <div class="reader-stamps">
-              <span class="stamp-received">RECEBIDO Nº 00003</span>
-              <div class="stamp-right">
-                <span class="stamp-read">LIDO 11:04</span>
-                <span class="reader-account-tag">
-                  <svg class="acct-mark" viewBox="0 0 12 12"><rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" /></svg>
-                  <span>diretoria@escritorio.com.br</span>
-                </span>
+        <div class="panel scroll" data-panel="meet" role="tabpanel">
+          <div class="rec">
+            <span class="live" aria-hidden="true"></span>
+            <div class="t"><b>Gravando · Teams</b><small>Reunião com Cliente Exemplo Ltda · <span class="num" id="clock">00:23:41</span></small></div>
+            <button class="btn" id="pause"><svg class="i"><use href="#i-pause"/></svg>Pausar</button>
+          </div>
+          <p class="notice"><svg class="i"><use href="#i-shield"/></svg>Participantes avisados da gravação às 14:08. Transcrição feita neste computador.</p>
+
+          <h3 class="dsec">Transcrição ao vivo</h3>
+          <div class="transcript scroll" id="transcript">
+            <p><span class="tm">14:19</span><span class="who">Cliente:</span> A gente compra muito material de escritório e de limpeza.</p>
+            <p><span class="tm">14:20</span><span class="who">Diretor:</span> Certo, isso entra como uso e consumo.</p>
+            <p class="q"><span class="tm">14:21</span><span class="who">Cliente:</span> E isso vai gerar crédito de CBS a partir de 2027?</p>
+            <p><span class="tm">14:22</span><span class="who">Diretor:</span> Vou confirmar o dispositivo e já te digo.</p>
+          </div>
+
+          <h3 class="dsec">Perguntas detectadas</h3>
+          <div class="qrow">
+            <span class="tm">14:21</span>
+            <div>
+              <p>Aquisição de bens de uso e consumo gera crédito de CBS a partir de 2027?</p>
+              <button class="btn primary" id="answerBtn">Responder com fonte</button>
+              <div class="answer" id="answer" hidden>
+                <p>Em regra, sim: o modelo é de não cumulatividade ampla, com crédito sobre as aquisições, salvo as exceções de uso e consumo pessoal previstas na lei.</p>
+                <div class="cite"><span class="ref">LC 214/2025 · dispositivo de exemplo</span>
+                  <q>[Trecho literal da norma — no app, vem da base legal indexada; aqui é texto de exemplo.]</q></div>
+                <div class="sealrow"><span class="seal">Não revisado</span><button class="btn">Copiar com citação</button></div>
               </div>
             </div>
-            <h1 class="reader-subject">Certidão positiva com efeitos de negativa</h1>
-            <div class="reader-meta">
-              <span class="meta-label">De</span><span class="meta-value">Cartório 2º Ofício &lt;registro@cartorio.com.br&gt;</span>
-              <span class="meta-label">Para</span><span class="meta-value">diretoria@escritorio.com.br</span>
-              <span class="meta-label">Data</span><span class="meta-value">11/12/2026 11:00</span>
-            </div>
-          </header>
-          <div class="reader-body">
-            <pre class="email-plain-body">Prezado,
-
-A certidão positiva com efeitos de negativa está disponível para conferência em anexo.
-
-Atenciosamente,
-2º Ofício de Notas</pre>
           </div>
-          <section class="reader-attachments">
-            <h3 class="attachments-title">Anexos (1)</h3>
-            <div class="attachments-grid">
-              <button class="attachment-chip" type="button">
-                <span>certidao-2026-12.pdf</span>
-                <span class="attachment-size">184,2 KB</span>
-              </button>
+          <div class="qrow">
+            <span class="tm">14:12</span>
+            <div><p>Qual a alíquota de referência do IBS municipal em 2027?</p>
+              <div class="refused"><b>Sem fonte na base.</b> A alíquota de referência ainda não consta nas normas indexadas. Pergunta guardada para nova busca na próxima atualização.</div>
             </div>
-          </section>
-        </section>
-
-        <aside class="agent-rail glass-frame">
-          <button class="agent-tab" type="button" disabled aria-disabled="true">
-            <span class="agent-tab-label">Agente · Ctrl+J</span>
-            <span class="agent-tab-badge">Em breve</span>
-          </button>
-        </aside>
-      </main>
-
-      <footer class="statusbar glass-frame">
-        <div class="status-counts">3 e-mails · 2 novos</div>
-        <div class="status-accounts">
-          <span class="status-seg-ok">Outlook ok</span>
-          <span>·</span>
-          <span class="status-seg-ok">Gmail ok</span>
-          <span>·</span>
-          <span class="status-seg-ok">IMAP ok</span>
+          </div>
         </div>
-      </footer>
+
+        <div class="panel scroll" data-panel="ask" role="tabpanel" hidden>
+          <form class="ask" id="askForm"><input id="askQ" placeholder="Pergunte sobre a reforma tributária" aria-label="Pergunta"><button class="btn primary">Perguntar</button></form>
+          <div id="askOut"><p class="notice" style="color:var(--ink-3)">As respostas trazem o trecho literal da norma. Sem fonte, o agente não responde.</p></div>
+        </div>
+
+        <div class="panel scroll" data-panel="base" role="tabpanel" hidden>
+          <h3 class="dsec">Normas indexadas</h3>
+          <ul class="laws">
+            <li><span>Emenda Constitucional 132/2023</span><span class="num">08/12</span><small>Texto integral</small></li>
+            <li><span>Lei Complementar 214/2025</span><span class="num">08/12</span><small>IBS, CBS e Imposto Seletivo</small></li>
+            <li><span>Regulamentos e atos do Comitê Gestor</span><span class="num">08/12</span><small>Atualização automática semanal</small></li>
+            <li><span>Notas técnicas e manuais RTC</span><span class="num">08/12</span><small>Receita Federal</small></li>
+            <li><span>Calculadora RTC (regime regular)</span><span class="num">local</span><small>Código aberto da Receita, rodando neste computador</small></li>
+          </ul>
+          <p class="quota">Próxima atualização automática: segunda, 15/12. Respostas não passam por revisão humana.</p>
+          <p class="quota">Se a cota do Claude acabar, o agente avisa e as respostas voltam às 00:00. A caixa de entrada continua funcionando.</p>
+        </div>
+      </div>
+    </aside>
+    <button class="tab-agent" id="tabAgent" aria-controls="drawer" aria-expanded="false" title="Agente (Ctrl+J)"><span class="live" aria-hidden="true"></span><span>Agente · Ctrl+J</span></button>
+  </div>
+
+  <footer class="status">
+    <span id="stat"></span>
+    <span class="grow"></span>
+    <span class="hide-s">Outlook ok · Gmail ok · IMAP ok · sincronizado 14:31</span>
+    <span class="sample">Mockup · dados de exemplo</span>
+  </footer>
+</main>
+</div>
+
+<dialog id="compose" aria-labelledby="cTitle">
+  <div class="titlebar"><span class="close" aria-hidden="true"></span><h1 id="cTitle">Responder</h1></div>
+  <form method="dialog">
+    <div class="dbody">
+      <div class="field"><span>De</span><span id="cFrom" style="color:var(--ink-2)"></span></div>
+      <div class="field"><label for="cTo">Para</label><input id="cTo"></div>
+      <div class="field"><label for="cSubj">Assunto</label><input id="cSubj"></div>
+      <textarea id="cBody" aria-label="Mensagem" rows="8" style="width:100%;margin-top:8px;padding:8px;border:1px solid var(--chrome-edge);border-radius:6px;box-shadow:inset 0 1px 2px rgba(52,78,104,.08);background:#fff;font:inherit;font-size:14px;resize:vertical"></textarea>
+      <p style="margin:8px 0 0;font-size:12px;color:var(--ink-2)">Sai pela mesma conta em que o e-mail chegou. Nada é enviado sem o seu clique em Enviar.</p>
     </div>
-  </body>
+    <div class="dfoot"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" id="cSend" value="send">Enviar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <div class="titlebar"><span class="close" aria-hidden="true"></span><h1 id="dlgTitle">Adicionar conta</h1></div>
+  <form method="dialog" id="acctForm">
+    <div class="dbody">
+      <p>A caixa junta os e-mails como chegam. Nada é resumido nem reescrito.</p>
+      <div class="prov" role="radiogroup" aria-label="Provedor">
+        <label><input type="radio" name="p" value="outlook" checked><b>Outlook</b><small>Microsoft</small></label>
+        <label><input type="radio" name="p" value="gmail"><b>Gmail</b><small>Google</small></label>
+        <label><input type="radio" name="p" value="imap"><b>Outro</b><small>IMAP</small></label>
+      </div>
+      <div class="field"><label for="em">E-mail</label><input id="em" type="email" placeholder="nome@dominio.com.br"><span class="err" id="emErr" hidden>Informe um e-mail completo, como nome@dominio.com.br.</span></div>
+      <div class="imap" id="imapF" hidden>
+        <div class="field"><label for="srv">Servidor</label><input id="srv" placeholder="imap.dominio.com.br"></div>
+        <div class="field"><label for="prt">Porta</label><input id="prt" class="num" value="993"></div>
+      </div>
+    </div>
+    <div class="dfoot"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" id="connect" value="ok">Conectar</button></div>
+  </form>
+</dialog>
+
+<script>
+const MARK={outlook:'m-outlook',gmail:'m-gmail',imap:'m-imap'};
+const ACCT={outlook:'Outlook',gmail:'Gmail',imap:'IMAP'};
+const TO={outlook:'diretor@escritorio.exemplo',gmail:'diretor.rt@gmail.exemplo',imap:'contato@dominio.exemplo'};
+let mails=[
+ {no:418,a:'gmail',from:'Marina Lopes',addr:'marina@clienteexemplo.com.br',subj:'Contrato de fornecimento — cláusula de reajuste com IBS/CBS',t:'14:27',d:0,unread:true,att:['minuta_v3.pdf'],
+  body:'Bom dia,\n\nSegue a minuta revisada pelo nosso jurídico. Ficou pendente a cláusula 7.2, que trata do reajuste de preço quando a alíquota de IBS e CBS mudar durante a transição.\n\nConseguimos falar amanhã às 10h?\n\nMarina Lopes\nCliente Exemplo Ltda'},
+ {no:417,a:'outlook',from:'Ricardo Teixeira',addr:'ricardo@escritorio.exemplo',subj:'Pauta do comitê de sexta',t:'14:05',d:0,unread:true,
+  body:'Pessoal,\n\nIncluí na pauta de sexta o item sobre split payment e o impacto no caixa dos clientes do varejo.\n\nQualquer ajuste, me avisem até quinta.\n\nRicardo'},
+ {no:416,a:'imap',from:'Associação Comercial Exemplo',addr:'eventos@acexemplo.org.br',subj:'Convite: painel sobre a transição tributária',t:'13:40',d:0,unread:true,
+  body:'Prezado,\n\nGostaríamos de contar com sua participação como painelista no encontro de 22 de janeiro, sobre o período de transição para IBS e CBS.\n\nAtenciosamente,\nAssociação Comercial Exemplo'},
+ {no:415,a:'outlook',from:'Fernanda Rocha',addr:'fernanda@escritorio.exemplo',subj:'URGENTE — prazo de resposta ao cliente Exemplo Indústria',t:'12:58',d:0,unread:true,urgent:true,
+  body:'Diretor,\n\nPrecisamos devolver o parecer sobre o enquadramento dos produtos até amanhã às 12h. A equipe fechou a análise de NCM; falta sua revisão final.\n\nFernanda'},
+ {no:414,a:'gmail',replied:'11:42',from:'Paulo Mendes',addr:'paulo.mendes@gmail.exemplo',subj:'Re: almoço na semana que vem',t:'11:20',d:0,
+  body:'Pode ser quarta? Terça estou em viagem.\n\nAbraço,\nPaulo'},
+ {no:413,a:'imap',from:'Contabilidade Exemplo',addr:'fiscal@contabexemplo.com.br',subj:'Planilha de créditos de PIS/COFINS — novembro',t:'10:02',d:0,att:['creditos_nov.xlsx'],
+  body:'Bom dia,\n\nSegue a planilha consolidada de créditos de novembro para conferência.\n\nAtt.,\nEquipe Fiscal'},
+ {no:412,a:'outlook',from:'Agenda',addr:'calendario@escritorio.exemplo',subj:'Lembrete: reunião com Cliente Exemplo Ltda às 14:00',t:'09:30',d:0,
+  body:'Reunião: Cliente Exemplo Ltda\nQuinta, 11 de dezembro, 14:00 às 15:00\nLocal: Microsoft Teams'},
+ {no:411,a:'gmail',from:'Juliana Prado',addr:'juliana@clienteexemplo2.com.br',subj:'Dúvida sobre o cashback na conta de luz',t:'18:44',d:1,
+  body:'Olá,\n\nVi uma notícia sobre devolução de imposto na conta de luz e fiquei em dúvida se vale para a nossa empresa.\n\nObrigada,\nJuliana'},
+ {no:410,a:'outlook',replied:'17:25',from:'Ricardo Teixeira',addr:'ricardo@escritorio.exemplo',subj:'Relatório mensal de horas',t:'17:10',d:1,att:['horas_nov.pdf'],
+  body:'Segue o fechamento de novembro para aprovação.\n\nRicardo'},
+ {no:409,a:'imap',from:'Fornecedor de TI Exemplo',addr:'suporte@tiexemplo.com.br',subj:'Manutenção programada no servidor de arquivos',t:'15:32',d:1,
+  body:'Informamos manutenção programada no servidor de arquivos no sábado, das 8h às 12h. Pode haver lentidão no acesso.'},
+ {no:408,a:'gmail',from:'Marina Lopes',addr:'marina@clienteexemplo.com.br',subj:'Documentos para a análise de impacto',t:'11:05',d:1,att:['sped_2025.zip'],
+  body:'Envio os SPEDs de 2025 para a análise de impacto que combinamos.\n\nMarina'},
+ {no:407,a:'outlook',from:'Fernanda Rocha',addr:'fernanda@escritorio.exemplo',subj:'Treinamento interno sobre a LC 214',t:'09:47',d:1,
+  body:'Proponho duas datas em janeiro para o treinamento interno: dia 13 ou dia 20.\n\nFernanda'}
+];
+const DAYS=['Hoje — quinta, 11 de dezembro','Ontem — quarta, 10 de dezembro'];
+let acct='all', sel=null, query='', sortAsc=false, sortKey='no', archived=0, delArmed=null;
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const rowsEl=$('#rows'), readEl=$('#read');
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pad=n=>String(n).padStart(4,'0');
+const preview=b=>b.replace(/^(Bom dia|Boa tarde|Prezad[oa]s?|Olá|Pessoal|Diretor|Oi)[^\n]*\n+/i,'').replace(/\s+/g,' ').trim();
+
+function visible(){
+  const q=query.trim().toLowerCase();
+  let v=mails.filter(m=>(acct==='all'||m.a===acct)&&(!q||(m.from+' '+m.subj+' '+m.body).toLowerCase().includes(q)));
+  v.sort((x,y)=>{const d=sortKey==='from'?x.from.localeCompare(y.from,'pt-BR'):x.no-y.no;return sortAsc?d:-d;});
+  return v;
+}
+function render(){
+  const v=visible();
+  for(const k of ['all','outlook','gmail','imap']){
+    const n=mails.filter(m=>(k==='all'||m.a===k)&&m.unread).length;
+    $(`[data-c="${k}"]`).textContent=n||'';
+  }
+  if(!v.length){
+    rowsEl.innerHTML=`<div class="empty"><strong>${query?`Nenhum e-mail com “${esc(query)}”`:'Nada nesta conta'}</strong>${query?(acct==='all'?'Busca feita nas 3 contas.':'Busca feita só em '+ACCT[acct]+'.'):'Tudo arquivado.'}${query?'<br><button class="btn" id="clearQ">Limpar busca</button>':''}</div>`;
+    const c=$('#clearQ'); if(c) c.onclick=()=>{$('#q').value='';query='';render();};
+  } else {
+    let html='',last=-1;
+    for(const m of v){
+      if(m.d!==last){html+=`<div class="group">${DAYS[m.d]}</div>`;last=m.d;}
+      html+=`<div class="row${m.unread?' unread':''}" role="option" data-no="${m.no}" aria-selected="${sel===m.no}">
+        <span class="no">${pad(m.no)}</span>
+        <span class="mark" title="${ACCT[m.a]}"><svg><use href="#${MARK[m.a]}"/></svg></span>
+        <span class="from">${esc(m.from)}</span>
+        <span class="subj">${m.urgent?'<span class="flag">Urgente · </span>':''}<b>${esc(m.subj.replace(/^URGENTE — /,''))}</b> — ${esc(preview(m.body))}</span>
+        <span class="time">${m.replied?`<svg class="i rep" role="img" aria-label="Respondido ${m.replied}"><title>Respondido ${m.replied}</title><use href="#i-reply"/></svg>`:''}${m.t}</span></div>`;
+    }
+    rowsEl.innerHTML=html;
+  }
+  const unread=mails.filter(m=>m.unread).length;
+  $('#stat').textContent=`${mails.length} e-mails · ${unread} novos`+(acct!=='all'?` · ${ACCT[acct]}`:'');
+  $('#winTitle').textContent='Entrada — '+(acct==='all'?'todas as contas':ACCT[acct]);
+  $('#archCount').textContent=archived;
+  renderRead();
+}
+function renderRead(stampNow){
+  const m=mails.find(x=>x.no===sel);
+  ['reply','fwd','archive','del'].forEach(id=>$('#'+id).disabled=!m);
+  if(!m){readEl.innerHTML=`<div class="none">Selecione um e-mail no livro de protocolo.</div>`;return;}
+  readEl.innerHTML=`<div class="read-inner scroll">
+    <div class="head-wrap">
+      <div>
+      <h3>${esc(m.subj)}</h3>
+    <dl class="meta">
+      <dt>De</dt><dd>${esc(m.from)} &lt;${esc(m.addr)}&gt;</dd>
+      <dt>Para</dt><dd>${TO[m.a]}</dd>
+      <dt>Conta</dt><dd><span class="mark" style="display:inline-block;vertical-align:-1px;margin-right:6px"><svg><use href="#${MARK[m.a]}"/></svg></span>${ACCT[m.a]}</dd>
+      <dt>Data</dt><dd class="num">${m.d?'10':'11'}/12/2026 ${m.t}</dd>
+    </dl>
+      </div>
+      <div class="stamp${stampNow?' press':''}" aria-label="Carimbo de protocolo">Recebido<b>Nº ${pad(m.no)}</b>${m.d?'10':'11'} dez 2026 · ${m.t}<br>${ACCT[m.a]}<span class="lido">Lido 14:32</span></div>
+    </div>
+    <div class="text">${esc(m.body)}</div>
+    ${m.att?`<div class="att">${m.att.map(a=>`<span><svg class="i"><use href="#i-clip"/></svg>${esc(a)}</span>`).join('')}</div>`:''}
+  </div>`;
+}
+function select(no,fromUser){
+  const m=mails.find(x=>x.no===no); if(!m) return;
+  const wasUnread=m.unread; sel=no; m.unread=false;
+  render(); renderRead(wasUnread);
+  $('#body').classList.add('reading'); $('#back').dataset.on='1';
+  const r=rowsEl.querySelector(`[data-no="${no}"]`); if(r) r.scrollIntoView({block:'nearest'});
+  disarm();
+}
+rowsEl.addEventListener('click',e=>{const r=e.target.closest('.row');if(r)select(+r.dataset.no,true);});
+rowsEl.addEventListener('keydown',e=>{
+  const v=visible(); if(!v.length) return;
+  let i=v.findIndex(m=>m.no===sel);
+  if(e.key==='ArrowDown'||e.key==='j'){e.preventDefault();select(v[Math.min(v.length-1,i+1)].no);}
+  if(e.key==='ArrowUp'||e.key==='k'){e.preventDefault();select(v[Math.max(0,i-1)].no);}
+});
+$$('#accts button').forEach(b=>b.onclick=()=>{
+  $$('.side li button').forEach(x=>x.removeAttribute('aria-current'));
+  b.setAttribute('aria-current','true'); acct=b.dataset.acct;
+  if(sel && !visible().some(m=>m.no===sel)) sel=null; render();
+});
+$$('[data-folder]').forEach(b=>b.onclick=()=>{
+  $$('.side li button').forEach(x=>x.removeAttribute('aria-current')); b.setAttribute('aria-current','true');
+  rowsEl.innerHTML=`<div class="empty"><strong>${b.querySelector('.label').textContent}</strong>Pasta fora do escopo deste mockup.</div>`;
+  sel=null; renderRead();
+});
+$('#q').addEventListener('input',e=>{query=e.target.value;render();});
+$$('.list-head [data-sort]').forEach(h=>h.onclick=()=>{
+  const k=h.dataset.sort==='time'?'no':h.dataset.sort, same=h.getAttribute('aria-sort')!=='none';
+  sortAsc=same?!sortAsc:k==='from'; sortKey=k;
+  $$('.list-head [data-sort]').forEach(x=>x.setAttribute('aria-sort','none'));
+  h.setAttribute('aria-sort',sortAsc?'ascending':'descending'); render();
+});
+function archive(){
+  if(!sel) return;
+  const r=rowsEl.querySelector(`[data-no="${sel}"]`);
+  const v=visible(), i=v.findIndex(m=>m.no===sel), next=v[i+1]||v[i-1];
+  const done=()=>{mails=mails.filter(m=>m.no!==sel);archived++;sel=next?next.no:null;render();};
+  if(r){r.classList.add('gone');setTimeout(done,200);} else done();
+}
+$('#archive').onclick=archive;
+function disarm(){clearTimeout(delArmed);delArmed=null;$('#del').classList.remove('armed');$('#delLabel').textContent='Excluir';}
+$('#del').onclick=()=>{
+  if(!sel) return;
+  if(!delArmed){$('#del').classList.add('armed');$('#delLabel').textContent='Confirmar exclusão';delArmed=setTimeout(disarm,3000);return;}
+  disarm(); archived--; archive();
+};
+$('#reply').onclick=()=>{const m=mails.find(x=>x.no===sel); if(!m) return;
+  $('#cFrom').textContent=`${ACCT[m.a]} · ${TO[m.a]}`; $('#cTo').value=m.addr; $('#cSubj').value='Re: '+m.subj.replace(/^Re: /,'');
+  $('#cBody').value=''; $('#cSend').disabled=true; $('#compose').showModal(); $('#cBody').focus();};
+$('#cBody').addEventListener('input',()=>{$('#cSend').disabled=!$('#cBody').value.trim();});
+$('#cSend').onclick=e=>{if(!$('#cBody').value.trim()){e.preventDefault();return;} const m=mails.find(x=>x.no===sel); if(!m) return; m.replied='14:33'; render(); toast(`Resposta enviada pela conta ${ACCT[m.a]} (${TO[m.a]}).`);};
+$('#fwd').onclick=()=>toast('Encaminhar abre um rascunho na conta de origem.');
+$('#back').onclick=()=>{$('#body').classList.remove('reading');delete $('#back').dataset.on;};
+function toast(t){
+  let el=$('#toast'); if(!el){el=document.createElement('div');el.id='toast';el.setAttribute('role','status');
+    el.style.cssText='position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:rgba(28,32,38,.88);color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;box-shadow:0 10px 30px rgba(52,78,104,.3);z-index:20';
+    document.body.appendChild(el);}
+  el.textContent=t; el.hidden=false; clearTimeout(el._t); el._t=setTimeout(()=>el.hidden=true,2600);
+}
+
+/* drawer */
+const drawer=$('#drawer'), tab=$('#tabAgent');
+function setDrawer(open){drawer.classList.toggle('open',open);tab.setAttribute('aria-expanded',open);if(open) drawer.querySelector('[aria-selected="true"]').focus({preventScroll:true});}
+tab.onclick=()=>setDrawer(!drawer.classList.contains('open'));
+$('#closeDrawer').onclick=()=>{setDrawer(false);tab.focus();};
+$('#menuAgent').onclick=()=>setDrawer(true);
+$$('.tabs button').forEach(b=>b.onclick=()=>{
+  $$('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));
+  $$('.panel').forEach(p=>p.hidden=p.dataset.panel!==b.dataset.tab);
+});
+$('#answerBtn').onclick=e=>{e.target.hidden=true;$('#answer').hidden=false;setQuota(93);};
+function setQuota(p){const q=$('#quota');q.classList.toggle('low',p>90);q.textContent=p>=100?'Cota esgotada — respostas voltam às 00:00':p>90?`Cota quase no fim — ${100-p}% restante hoje`:`Claude · ${p}% da cota de hoje`;}
+let paused=false;
+$('#pause').onclick=e=>{paused=!paused;e.currentTarget.lastChild.textContent=paused?'Retomar':'Pausar';
+  $('.rec b').textContent=paused?'Pausado · Teams':'Gravando · Teams';$('.rec .live').style.background=paused?'var(--chrome-lo)':'';};
+let secs=23*60+41;
+setInterval(()=>{if(paused)return;secs++;const h=String(Math.floor(secs/3600)).padStart(2,'0'),m=String(Math.floor(secs/60)%60).padStart(2,'0'),s=String(secs%60).padStart(2,'0');$('#clock').textContent=`${h}:${m}:${s}`;},1000);
+$('#askForm').onsubmit=e=>{e.preventDefault();const q=$('#askQ').value.trim();if(!q)return;
+  $('#askOut').innerHTML=`<div class="refused"><b>Sem fonte na base para “${esc(q)}”.</b> O agente não responde sem citar a norma. A pergunta fica guardada para a próxima atualização.</div>`;};
+
+/* new mail arrives: signature stamp moment */
+setTimeout(()=>{
+  mails.push({no:419,a:'outlook',from:'Fernanda Rocha',addr:'fernanda@escritorio.exemplo',subj:'Parecer revisado — Exemplo Indústria',t:'14:32',d:0,unread:true,att:['parecer_final.pdf'],
+    body:'Diretor,\n\nSegue a versão final do parecer para sua assinatura.\n\nFernanda'});
+  render(); const r=rowsEl.querySelector('[data-no="419"]'); if(r) r.classList.add('arrive');
+},6000);
+
+/* dialog */
+const dlg=$('#dlg');
+$('#addAcct').onclick=()=>dlg.showModal();
+$$('[name="p"]').forEach(r=>r.onchange=()=>$('#imapF').hidden=$('[name="p"]:checked').value!=='imap');
+$('#connect').onclick=e=>{const v=$('#em').value.trim();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)){e.preventDefault();$('#emErr').hidden=false;$('#em').focus();return;}
+  $('#emErr').hidden=true; toast('Conta conectada. Os e-mails dela entram na caixa a partir de agora.');};
+
+/* keyboard */
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='j'){e.preventDefault();tab.click();return;}
+  if(e.target.matches('input,textarea')) {if(e.key==='Escape') e.target.blur(); return;}
+  if(e.key==='/'){e.preventDefault();$('#q').focus();}
+  if(e.key==='e') archive();
+  if(e.key==='Escape'&&drawer.classList.contains('open')) setDrawer(false);
+});
+
+sel=418; mails.find(m=>m.no===418).unread=false;
+render();
+if(location.hash==='#agente'){setDrawer(true);}
+if(location.hash==='#responder'){$('#reply').click();}
+if(location.hash==='#agente-resposta'){setDrawer(true);$('#answerBtn').click();}
+</script>
+</body>
 </html>

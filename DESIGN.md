@@ -1,43 +1,517 @@
-# DESIGN.md — Tokens e Regras Visuais do Pauta
+---
+name: Pauta
+description: Consolidated e-mail inbox kept as a protocol ledger under glass, with a tax-reform agent in a side drawer.
+colors:
+  stamp: "#5B7C99"
+  stamp-deep: "#46647F"
+  stamp-primary-top: "#52728E"
+  stamp-primary-hover: "#4D6C88"
+  stamp-tint: "#E7EEF4"
+  stamp-soft: "#DCE6EE"
+  row-hover: "#F3F7FA"
+  urgent: "#9C2B2B"
+  urgent-deep: "#7A1F1F"
+  done: "#2E6A4E"
+  warn: "#8A5A12"
+  chrome-glass: "rgba(236,241,245,.74)"
+  chrome-solid: "#ECF1F5"
+  menubar-glass: "rgba(255,255,255,.55)"
+  drawer-glass: "rgba(245,248,250,.82)"
+  dialog-glass: "rgba(240,244,247,.86)"
+  chrome-hi: "#FFFFFF"
+  chrome-lo: "#C9D1D9"
+  chrome-edge: "#B3BCC6"
+  button-face-low: "#F1F5F8"
+  button-pressed: "#E2E9EF"
+  tab-inactive: "rgba(220,228,235,.7)"
+  tab-selected: "#F6F9FB"
+  box-edge: "#7D8894"
+  desk-mist: "#D7E1EA"
+  desk-glow: "#F7FAFC"
+  desk-haze: "#E9EEF5"
+  desk-shade: "#BFCFDD"
+  paper: "#FFFFFF"
+  paper-alt: "#F5F8FA"
+  rule: "#E1E7EC"
+  row-rule: "#EEF2F5"
+  scroll-thumb: "#C9D3DC"
+  ink: "#1C2026"
+  ink-2: "#48505A"
+  ink-3: "#5A636E"
+  toast-ink: "rgba(28,32,38,.88)"
+typography:
+  headline:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "20px"
+    fontWeight: 650
+    lineHeight: 1.3
+    letterSpacing: "-0.01em"
+  title:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "13px"
+    fontWeight: 600
+    lineHeight: "20px"
+    letterSpacing: "0.005em"
+  body-reading:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 400
+    lineHeight: 1.6
+  body:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: 1.45
+  body-dense:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "12.5px"
+    fontWeight: 400
+    lineHeight: 1.45
+  caption:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "12px"
+    fontWeight: 400
+    lineHeight: 1.45
+  label:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "11px"
+    fontWeight: 600
+    lineHeight: 1.45
+    letterSpacing: "0.06em"
+  numeral:
+    fontFamily: "ui-monospace, SF Mono, Cascadia Mono, Menlo, Consolas, monospace"
+    fontSize: "12px"
+    fontWeight: 400
+    lineHeight: 1.45
+    fontFeature: "tnum"
+  stamp:
+    fontFamily: "ui-monospace, SF Mono, Cascadia Mono, Menlo, Consolas, monospace"
+    fontSize: "11px"
+    fontWeight: 400
+    lineHeight: 1.35
+    letterSpacing: "0.04em"
+  stamp-number:
+    fontFamily: "ui-monospace, SF Mono, Cascadia Mono, Menlo, Consolas, monospace"
+    fontSize: "15px"
+    fontWeight: 700
+    lineHeight: 1.35
+    letterSpacing: "0.06em"
+rounded:
+  none: "0px"
+  xs: "3px"
+  sm: "4px"
+  md: "6px"
+  control: "7px"
+  lg: "8px"
+  window: "10px"
+  full: "50%"
+spacing:
+  u0-5: "4px"
+  u1: "8px"
+  u1-5: "12px"
+  u2: "16px"
+  u2-5: "20px"
+  u3: "24px"
+  u4: "32px"
+  u6: "48px"
+components:
+  menubar:
+    backgroundColor: "{colors.menubar-glass}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    height: "26px"
+    padding: "0 8px"
+  menubar-item-hover:
+    backgroundColor: "{colors.stamp-deep}"
+    textColor: "{colors.paper}"
+    rounded: "5px"
+    height: "22px"
+    padding: "2px 10px"
+  window:
+    backgroundColor: "{colors.chrome-glass}"
+    rounded: "{rounded.window}"
+  titlebar:
+    textColor: "{colors.ink}"
+    typography: "{typography.title}"
+    height: "28px"
+  titlebar-plate:
+    backgroundColor: "{colors.chrome-solid}"
+    rounded: "{rounded.sm}"
+    padding: "0 12px"
+  toolbar:
+    padding: "8px 12px"
+  button:
+    backgroundColor: "{colors.chrome-hi}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    height: "28px"
+    padding: "0 12px"
+  button-hover:
+    backgroundColor: "{colors.paper}"
+  button-active:
+    backgroundColor: "{colors.button-pressed}"
+  button-primary:
+    backgroundColor: "{colors.stamp-deep}"
+    textColor: "{colors.paper}"
+    rounded: "{rounded.control}"
+    height: "28px"
+    padding: "0 12px"
+  button-primary-hover:
+    backgroundColor: "{colors.stamp-primary-hover}"
+  button-primary-active:
+    backgroundColor: "{colors.stamp-deep}"
+  button-danger:
+    backgroundColor: "{colors.chrome-hi}"
+    textColor: "{colors.urgent}"
+    rounded: "{rounded.control}"
+    height: "28px"
+  button-danger-armed:
+    backgroundColor: "{colors.urgent}"
+    textColor: "{colors.paper}"
+    rounded: "{rounded.control}"
+    height: "28px"
+  search-field:
+    backgroundColor: "{colors.paper}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.control}"
+    height: "28px"
+    width: "280px"
+    padding: "0 10px"
+  sidebar:
+    width: "224px"
+    padding: "12px 0"
+  sidebar-item:
+    textColor: "{colors.ink}"
+    rounded: "{rounded.md}"
+    height: "28px"
+    padding: "0 8px"
+  sidebar-item-account:
+    height: "40px"
+  sidebar-item-selected:
+    backgroundColor: "{colors.stamp-deep}"
+    textColor: "{colors.paper}"
+    rounded: "{rounded.md}"
+  ledger-header:
+    backgroundColor: "{colors.paper-alt}"
+    textColor: "{colors.ink-2}"
+    typography: "{typography.caption}"
+    height: "26px"
+  ledger-group:
+    backgroundColor: "{colors.paper-alt}"
+    textColor: "{colors.ink-2}"
+    typography: "{typography.label}"
+    padding: "4px 12px"
+  ledger-row:
+    backgroundColor: "{colors.paper}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    height: "34px"
+  ledger-row-hover:
+    backgroundColor: "{colors.row-hover}"
+  ledger-row-selected:
+    backgroundColor: "{colors.stamp-deep}"
+    textColor: "{colors.paper}"
+  reading-pane:
+    backgroundColor: "{colors.paper}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body-reading}"
+    padding: "24px 32px 40px"
+  protocol-stamp:
+    backgroundColor: "{colors.stamp-tint}"
+    textColor: "{colors.stamp}"
+    typography: "{typography.stamp}"
+    rounded: "{rounded.sm}"
+    padding: "6px 10px 5px"
+  agent-tab:
+    textColor: "{colors.ink-2}"
+    width: "30px"
+  drawer:
+    backgroundColor: "{colors.drawer-glass}"
+    width: "400px"
+  drawer-tab:
+    backgroundColor: "{colors.tab-inactive}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.sm}"
+    padding: "4px 14px"
+  drawer-tab-selected:
+    backgroundColor: "{colors.tab-selected}"
+  drawer-box:
+    backgroundColor: "{colors.paper}"
+    rounded: "{rounded.lg}"
+    padding: "12px"
+  citation:
+    backgroundColor: "{colors.stamp-tint}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body-dense}"
+    rounded: "{rounded.md}"
+    padding: "8px 10px"
+  seal-unreviewed:
+    textColor: "{colors.warn}"
+    typography: "{typography.stamp}"
+    rounded: "{rounded.none}"
+    padding: "2px 6px"
+  refusal:
+    backgroundColor: "{colors.paper}"
+    textColor: "{colors.ink-2}"
+    typography: "{typography.body-dense}"
+    padding: "12px"
+  dialog:
+    backgroundColor: "{colors.dialog-glass}"
+    rounded: "{rounded.window}"
+    width: "520px"
+    padding: "20px 24px"
+  provider-card:
+    backgroundColor: "{colors.paper}"
+    rounded: "{rounded.lg}"
+    padding: "10px 12px"
+  provider-card-checked:
+    backgroundColor: "{colors.stamp-tint}"
+  field-input:
+    backgroundColor: "{colors.paper}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.md}"
+    height: "28px"
+    padding: "0 8px"
+  status-bar:
+    textColor: "{colors.ink-2}"
+    typography: "{typography.caption}"
+    height: "26px"
+    padding: "0 14px"
+  toast:
+    backgroundColor: "{colors.toast-ink}"
+    textColor: "{colors.paper}"
+    typography: "{typography.body}"
+    rounded: "{rounded.lg}"
+    padding: "8px 14px"
+---
 
-> Nota: na ausência do `DESIGN.md` externo na máquina local, este documento consolida exatamente os tokens, cores, formas e regras especificadas no briefing do projeto. Caso o arquivo original seja fornecido depois, basta substituí-lo e alinhar `src/styles/tokens.css`.
+# Design System: Pauta
 
-## 1. Tokens de Cor
-| Token | Valor | Uso |
-|---|---|---|
-| `--accent` | `#5B7C99` | Destaque azul-névoa (bordas de foco, links, seleção sutil, acentos) |
-| `--accent-fill` | `#46647F` | Preenchimentos com texto branco (botão primário, carimbo/pill ativo, foco forte) |
-| `--accent-soft` | `rgba(91, 124, 153, 0.12)` | Fundo de item selecionado na lista/lateral |
-| `--frame-glass` | `rgba(241, 244, 248, 0.84)` | Vidro translúcido exclusivo da moldura externa |
-| `--surface-paper` | `#FFFFFF` | Área de leitura e miolo do livro de protocolo (100% opaco) |
-| `--surface-subtle` | `#F7F8FA` | Cabeçalho de tabela, agrupador de dia, barra secundária |
-| `--ink-primary` | `#1C242B` | Texto principal |
-| `--ink-secondary` | `#52606D` | Metadados, prévia, rótulos |
-| `--ink-muted` | `#7B8794` | Carimbos discretos, desativados ("Em breve") |
-| `--border-hairline` | `#D9E0E7` | Divisórias finas e molduras internas |
-| `--danger` | `#9B3B3B` | Ação isolada Excluir (e confirmação de 2º clique na v1) |
-| `--stamp-ink` | `#46647F` | Tinta do carimbo "RECEBIDO Nº" |
+## Overview
 
-## 2. Tipografia
-- **Interface e leitura:** `'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif`
-- **Protocolo, horas e carimbos:** `'Cascadia Mono', 'Consolas', ui-monospace, monospace` com `font-variant-numeric: tabular-nums`
-- **Escala:** 11px (carimbos/status), 12px (menus/cabeçalhos), 13px (lista/lateral), 14px (corpo de leitura), 17px (assunto no painel de leitura).
+**Creative North Star: "The Protocol Ledger, Under Glass"**
 
-## 3. Raios, Sombras e Vidro
-- `--radius-xs`: `3px` (carimbos, badges)
-- `--radius-sm`: `6px` (botões, inputs, linhas selecionadas)
-- `--radius-md`: `10px` (diálogos/modais)
-- `--shadow-window`: `0 10px 30px rgba(20, 32, 46, 0.14)`
-- `--shadow-modal`: `0 18px 48px rgba(20, 32, 46, 0.24)`
-- **Regra do vidro:** `backdrop-filter: blur(14px)` aplica-se **somente à moldura** (barra de título listrada, barra de menus, lateral e barra de status). A área de leitura e a lista do livro de protocolo são sempre opacas (`#FFFFFF`), nunca translúcidas.
+Pauta is a single desktop window that behaves like an office's incoming-mail register. Every message from every account (Outlook, Gmail, IMAP) is entered in one ledger with a four-digit protocol number and an arrival time, and opening it strikes a receipt stamp. Half of the frame is still classic Mac: a menu bar across the top, a pinstriped title bar with close and zoom boxes, 1px structure lines between regions, mono protocol numbers. The other half is modern Apple: the window, menu bar, drawer and dialogs are frosted glass over a sky-mist desk, corners are softly rounded, and shadows are diffuse and blue-grey.
 
-## 4. Regras Nomeadas
-1. **Barra de título listrada:** faixas horizontais finas em tom frio (`repeating-linear-gradient`) inspiradas em papelaria clássica de protocolo.
-2. **Marcas por forma, nunca por cor:**
-   - **Outlook / Hotmail:** quadrado preenchido (`square`, 8x8 px)
-   - **Gmail:** anel vazado (`ring`, círculo 9x9 px sem preenchimento, borda 1.7px)
-   - **IMAP genérico:** losango preenchido (`diamond`, quadrado rotacionado 45°)
-   - Todas as marcas usam tinta neutra (`currentColor` / `--ink-secondary` ou `--accent-fill` quando selecionada), garantindo distinção independente de cor.
-3. **Excluir isolado:** botão `Excluir` fica separado à direita das ações principais (`Responder`, `Encaminhar`, `Arquivar`) por um espaçador/divisor visual; exige segundo clique de confirmação (na v0 fica desativado/informativo; ativo na v1).
-4. **Carimbo RECEBIDO Nº:** selo tipográfico em caixa alta monoespaçada no cabeçalho de leitura (`RECEBIDO Nº 00042`), acompanhado do carimbo local `LIDO hh:mm` quando aberto.
-5. **Aba Agente:** `Agente · Ctrl+J` sempre visível na borda/lateral, desativada, exibindo `Em breve`.
+The window is for a tax-firm director who reads it between and during video calls, so nothing in it competes for attention. Opaque white paper carries the content. Light glass chrome frames it. One misty-blue stamp ink marks what is selected, what is new, what is primary and what is official. Red, green and amber only report state. The agent lives in a collapsible glass drawer on the right edge and speaks only in cited, sealed answers.
+
+The world refuses the Gmail clone: coloured avatars, pill labels and AI summaries in the list. Mail is shown as it arrived.
+
+**Key Characteristics:**
+- Frosted glass chrome (window, menu bar, drawer, dialog) over a sky-mist desk; opaque white paper inside.
+- One misty-blue stamp ink for selection, unread marks, primary action, focus and stamps; its deep shade carries every white-on-accent fill.
+- Classic structure kept: menu bar, pinstriped title bar, close and zoom boxes, 1px lines between regions.
+- Monospace tabular numerals for every protocol number, time, date and count.
+- A soft corner scale (3, 4, 6, 7, 8, 10px) with circles reserved for status dots.
+- Signature gesture: the protocol stamp, struck once when a new mail is first opened.
+
+## Colors
+
+A cool, airy blue-grey system: sky-mist desk, translucent pale chrome, white paper, a single misty-blue ink and three state colours.
+
+### Primary
+- **Misty Stamp Blue** (`stamp`): the accent as a mark and an outline. Focus outline, unread protocol number and dot, account marks, the protocol stamp, the citation reference line, the checked provider card's border, the menu-bar brand glyph.
+- **Deep Stamp Blue** (`stamp-deep`): the accent as a fill. Selected ledger row, selected source-list item, menu-bar hover, the primary button's lower gradient stop and border. Every white label on the accent sits on this shade.
+- **Primary Top** (`stamp-primary-top`) and **Primary Hover** (`stamp-primary-hover`): the primary button's gradient top stop and its flat hover fill.
+- **Stamp Wash** (`stamp-tint`): the ink at its faintest. Citation background, the detected-question highlight in the transcript, the arrival flash on a new row, the checked provider card, the stamp's paper wash.
+- **Stamp Mist** (`stamp-soft`): secondary text (the account address) inside a selected source-list item.
+- **Ledger Hover** (`row-hover`): blue-leaning near-white for hovered ledger rows only.
+
+### Secondary
+- **Docket Red** (`urgent`): urgent flag text in the ledger, the Delete button's text, the armed Delete fill, the live-recording dot and its halo, field errors. **Docket Red Deep** (`urgent-deep`) is the armed Delete border.
+- **Filed Green** (`done`): replied tick in the ledger, the sync dot, the LGPD notice shield.
+- **Caution Amber** (`warn`): the "Não revisado" seal, the low-quota warning, the "Mockup · dados de exemplo" status note.
+
+### Neutral
+- **Chrome Glass** (`chrome-glass`): the window body. Title bar, toolbar, sidebar, agent tab and status bar are transparent and read through it.
+- **Chrome Solid** (`chrome-solid`): the opaque plate behind the window title, interrupting the pinstripes.
+- **Menu Bar Glass** (`menubar-glass`), **Drawer Glass** (`drawer-glass`), **Dialog Glass** (`dialog-glass`): the other three glass panes, each a little more opaque than the last surface below it.
+- **Chrome Highlight** (`chrome-hi`): the 1px top highlight on raised controls and the top of the button face.
+- **Chrome Line** (`chrome-lo`): 1px structure lines between chrome regions (under title bar and toolbar, beside sidebar and ledger, above status bar and dialog foot), toolbar separators, the paused recording dot.
+- **Chrome Edge** (`chrome-edge`): borders of buttons, fields, drawer tabs, provider cards, and the dashed refusal.
+- **Button Face Low** (`button-face-low`): bottom of the push-button gradient. **Button Pressed** (`button-pressed`): pushed button face.
+- **Unselected Tab** (`tab-inactive`) and **Selected Tab** (`tab-selected`): the drawer's folder tabs.
+- **Box Edge** (`box-edge`): the 1px frame of the title bar's close and zoom boxes.
+- **Desk Mist** (`desk-mist`): the desktop base, lit by three soft radial glows: **Desk Glow** (`desk-glow`) top left, **Desk Haze** (`desk-haze`) upper right, **Desk Shade** (`desk-shade`) bottom right.
+- **Paper** (`paper`): ledger rows, reading pane, transcript, answers, recording row, law list, fields, provider cards.
+- **Paper Alt** (`paper-alt`): ledger header, day-group bars, attachment chips, keyboard hint, scrollbar track.
+- **Rule** (`rule`): hairlines inside paper. **Row Rule** (`row-rule`): the lighter line between ledger rows and law-list items. **Scroll Thumb** (`scroll-thumb`): scrollbar thumb.
+- **Ink** (`ink`), **Ink 2** (`ink-2`), **Ink 3** (`ink-3`): primary text, secondary text and labels, tertiary text (protocol numbers, times, metadata labels, placeholders).
+- **Toast Ink** (`toast-ink`): the translucent ink fill of the toast.
+
+### Named Rules
+**The One Ink Rule.** Misty Stamp Blue is the only hue that means "this". Selection, primary action, focus, unread and official marks all use it, in its mark shade (`stamp`) or its fill shade (`stamp-deep`), and nothing decorative ever does. A second accent hue does not exist.
+
+**The Deep Fill Rule.** White text on the accent sits on Deep Stamp Blue, never on Misty Stamp Blue. The lighter shade marks, outlines and tints; the deeper shade fills.
+
+**The State-Only Colour Rule.** Red, green and amber report a state (urgent, replied or connected, unreviewed or low quota). They are never decoration, never a category and never an account identity.
+
+**The Shape-Not-Hue Accounts Rule.** Accounts are told apart by a 12px mark in stamp ink: filled square for Outlook, ring for Gmail, outlined diamond for IMAP. Never by colour, never by avatar.
+
+## Typography
+
+**Display Font:** none. The window has no display tier.
+**Body Font:** the platform UI face: -apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif.
+**Label/Mono Font:** ui-monospace, SF Mono, Cascadia Mono, Menlo, Consolas, monospace.
+
+**Character:** The platform face (SF Pro on Mac, Segoe UI Variable on Windows) makes Pauta read as a native application, not a web page, rendered antialiased. The monospace carries the ledger: numbers, clocks and stamps line up like a typed register.
+
+### Hierarchy
+- **Headline** (650, 20px, 1.3, -0.01em): the open e-mail's subject in the reading pane, balanced, max 28em. The largest type in the window.
+- **Title** (600, 13px, 20px line, 0.005em): window and dialog titles, centred on the Chrome Solid plate over the pinstripes.
+- **Body Reading** (400, 15px, 1.6): the e-mail body, pre-wrapped as received, max 68ch.
+- **Body** (400, 13px, 1.45): all UI text: menus, buttons, ledger rows, sidebar, metadata. Unread sender and subject rise to weight 650; read subjects sit at 500.
+- **Body Dense** (400, 12.5px): agent drawer copy: transcript, citation, refusal.
+- **Caption** (400, 12px): ledger header, status bar, attachments, quota lines, notices, field errors.
+- **Label** (600, 11px, 0.06em, uppercase): source-list group headings ("Contas", "Pastas") and drawer section headings. Day-group bars use the same size at 0.04em, sentence case.
+- **Numeral** (mono, 12px, tabular): protocol numbers zero-padded to four digits, times, dates, counts, the recording clock, the port field.
+- **Stamp** (mono, 11px, 0.04em, uppercase; number line 15px, 700, 0.06em): the protocol stamp and the "Não revisado" seal.
+
+### Named Rules
+**The Ledger Numeral Rule.** Every number a person might compare (protocol number, time, date, count, clock) is set in the monospace with tabular figures. Proportional digits never appear in a column.
+
+**The No Display Rule.** Nothing in the window is larger than the 20px subject line. Chrome never enlarges type to make a point; emphasis comes from weight and stamp ink.
+
+## Layout
+
+One window on a desk. A 26px glass menu bar spans the top of the screen, above the desk. The desk pads the window by 16px (20px at the bottom). Inside the window, top to bottom: the 28px title bar, the toolbar (8px by 12px padding), the body, and the 26px status bar.
+
+The body is four columns: source list (224px fixed), protocol ledger (46% of the body, minimum 420px), reading pane (fills the rest), and a 30px vertical Agent tab at the right edge. The drawer opens to 400px over the reading pane, anchored to the tab, and never reflows the ledger.
+
+The ledger is a five-column grid: Nº (72px), account mark (28px), sender (120 to 170px), subject with preview (fluid), time (64px, right-aligned). Rows are 34px. Day groups ("Hoje — quinta, 11 de dezembro") are sticky bars.
+
+Spacing runs on an 8px unit (`--u`) with 4px half-steps: 4, 8, 12, 16, 20, 24, 32, 48.
+
+Responsive behaviour:
+- At 1100px and below the ledger takes 50% with no minimum.
+- At 820px and below the desk padding drops to 0 and the window loses its radius and side borders. The menu items, the sync status and the sidebar hide, and the ledger takes the full width. Rows become two lines (Nº, mark, sender, time; then the subject at 12.5px). Opening a mail swaps the ledger for the reading pane, with a "Lista" back button in the toolbar, and the reading padding drops to 16px. The drawer is capped at the viewport minus the tab.
+- The reading pane is a container. Below 600px of its own width, the stamp moves above the subject and the padding drops to 20px.
+
+## Elevation & Depth
+
+Hybrid, and strictly divided. Chrome is glass: translucent fills with `saturate(1.5) blur(28px)` behind them, so the sky-mist desk glows through. Paper is opaque and flat. Only the things that float cast shadows: the window on the desk, the open drawer, the dialog and the toast. Every shadow is a soft blue-grey, never black. Inside a paper pane nothing casts a shadow; separation there is a hairline rule. Raised controls keep one classic cue: a 1px white highlight on their top edge.
+
+### Shadow Vocabulary
+- **Window float** (`box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 28px 70px rgba(52,78,104,.20), 0 3px 10px rgba(52,78,104,.10)`): the main window on the desk.
+- **Dialog float** (`box-shadow: 0 30px 80px rgba(52,78,104,.30), 0 4px 12px rgba(52,78,104,.12)`): modal dialogs, over a backdrop of `rgba(200,214,226,.45)` with a 3px blur.
+- **Drawer cast** (`box-shadow: -16px 0 40px rgba(52,78,104,.16)`): the open agent drawer over the reading pane.
+- **Toast** (`box-shadow: 0 10px 30px rgba(52,78,104,.3)`): transient confirmation on Toast Ink.
+- **Control raised** (`box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(52,78,104,.10)`): push buttons.
+- **Primary raised** (`box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 1px 3px rgba(70,100,127,.30)`): the primary button.
+- **Control pressed** (`box-shadow: inset 0 1px 2px rgba(52,78,104,.18)`): button active.
+- **Field inset** (`box-shadow: inset 0 1px 2px rgba(52,78,104,.10)`; `.08` on dialog and ask inputs): search field and text inputs.
+- **Toolbar highlight** (`box-shadow: inset 0 1px 0 rgba(255,255,255,.7)`): the toolbar's top edge.
+- **Etched separator** (`background: var(--chrome-lo); box-shadow: 1px 0 0 rgba(255,255,255,.8)`): toolbar separators.
+- **Live halo** (`box-shadow: 0 0 0 3px rgba(156,43,43,.18)`): the recording dot on the Agent tab.
+
+### Named Rules
+**The Glass Chrome Rule.** Translucency and backdrop blur belong to chrome only: the window body, the menu bar, the agent drawer, the dialog and its backdrop, the toast. Paper and reading surfaces (ledger rows, reading pane, transcript, answers, citations, fields) are always opaque. The sticky day-group bar is the one paper-side exception, at 92% opacity with an 8px blur, so scrolled rows never show through legibly.
+
+**The Mist Shadow Rule.** Shadows are tinted blue-grey (`rgba(52,78,104,…)`, or `rgba(70,100,127,…)` under the primary button) and diffuse. Never black, never a hard offset.
+
+**The Flat Paper Rule.** Paper surfaces carry no shadow. Only the window, drawer, dialog and toast float.
+
+## Shapes
+
+Softly rounded, on a fixed scale. The window and dialogs take 10px. Containers inside the drawer (recording row, transcript, answer, law list), the provider cards and the toast take 8px. Push buttons and the search field take 7px. Source-list items, text inputs, the compose textarea and the citation take 6px. The title plate, the protocol stamp and the drawer tabs (top corners only) take 4px. The close and zoom boxes and the keyboard hint take 3px. Menu-bar items take 5px. The scrollbar thumb is 8px. Circles appear only as status dots: unread (9px), sync (7px), live recording (8px to 9px).
+
+Structure stays classic: 1px Chrome Line borders between regions, a 1px translucent border around the window and dialogs (`rgba(70,90,110,.30)`), and the menu bar's 1px bottom line (`rgba(120,135,150,.28)`).
+
+The title bar's close and zoom boxes are 13px squares with a 1px Box Edge border, a white-to-`#E4EAEF` face and a white top highlight. The title sits on a Chrome Solid plate that interrupts the pinstripes. The pinstripes are 1px lines on a 2px pitch (`rgba(150,166,182,.32)`), in a 12px band starting 8px down, over the glass.
+
+The stamp is the one rotated object (-2deg at rest). The "Não revisado" seal echoes it at -1.5deg and stays square.
+
+### Named Rules
+**The Soft Scale Rule.** Corners come from the scale (3, 4, 6, 7, 8, 10px), larger for larger and more outer objects. Nothing is pill-shaped, and circles are reserved for status dots.
+
+## Components
+
+### Menu bar
+Classic application menu bar in glass. 26px, Menu Bar Glass with the chrome blur, a 1px translucent bottom line. The brand mark (14px stamp glyph in stamp ink, "Pauta" in bold) is followed by flat menu items 22px tall with 10px side padding. Hover fills the item with Deep Stamp Blue and white text, at a 5px radius. The right side holds the sync status (green dot) and the date and time in numerals.
+
+### Window and title bar
+- **Frame:** Chrome Glass with the chrome blur, a 1px translucent border, a 10px radius and the Window float.
+- **Title bar:** 28px, transparent over the glass, a 1px Chrome Line below. A centred 600 13px title on the Chrome Solid plate over the pinstripes, a close box 12px from the left and a zoom box 12px from the right. Dialogs reuse the same title bar.
+
+### Buttons
+- **Shape:** gently rounded (7px), 28px tall, 12px side padding, 6px icon gap, 16px line icons at 1.5 stroke.
+- **Default:** white to Button Face Low gradient, Chrome Edge border, Control raised. Hover turns the face white. Active sinks to Button Pressed with Control pressed. Background and shadow ease over 0.15s. Disabled drops to 55% opacity in Ink 3.
+- **Primary:** a Primary Top to Deep Stamp Blue gradient, Deep Stamp Blue border, white text, Primary raised. Hover flattens to Primary Hover and active to Deep Stamp Blue. One primary per region: "Responder" in the toolbar, "Responder com fonte" and "Perguntar" in the drawer, "Enviar" and "Conectar" in the dialogs.
+- **Danger, armed:** "Excluir" sits isolated after an etched separator, with red text on the default face. The first click arms it: red fill, red-deep border, white text, label "Confirmar exclusão" for 3 seconds. The second click executes. Selecting another mail disarms it.
+- **Toolbar order:** primary, secondary actions, separator, danger, then the search field pushed right.
+
+### Search field
+280px, 85% white, 7px radius, a Chrome Edge border with Field inset, and a 16px search icon. A "/" key hint sits in a 3px-radius mono chip on Paper Alt. Focus draws a 2px stamp-ink outline 1px out around the whole field.
+
+### Source list (sidebar)
+224px, transparent over the window glass, 12px vertical padding, a 1px Chrome Line on the right. Group labels are uppercase 11px. Items are 28px (accounts 40px, with the address on a second 11px line in Ink 3), with 8px padding and a 6px radius. Hover is 60% white. Selected is a Deep Stamp Blue fill with white text and counts, and the address in Stamp Mist. Unread counts sit at the right in numerals. The foot holds a full-width "Adicionar conta…" button above a Chrome Line.
+
+### Protocol ledger
+The signature list, on opaque paper. A 26px Paper Alt header with Rule column dividers. Sortable headers (Nº, Remetente, Hora) show a small filled triangle only when active, and the active header goes to Ink at weight 600. Sticky day-group bars in Paper Alt at 92% with an 8px blur. Rows:
+- **Number:** four-digit mono numeral in Ink 3. Unread rows show it in stamp ink at weight 600, after a filled 9px stamp-ink dot. Read rows keep the dot's width as blank space so numbers stay aligned.
+- **Content:** account mark, sender, then the subject in Ink with the first line of the body after an em dash in Ink 2. Urgent mail prefixes "Urgente ·" in Docket Red.
+- **Time:** right-aligned numerals. A replied mail adds a 13px green reply tick.
+- **States:** hover is Ledger Hover (0.12s). Selected is a full Deep Stamp Blue fill with every child in white. A new arrival flashes from Stamp Wash (0.5s). An archived row slides 24px right and fades (0.22s).
+- **Keyboard:** arrows or j/k move, "e" archives, "/" focuses search.
+
+### Reading pane with protocol stamp
+Opaque white paper with 24px by 32px padding. A head block holds the subject (Headline) and a two-column metadata list (De, Para, Conta, Data), with the stamp to the right, and a rule below. The body text follows as received, with no summary. Attachments are Paper Alt chips with a Rule border and a paper-clip icon. Empty state: "Selecione um e-mail no livro de protocolo." centred in Ink 3.
+
+**The protocol stamp:** a 1.5px stamp-ink border at a 4px radius, a 2px white gap and a fine inner line in stamp ink at 55%, on Stamp Wash at 55%, rotated -2deg and multiplied over the paper. Uppercase mono reads "Recebido", then "Nº 0418" at 15px, then the date, time and account. A dashed rule separates "Lido 14:32".
+
+### Agent drawer
+- **Agent tab:** a 30px strip on the window's right edge, transparent over the glass, a 1px Chrome Line on the left. Vertical text reads "Agente · Ctrl+J" above a red live dot with the Live halo. Hover goes to 60% white.
+- **Drawer:** 400px of Drawer Glass with the chrome blur that slides open over the reading pane (width transition 0.24s), with a 1px Chrome Line and the Drawer cast. The header holds "Agente", the quota line (Caption in Ink 2, turning amber and bold when low) and a close button.
+- **Tabs:** classic folder tabs ("Reunião", "Perguntar", "Base legal"). 1px Chrome Edge with no bottom border, 4px top corners, overlapping by 1px. Inactive tabs are Unselected Tab. The selected tab is Selected Tab and bold, and merges into the panel.
+- **Recording row:** white box, 8px radius, Rule border, red live dot, "Gravando · Teams" with a numeral clock, and a Pausar/Retomar button. Paused turns the dot Chrome Line. Below it, the LGPD notice with a green shield.
+- **Transcript:** white box, 8px radius, max 168px, scrolling. The timestamp is mono 11px, the speaker bold. The detected question is highlighted in Stamp Wash.
+- **Detected questions:** a 44px time column plus the question, separated by rules.
+
+### Citation block and "Não revisado" seal
+**The answer** is a white box with a Rule border and an 8px radius. **The citation** inside it has a 1px border in stamp ink at 45% on Stamp Wash, at a 6px radius. The reference line is in mono 11px stamp ink, and the literal excerpt is in typographic quotes, upright. Below sits a row: the seal on the left and "Copiar com citação" on the right.
+
+**The seal:** uppercase mono 11px in Caution Amber, with a 1.5px amber border, 2px by 6px padding, square, rotated -1.5deg. It reads "Não revisado".
+
+**The refusal:** when there is no source, a white box with a 1px dashed Chrome Edge border. Bold Ink lead "Sem fonte na base." followed by Ink 2 explanation. No answer text.
+
+### Dialog
+Modal in Dialog Glass with the chrome blur, a 1px translucent border, a 10px radius and the Dialog float, over a misty blurred backdrop. It reuses the title bar. The body has 20px by 24px padding with an Ink 2 lead sentence. Two dialogs exist: "Responder" (De line, Para and Assunto fields, a 14px textarea at 6px radius, "Enviar") and "Adicionar conta". Provider choice is three white cards at 8px radius with a Chrome Edge border; the checked card gets a stamp-ink border and inset ring on Stamp Wash. Fields are a 96px label column plus a 28px input at 6px radius with Field inset. Errors show in red 12px under the input. The foot is right-aligned, Cancel then primary, over a Chrome Line, with 12px by 24px padding.
+
+### Status bar
+26px, transparent over the window glass, a 1px Chrome Line on top, Caption in Ink 2, 14px side padding. Left: the count of mails and new mails. Right: per-account sync state, then the sample-data note in Caution Amber.
+
+### Toast
+Fixed bottom-centre, 44px from the bottom. Toast Ink fill, white 13px text, 8px by 14px padding, 8px radius, with the Toast shadow. Lasts 2.6s and confirms a sent or connected action in plain words.
+
+### Motion
+One easing for everything: `cubic-bezier(.16,1,.3,1)`, an exponential ease-out. Stamp press 0.32s: from 1.35x scale, blurred and transparent, to set. Arrival flash 0.5s. Archive slide 0.22s. Drawer 0.24s. Button state 0.15s. Row hover 0.12s. `prefers-reduced-motion` removes every animation and transition.
+
+**The One Strike Rule.** The stamp strikes once, the first time an unread mail is opened. Re-opening a read mail shows the stamp already set, with no animation.
+
+**The Cited-or-Refused Rule.** Every agent answer carries a citation block and the "Não revisado" seal. Without a source the agent shows the dashed refusal and nothing else.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** use stamp ink for every selected, unread, primary, focused or official mark, and for nothing else: `stamp` for marks, outlines and tints, `stamp-deep` for fills under white text.
+- **Do** set protocol numbers as four-digit zero-padded mono numerals, with tabular figures in every column of numbers.
+- **Do** keep glass on chrome: window body, menu bar, drawer, dialog and toast, with `saturate(1.5) blur(28px)`.
+- **Do** keep paper panes opaque and flat, and separate their parts with hairline rules (`rule`, `row-rule`).
+- **Do** draw structure with 1px lines and give raised controls a 1px white top highlight.
+- **Do** take every radius from the scale: 10px window and dialog, 8px containers, 7px buttons and search, 6px items and inputs, 4px tabs and stamp, 3px boxes and key hints.
+- **Do** tint every shadow blue-grey (`rgba(52,78,104,…)`) and keep it diffuse.
+- **Do** isolate destructive actions after a separator and require an armed second click.
+- **Do** show every agent answer with a literal citation and the amber "Não revisado" seal, or show the dashed refusal.
+- **Do** honour `prefers-reduced-motion` by removing all animation.
+
+### Don't:
+- **Don't** use coloured avatars, pill-shaped labels or AI summaries in the ledger. Mail is listed as it arrived.
+- **Don't** give accounts their own colours. Use the square, ring and diamond marks in stamp ink.
+- **Don't** introduce a second accent hue, or use red, green or amber for anything but state.
+- **Don't** put white text on `stamp`; fill with `stamp-deep` instead.
+- **Don't** make paper or reading surfaces translucent, or blur what sits behind them.
+- **Don't** put shadows inside paper panes or on rows, or use black or hard-offset shadows. Only the window, drawer, dialog and toast float.
+- **Don't** round anything into a pill, or go past 10px. Circles are reserved for status dots.
+- **Don't** enlarge type past the 20px subject line, or add a display face.
+- **Don't** repeat the stamp animation on mail that has already been read.

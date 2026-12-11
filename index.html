@@ -1,333 +1,294 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="pt-BR">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Pauta — Livro de Protocolo</title>
-    <link rel="stylesheet" href="/src/styles/tokens.css" />
-    <link rel="stylesheet" href="/src/styles/app.css" />
-  </head>
-  <body>
-    <div id="app" class="app-shell">
-      <!-- Barra de título listrada (moldura com vidro) -->
-      <header class="titlebar glass-frame" data-tauri-drag-region>
-        <div class="titlebar-left" data-tauri-drag-region>
-          <span class="app-emblem" aria-hidden="true"></span>
-          <span class="titlebar-title">Pauta</span>
-          <span class="titlebar-sep">·</span>
-          <span class="titlebar-sub">Livro de Protocolo (v0 · somente leitura)</span>
-        </div>
-        <div class="titlebar-controls">
-          <button id="win-min" class="win-btn" type="button" title="Minimizar" aria-label="Minimizar">&#x2212;</button>
-          <button id="win-max" class="win-btn" type="button" title="Maximizar" aria-label="Maximizar">&#x25A1;</button>
-          <button id="win-close" class="win-btn win-btn-close" type="button" title="Fechar" aria-label="Fechar">&#x2715;</button>
-        </div>
-      </header>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pauta — Entrada</title>
+  <link rel="stylesheet" href="/src/styles/tokens.css" />
+  <link rel="stylesheet" href="/src/styles/app.css" />
+</head>
+<body>
 
-      <!-- Barra de menus (moldura com vidro) -->
-      <nav class="menubar glass-frame" aria-label="Menu principal">
-        <div class="menu-group">
-          <button class="menu-trigger" type="button" data-menu="arquivo">Arquivo</button>
-          <div class="menu-dropdown" data-dropdown="arquivo" hidden>
-            <button type="button" data-action="add-account">Adicionar conta…</button>
-            <button type="button" data-action="sync-now">Sincronizar agora</button>
-            <hr />
-            <button type="button" data-action="quit">Sair</button>
-          </div>
-        </div>
-        <div class="menu-group">
-          <button class="menu-trigger" type="button" data-menu="editar">Editar</button>
-          <div class="menu-dropdown" data-dropdown="editar" hidden>
-            <button type="button" data-action="focus-search">Buscar na caixa ( / )</button>
-            <button type="button" data-action="clear-search">Limpar busca (Esc)</button>
-          </div>
-        </div>
-        <div class="menu-group">
-          <button class="menu-trigger" type="button" data-menu="exibir">Exibir</button>
-          <div class="menu-dropdown" data-dropdown="exibir" hidden>
-            <button type="button" data-action="sort-date">Ordenar por Hora</button>
-            <button type="button" data-action="sort-protocol">Ordenar por Nº de Protocolo</button>
-            <button type="button" data-action="sort-sender">Ordenar por Remetente</button>
-          </div>
-        </div>
-        <div class="menu-group">
-          <button class="menu-trigger" type="button" data-menu="contas">Contas</button>
-          <div class="menu-dropdown" data-dropdown="contas" hidden>
-            <button type="button" data-action="add-account">Adicionar conta…</button>
-            <button type="button" data-action="filter-all">Mostrar todas as contas</button>
-          </div>
-        </div>
-        <div class="menu-group">
-          <button class="menu-trigger" type="button" data-menu="ajuda">Ajuda</button>
-          <div class="menu-dropdown" data-dropdown="ajuda" hidden>
-            <button type="button" data-action="show-about">Sobre o Pauta</button>
-          </div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-stamp" viewBox="0 0 16 16"><path d="M6 2h4v4.5l1.5 2.5h-7L6 6.5z"/><path d="M2.5 11h11v2.5h-11z"/></symbol>
+  <symbol id="i-reply" viewBox="0 0 16 16"><path d="M6.5 4 2.5 8l4 4"/><path d="M2.5 8H10a3.5 3.5 0 0 1 3.5 3.5V13"/></symbol>
+  <symbol id="i-fwd" viewBox="0 0 16 16"><path d="M9.5 4l4 4-4 4"/><path d="M13.5 8H6A3.5 3.5 0 0 0 2.5 11.5V13"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 16 16"><path d="M2 3h12v3H2z"/><path d="M3 6v7h10V6"/><path d="M6.5 8.5h3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.5 4h11"/><path d="M6 4V2.5h4V4"/><path d="M3.5 4l.8 9.5h7.4l.8-9.5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9.5 4 3h8l2 6.5V13H2z"/><path d="M2 9.5h3.5l1 1.5h3l1-1.5H14"/></symbol>
+  <symbol id="i-sent" viewBox="0 0 16 16"><path d="M14 2 2 7l5 2 2 5z"/><path d="M14 2 7 9"/></symbol>
+  <symbol id="i-box" viewBox="0 0 16 16"><path d="M2 4h12v9H2z"/><path d="M2 4l1-2h10l1 2"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 16 16"><path d="M10.5 4.5 5.8 9.2a1.5 1.5 0 0 0 2.1 2.1l5-5a3 3 0 0 0-4.2-4.2l-5 5a4.5 4.5 0 0 0 6.4 6.4l3.4-3.4"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 2.5V6H9.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></symbol>
+  <symbol id="m-outlook" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="m-gmail" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="m-imap" viewBox="0 0 10 10"><path d="M5 .9 9.1 5 5 9.1.9 5z" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+</svg>
+
+<header class="menubar" role="menubar">
+  <span class="brand"><svg class="i"><use href="#i-stamp"/></svg>Pauta</span>
+
+  <div class="menu-wrap">
+    <button class="m" role="menuitem" type="button" data-menu="arquivo">Arquivo</button>
+    <div class="menu-pop" data-dropdown="arquivo" hidden>
+      <button type="button" data-action="add-account">Adicionar conta…</button>
+      <button type="button" data-action="sync-now">Sincronizar agora</button>
+      <hr />
+      <button type="button" data-action="quit">Sair</button>
+    </div>
+  </div>
+
+  <div class="menu-wrap">
+    <button class="m" role="menuitem" type="button" data-menu="editar">Editar</button>
+    <div class="menu-pop" data-dropdown="editar" hidden>
+      <button type="button" data-action="focus-search">Buscar nas contas ( / )</button>
+      <button type="button" data-action="clear-search">Limpar busca (Esc)</button>
+    </div>
+  </div>
+
+  <div class="menu-wrap">
+    <button class="m" role="menuitem" type="button" data-menu="caixa">Caixa</button>
+    <div class="menu-pop" data-dropdown="caixa" hidden>
+      <button type="button" data-action="sort-date">Ordenar por Hora</button>
+      <button type="button" data-action="sort-protocol">Ordenar por Nº</button>
+      <button type="button" data-action="sort-sender">Ordenar por Remetente</button>
+      <hr />
+      <button type="button" data-action="filter-all">Todas as contas</button>
+    </div>
+  </div>
+
+  <button class="m" role="menuitem" type="button" disabled title="Agente de reforma tributária — Em breve">Agente</button>
+
+  <div class="menu-wrap">
+    <button class="m" role="menuitem" type="button" data-menu="janela">Janela</button>
+    <div class="menu-pop" data-dropdown="janela" hidden>
+      <button type="button" data-action="win-min">Minimizar</button>
+      <button type="button" data-action="win-max">Maximizar / Restaurar</button>
+    </div>
+  </div>
+
+  <div class="menu-wrap">
+    <button class="m" role="menuitem" type="button" data-menu="ajuda">Ajuda</button>
+    <div class="menu-pop" data-dropdown="ajuda" hidden>
+      <button type="button" data-action="show-about">Sobre o Pauta</button>
+    </div>
+  </div>
+
+  <div class="right">
+    <span class="sync" id="menu-sync"><span class="dot" id="menu-sync-dot" aria-hidden="true"></span><span id="menu-sync-label">Pronto</span></span>
+    <span class="num" id="menu-clock"></span>
+  </div>
+</header>
+
+<div class="desk">
+  <main class="window" aria-label="Pauta — Entrada">
+    <div class="titlebar" data-tauri-drag-region>
+      <button class="close" id="win-close" type="button" title="Fechar" aria-label="Fechar janela"></button>
+      <h1 id="winTitle" data-tauri-drag-region>Entrada — todas as contas</h1>
+      <button class="close zoom" id="win-max" type="button" title="Maximizar / Restaurar" aria-label="Maximizar janela"></button>
+    </div>
+
+    <div class="toolbar" role="toolbar" aria-label="Ações do e-mail">
+      <button class="btn back" id="back" type="button"><svg class="i"><use href="#i-back"/></svg>Lista</button>
+      <button class="btn primary" id="reply" type="button" disabled title="Disponível na v1"><svg class="i"><use href="#i-reply"/></svg>Responder</button>
+      <button class="btn hide-s" id="fwd" type="button" disabled title="Disponível na v1"><svg class="i"><use href="#i-fwd"/></svg>Encaminhar</button>
+      <button class="btn" id="archive" type="button" disabled title="Disponível na v1"><svg class="i"><use href="#i-archive"/></svg><span class="hide-s">Arquivar</span></button>
+      <button class="btn" id="syncBtn" type="button" title="Sincronizar contas (somente leitura)"><svg class="i"><use href="#i-sync"/></svg><span class="hide-s" id="syncLabel">Sincronizar</span></button>
+      <span class="sep hide-s" aria-hidden="true"></span>
+      <button class="btn danger hide-s" id="del" type="button" disabled title="Disponível na v1"><svg class="i"><use href="#i-trash"/></svg><span id="delLabel">Excluir</span></button>
+      <label class="search">
+        <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="q" type="search" size="1" placeholder="Buscar nas contas" aria-label="Buscar e-mails" autocomplete="off" />
+        <span class="kbd hide-s">/</span>
+      </label>
+    </div>
+
+    <div class="body" id="body">
+      <nav class="side" aria-label="Contas e pastas">
+        <h2>Contas</h2>
+        <ul id="accts"></ul>
+
+        <h2>Pastas</h2>
+        <ul id="folders">
+          <li>
+            <button type="button" data-folder="sent">
+              <svg class="i"><use href="#i-sent"/></svg>
+              <span class="label">Enviados</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" data-folder="archive">
+              <svg class="i"><use href="#i-box"/></svg>
+              <span class="label">Arquivados</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" disabled title="Disponível na v1">
+              <svg class="i"><use href="#i-trash"/></svg>
+              <span class="label">Lixeira</span>
+            </button>
+          </li>
+        </ul>
+
+        <div class="foot">
+          <button class="btn" id="addAcct" type="button">
+            <svg class="i"><use href="#i-plus"/></svg>Adicionar conta…
+          </button>
         </div>
       </nav>
 
-      <!-- Barra de ferramentas -->
-      <div class="toolbar glass-frame">
-        <div class="toolbar-actions">
-          <button id="btn-reply" class="tb-btn" type="button" disabled title="Disponível na v1 — v0 é somente leitura">Responder</button>
-          <button id="btn-forward" class="tb-btn" type="button" disabled title="Disponível na v1 — v0 é somente leitura">Encaminhar</button>
-          <button id="btn-archive" class="tb-btn" type="button" disabled title="Disponível na v1 — v0 é somente leitura">Arquivar</button>
-          <span class="tb-divider" aria-hidden="true"></span>
-          <button id="btn-sync" class="tb-btn tb-btn-accent" type="button">Sincronizar</button>
-          <button id="btn-add-account" class="tb-btn" type="button">Adicionar conta…</button>
+      <section class="list" aria-label="Livro de protocolo">
+        <div class="list-head" role="row">
+          <button type="button" aria-sort="none" data-sort="protocol">Nº<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
+          <button type="button" aria-label="Conta" disabled></button>
+          <button type="button" aria-sort="none" data-sort="sender">Remetente<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
+          <button type="button" class="c-subj" aria-sort="none" disabled>Assunto</button>
+          <button type="button" aria-sort="descending" data-sort="date">Hora<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
         </div>
+        <div class="rows scroll" id="rows" role="listbox" aria-label="E-mails" tabindex="0"></div>
+      </section>
 
-        <div class="toolbar-right">
-          <div class="search-wrap">
-            <input
-              id="search-input"
-              class="search-input"
-              type="search"
-              placeholder="Buscar remetente, assunto, corpo ou Nº (/)"
-              aria-label="Buscar mensagens"
-              autocomplete="off"
-            />
-            <kbd class="search-kbd">/</kbd>
-          </div>
-          <span class="tb-spacer-danger" aria-hidden="true"></span>
-          <button
-            id="btn-delete"
-            class="tb-btn tb-btn-danger"
-            type="button"
-            disabled
-            title="Disponível na v1 (exige 2º clique e move para Lixeira)"
-          >
-            Excluir
-          </button>
+      <article class="read" id="read" aria-live="polite">
+        <div class="none">Selecione um e-mail no livro de protocolo.</div>
+      </article>
+
+      <button
+        class="tab-agent"
+        id="tabAgent"
+        type="button"
+        disabled
+        aria-disabled="true"
+        title="Agente de reforma tributária — Em breve"
+      >
+        <span>Agente · Ctrl+J</span>
+        <span class="soon">Em breve</span>
+      </button>
+    </div>
+
+    <footer class="status" role="status" aria-live="polite">
+      <span id="stat">0 e-mails · 0 novos</span>
+      <span class="grow"></span>
+      <span id="status-accounts" class="hide-s">Nenhuma conta conectada</span>
+    </footer>
+  </main>
+</div>
+
+<!-- Diálogo: Adicionar conta (fiel ao mockup) -->
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <div class="titlebar">
+    <button class="close" id="dlgClose" type="button" aria-label="Fechar"></button>
+    <h1 id="dlgTitle">Adicionar conta</h1>
+  </div>
+  <form id="acctForm" novalidate>
+    <div class="dbody">
+      <p>A caixa junta os e-mails como chegam. Nada é resumido nem reescrito.</p>
+
+      <div class="prov" role="radiogroup" aria-label="Provedor">
+        <label>
+          <input type="radio" name="p" value="hotmail" checked />
+          <span class="prov-head">
+            <span class="mark"><svg><use href="#m-outlook"/></svg></span>
+            <b>Outlook</b>
+          </span>
+          <small>Microsoft (OAuth2)</small>
+        </label>
+        <label>
+          <input type="radio" name="p" value="gmail" />
+          <span class="prov-head">
+            <span class="mark"><svg><use href="#m-gmail"/></svg></span>
+            <b>Gmail</b>
+          </span>
+          <small>Senha de app</small>
+        </label>
+        <label>
+          <input type="radio" name="p" value="imap" />
+          <span class="prov-head">
+            <span class="mark"><svg><use href="#m-imap"/></svg></span>
+            <b>Outro</b>
+          </span>
+          <small>IMAP</small>
+        </label>
+      </div>
+
+      <div class="field">
+        <label for="em">E-mail</label>
+        <input id="em" type="email" placeholder="nome@dominio.com.br" autocomplete="off" />
+        <span class="err" id="emErr" hidden>Informe um e-mail completo, como nome@dominio.com.br.</span>
+      </div>
+
+      <div class="field">
+        <label for="accDisp">Nome</label>
+        <input id="accDisp" type="text" placeholder="Opcional (ex.: Escritório)" autocomplete="off" />
+      </div>
+
+      <div id="msInfo" class="note-box">
+        Desde 16/09/2024 a Microsoft exige login OAuth2 no navegador (sem senha). O acesso na v0 é somente leitura (<code>EXAMINE</code>).
+        <div id="msCfgWarn" class="warn-inline" hidden>
+          ID do cliente Microsoft Entra não encontrado em <code>%APPDATA%\Pauta\pauta.config.json</code>. Veja o <code>README.md</code>.
         </div>
       </div>
 
-      <!-- Corpo principal: Lateral + Livro de Protocolo + Leitura + Aba Agente -->
-      <main class="workspace">
-        <aside class="sidebar glass-frame" aria-label="Contas e pastas">
-          <section class="sidebar-section">
-            <h2 class="sidebar-heading">Pastas</h2>
-            <ul id="folder-list" class="nav-list">
-              <li>
-                <button class="nav-item is-active" type="button" data-folder="inbox">
-                  <span>Entrada</span>
-                  <span id="badge-inbox-unread" class="nav-count">0</span>
-                </button>
-              </li>
-              <li>
-                <button class="nav-item" type="button" data-folder="sent">
-                  <span>Enviados</span>
-                  <span class="nav-ro">leitura</span>
-                </button>
-              </li>
-              <li>
-                <button class="nav-item" type="button" data-folder="archive">
-                  <span>Arquivados</span>
-                  <span class="nav-ro">leitura</span>
-                </button>
-              </li>
-            </ul>
-          </section>
-
-          <section class="sidebar-section sidebar-accounts">
-            <div class="sidebar-heading-row">
-              <h2 class="sidebar-heading">Contas</h2>
-              <button id="sidebar-add-btn" class="link-btn" type="button">+ Adicionar</button>
-            </div>
-            <ul id="account-list" class="nav-list"></ul>
-          </section>
-
-          <div class="sidebar-legend" aria-label="Legenda das marcas por forma">
-            <span class="legend-item">
-              <svg class="acct-mark" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" fill="currentColor" /></svg>
-              Outlook
-            </span>
-            <span class="legend-item">
-              <svg class="acct-mark" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
-              Gmail
-            </span>
-            <span class="legend-item">
-              <svg class="acct-mark" viewBox="0 0 12 12" aria-hidden="true"><rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" /></svg>
-              IMAP
-            </span>
-          </div>
-        </aside>
-
-        <!-- Lista em forma de livro de protocolo (papel opaco, nunca vidro) -->
-        <section class="protocol-pane" aria-label="Livro de protocolo">
-          <div class="protocol-header" role="row">
-            <button class="col-sort col-proto" type="button" data-sort="protocol">
-              Nº <span class="sort-ind" data-ind="protocol"></span>
-            </button>
-            <span class="col-mark" title="Conta (marca por forma)"></span>
-            <button class="col-sort col-sender" type="button" data-sort="sender">
-              Remetente <span class="sort-ind" data-ind="sender"></span>
-            </button>
-            <span class="col-subject">Assunto e prévia</span>
-            <button class="col-sort col-time is-sorted" type="button" data-sort="date">
-              Hora <span class="sort-ind" data-ind="date">↓</span>
-            </button>
-          </div>
-          <div id="protocol-list" class="protocol-list" role="listbox" aria-label="Mensagens protocoladas"></div>
-        </section>
-
-        <!-- Painel de leitura (papel 100% opaco, nunca vidro) -->
-        <section id="reader-pane" class="reader-pane" aria-label="Painel de leitura">
-          <div class="reader-empty">
-            <p class="reader-empty-title">Nenhum e-mail selecionado</p>
-            <p class="reader-empty-sub">Use <code>j</code>/<code>k</code> ou as setas para navegar no livro de protocolo.</p>
-          </div>
-        </section>
-
-        <!-- Aba lateral do Agente de Reforma Tributária (desativada / Em breve) -->
-        <aside class="agent-rail glass-frame" aria-label="Agente de Reforma Tributária (em breve)">
-          <button
-            id="agent-tab-btn"
-            class="agent-tab"
-            type="button"
-            disabled
-            aria-disabled="true"
-            title="Agente de reforma tributária — Em breve"
-          >
-            <span class="agent-tab-label">Agente · Ctrl+J</span>
-            <span class="agent-tab-badge">Em breve</span>
-          </button>
-        </aside>
-      </main>
-
-      <!-- Barra de status (moldura com vidro) -->
-      <footer class="statusbar glass-frame" role="status" aria-live="polite">
-        <div id="status-counts" class="status-counts">0 e-mails · 0 novos</div>
-        <div id="status-accounts" class="status-accounts">Nenhuma conta conectada</div>
-      </footer>
-    </div>
-
-    <!-- Modal: Adicionar conta… -->
-    <div id="account-modal-backdrop" class="modal-backdrop" hidden>
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
-        <div class="modal-header">
-          <h2 id="account-modal-title">Adicionar conta…</h2>
-          <button id="account-modal-close" class="modal-close" type="button" aria-label="Fechar">&#x2715;</button>
+      <div id="gmailF" hidden>
+        <div class="field">
+          <label for="gmailPass">Senha de app</label>
+          <input id="gmailPass" type="password" placeholder="16 caracteres do Google" autocomplete="off" />
         </div>
-
-        <form id="account-form" class="modal-body" novalidate>
-          <fieldset class="provider-fieldset">
-            <legend>Escolha o provedor</legend>
-            <div class="provider-grid">
-              <label class="provider-card is-selected" data-provider-card="hotmail">
-                <input type="radio" name="provider" value="hotmail" checked />
-                <svg class="acct-mark acct-mark-lg" viewBox="0 0 12 12" aria-hidden="true">
-                  <rect x="2" y="2" width="8" height="8" fill="currentColor" />
-                </svg>
-                <span class="provider-name">Hotmail / Outlook</span>
-                <span class="provider-sub">Conta pessoal Microsoft (OAuth2)</span>
-              </label>
-
-              <label class="provider-card" data-provider-card="gmail">
-                <input type="radio" name="provider" value="gmail" />
-                <svg class="acct-mark acct-mark-lg" viewBox="0 0 12 12" aria-hidden="true">
-                  <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.8" />
-                </svg>
-                <span class="provider-name">Gmail</span>
-                <span class="provider-sub">IMAP com senha de app do Google</span>
-              </label>
-
-              <label class="provider-card" data-provider-card="imap">
-                <input type="radio" name="provider" value="imap" />
-                <svg class="acct-mark acct-mark-lg" viewBox="0 0 12 12" aria-hidden="true">
-                  <rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" />
-                </svg>
-                <span class="provider-name">Outro IMAP</span>
-                <span class="provider-sub">Servidor corporativo / próprio</span>
-              </label>
-            </div>
-          </fieldset>
-
-          <div class="field-row">
-            <label for="acc-email">E-mail</label>
-            <input id="acc-email" name="email" type="email" required placeholder="diretor@exemplo.com.br" />
-          </div>
-
-          <div class="field-row">
-            <label for="acc-display">Nome de exibição (opcional)</label>
-            <input id="acc-display" name="display_name" type="text" placeholder="Ex.: Pessoal, Escritório" />
-          </div>
-
-          <!-- Bloco Hotmail / Microsoft OAuth2 -->
-          <div id="section-hotmail" class="provider-section">
-            <div class="info-box">
-              Desde 16/09/2024 a Microsoft exige login OAuth2 (sem senha). O botão abaixo abre seu navegador para autorizar somente leitura via <code>outlook.office365.com:993</code>.
-            </div>
-            <div id="ms-config-warning" class="warn-box" hidden>
-              ID do cliente Microsoft Entra não encontrado em <code>%APPDATA%\Pauta\pauta.config.json</code>. Consulte o <code>README.md</code> para registrar o app gratuito no Entra.
-            </div>
-          </div>
-
-          <!-- Bloco Gmail -->
-          <div id="section-gmail" class="provider-section" hidden>
-            <div class="field-row">
-              <label for="acc-gmail-pass">Senha de app do Google (16 caracteres)</label>
-              <input id="acc-gmail-pass" name="gmail_password" type="password" autocomplete="off" placeholder="xxxx xxxx xxxx xxxx" />
-            </div>
-            <div class="info-box">
-              Conecta em <code>imap.gmail.com:993</code> (TLS) somente leitura. Exige verificação em duas etapas ativa na conta Google. A senha fica salva apenas no Gerenciador de Credenciais do Windows.
-            </div>
-          </div>
-
-          <!-- Bloco IMAP Genérico -->
-          <div id="section-imap" class="provider-section" hidden>
-            <div class="field-row">
-              <label for="acc-imap-pass">Senha</label>
-              <input id="acc-imap-pass" name="imap_password" type="password" autocomplete="off" />
-            </div>
-            <div class="field-grid-3">
-              <div class="field-row">
-                <label for="acc-imap-host">Servidor IMAP</label>
-                <input id="acc-imap-host" name="imap_host" type="text" placeholder="imap.escritorio.com.br" />
-              </div>
-              <div class="field-row">
-                <label for="acc-imap-port">Porta</label>
-                <input id="acc-imap-port" name="imap_port" type="number" value="993" min="1" max="65535" />
-              </div>
-              <div class="field-row">
-                <label for="acc-imap-tls">Segurança</label>
-                <select id="acc-imap-tls" name="imap_tls">
-                  <option value="tls" selected>TLS (993)</option>
-                  <option value="starttls">STARTTLS (143)</option>
-                  <option value="none">Sem TLS (teste local)</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div id="account-form-error" class="error-box" hidden></div>
-
-          <div class="modal-footer">
-            <button id="account-cancel-btn" class="tb-btn" type="button">Cancelar</button>
-            <button id="account-submit-btn" class="btn-primary" type="submit">Entrar com Microsoft</button>
-          </div>
-        </form>
+        <div class="note-box">Conecta em <code>imap.gmail.com:993</code> (TLS). Exige verificação em duas etapas. Salva só no Gerenciador de Credenciais do Windows.</div>
       </div>
-    </div>
 
-    <!-- Modal: Sobre o Pauta -->
-    <div id="about-modal-backdrop" class="modal-backdrop" hidden>
-      <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="about-modal-title">
-        <div class="modal-header">
-          <h2 id="about-modal-title">Sobre o Pauta</h2>
-          <button id="about-modal-close" class="modal-close" type="button" aria-label="Fechar">&#x2715;</button>
+      <div class="imap" id="imapF" hidden>
+        <div class="field">
+          <label for="imapPass">Senha</label>
+          <input id="imapPass" type="password" autocomplete="off" />
         </div>
-        <div class="modal-body">
-          <p><strong>Pauta</strong> — Caixa de entrada consolidada em livro de protocolo.</p>
-          <p id="about-version" class="muted-text"></p>
-          <p class="muted-text">Dados locais: <code id="about-datadir"></code></p>
-          <p class="muted-text">v0 opera exclusivamente com <code>EXAMINE</code> e <code>BODY.PEEK[]</code>: nada é alterado no servidor.</p>
+        <div class="field">
+          <label for="srv">Servidor</label>
+          <input id="srv" placeholder="imap.dominio.com.br" />
         </div>
-        <div class="modal-footer">
-          <button id="about-ok-btn" class="btn-primary" type="button">Fechar</button>
+        <div class="field">
+          <label for="prt">Porta</label>
+          <input id="prt" class="num" value="993" />
+        </div>
+        <div class="field">
+          <label for="imapTls">Segurança</label>
+          <select id="imapTls">
+            <option value="tls" selected>TLS (993)</option>
+            <option value="starttls">STARTTLS (143)</option>
+          </select>
         </div>
       </div>
+
+      <div class="form-err" id="formErr" hidden></div>
     </div>
 
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+    <div class="dfoot">
+      <button class="btn" id="dlgCancel" type="button">Cancelar</button>
+      <button class="btn primary" id="connect" type="submit">Entrar com Microsoft</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Diálogo: Sobre o Pauta -->
+<dialog id="aboutDlg" aria-labelledby="aboutTitle">
+  <div class="titlebar">
+    <button class="close" id="aboutClose" type="button" aria-label="Fechar"></button>
+    <h1 id="aboutTitle">Sobre o Pauta</h1>
+  </div>
+  <div class="dbody">
+    <p><strong>Pauta</strong> — caixa de entrada consolidada em livro de protocolo.</p>
+    <p id="aboutVer"></p>
+    <p>Dados locais: <code id="aboutDir"></code></p>
+    <p>v0 opera exclusivamente em modo somente leitura (<code>EXAMINE</code> + <code>BODY.PEEK[]</code>).</p>
+  </div>
+  <div class="dfoot">
+    <button class="btn primary" id="aboutOk" type="button">Fechar</button>
+  </div>
+</dialog>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
 </html>

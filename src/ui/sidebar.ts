@@ -1,75 +1,102 @@
+import type { FolderKind } from "../api";
 import { state } from "../state";
-import { escapeHtml, renderAccountMarkSvg } from "./marks";
+import { escapeHtml, providerLabel, renderAccountMark } from "./marks";
 
 export function renderSidebar(callbacks: {
-  onSelectFolder: (folder: "inbox" | "sent" | "archive") => void;
+  onSelectFolder: (folder: FolderKind) => void;
   onSelectAccount: (accountId: string | null) => void;
   onRemoveAccount: (accountId: string, email: string) => void;
 }): void {
-  const folderButtons = document.querySelectorAll<HTMLButtonElement>("#folder-list .nav-item");
-  folderButtons.forEach((btn) => {
-    const f = btn.dataset.folder as "inbox" | "sent" | "archive";
-    btn.classList.toggle("is-active", state.folder === f);
+  const acctList = document.getElementById("accts");
+  if (acctList) {
+    const isAllInbox = state.folder === "inbox" && state.accountFilter === null;
+    const totalUnread = state.counts.unread > 0 ? String(state.counts.unread) : "";
+
+    let html = `
+      <li>
+        <button type="button" ${isAllInbox ? 'aria-current="true"' : ""} data-acct="all">
+          <svg class="i"><use href="#i-inbox"/></svg>
+          <span class="label">Todas as contas</span>
+          <span class="count">${totalUnread}</span>
+        </button>
+      </li>
+    `;
+
+    for (const acc of state.accounts) {
+      const isActive = state.folder === "inbox" && state.accountFilter === acc.id;
+      const unread = state.unreadByAccount[acc.id] || 0;
+      const title =
+        acc.display_name && acc.display_name !== acc.email
+          ? acc.display_name
+          : providerLabel(acc.provider);
+
+      html += `
+        <li>
+          <button
+            type="button"
+            class="acct"
+            ${isActive ? 'aria-current="true"' : ""}
+            data-acct="${escapeHtml(acc.id)}"
+            title="${escapeHtml(acc.email)}"
+          >
+            ${renderAccountMark(acc.provider)}
+            <span class="label">
+              ${escapeHtml(title)}
+              <span class="addr">${escapeHtml(acc.email)}</span>
+            </span>
+            <span class="count">${unread > 0 ? unread : ""}</span>
+          </button>
+          <button
+            type="button"
+            class="acct-rm"
+            data-rm-acct="${escapeHtml(acc.id)}"
+            data-rm-email="${escapeHtml(acc.email)}"
+            title="Remover conta do Pauta (não altera o servidor)"
+            aria-label="Remover ${escapeHtml(acc.email)}"
+          ><svg class="i" style="width:12px;height:12px"><use href="#i-x"/></svg></button>
+        </li>
+      `;
+    }
+
+    acctList.innerHTML = html;
+
+    acctList.querySelectorAll<HTMLButtonElement>("[data-acct]").forEach((btn) => {
+      btn.onclick = () => {
+        const val = btn.dataset.acct;
+        callbacks.onSelectAccount(val === "all" ? null : val || null);
+      };
+    });
+
+    acctList.querySelectorAll<HTMLButtonElement>("[data-rm-acct]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        callbacks.onRemoveAccount(btn.dataset.rmAcct!, btn.dataset.rmEmail || "");
+      };
+    });
+  }
+
+  document.querySelectorAll<HTMLButtonElement>("#folders [data-folder]").forEach((btn) => {
+    const f = btn.dataset.folder as FolderKind;
+    if (state.folder === f) {
+      btn.setAttribute("aria-current", "true");
+    } else {
+      btn.removeAttribute("aria-current");
+    }
     btn.onclick = () => callbacks.onSelectFolder(f);
   });
 
-  const unreadBadge = document.getElementById("badge-inbox-unread");
-  if (unreadBadge) {
-    unreadBadge.textContent = String(state.counts.unread);
+  // Atualiza título da janela no padrão do mockup: "Entrada — todas as contas"
+  const titleEl = document.getElementById("winTitle");
+  if (titleEl) {
+    if (state.folder === "sent") {
+      titleEl.textContent = "Enviados — somente leitura";
+    } else if (state.folder === "archive") {
+      titleEl.textContent = "Arquivados — somente leitura";
+    } else if (state.accountFilter) {
+      const acc = state.accounts.find((a) => a.id === state.accountFilter);
+      titleEl.textContent = `Entrada — ${acc ? acc.display_name || providerLabel(acc.provider) : "conta"}`;
+    } else {
+      titleEl.textContent = "Entrada — todas as contas";
+    }
   }
-
-  const list = document.getElementById("account-list");
-  if (!list) return;
-
-  const allActive = state.accountFilter === null ? "is-active" : "";
-  let html = `
-    <li>
-      <button class="nav-item ${allActive}" type="button" data-account-filter="">
-        <span class="account-nav-label">
-          <span class="account-nav-text">Todas as contas</span>
-        </span>
-        <span class="nav-count">${state.accounts.length}</span>
-      </button>
-    </li>
-  `;
-
-  for (const acc of state.accounts) {
-    const active = state.accountFilter === acc.id ? "is-active" : "";
-    html += `
-      <li class="account-nav-row">
-        <button class="nav-item ${active}" type="button" data-account-filter="${escapeHtml(acc.id)}" title="${escapeHtml(acc.email)}">
-          <span class="account-nav-label">
-            ${renderAccountMarkSvg(acc.provider)}
-            <span class="account-nav-text">${escapeHtml(acc.display_name)}</span>
-          </span>
-        </button>
-        <button
-          class="account-remove-btn"
-          type="button"
-          data-remove-account="${escapeHtml(acc.id)}"
-          data-remove-email="${escapeHtml(acc.email)}"
-          title="Remover conta do Pauta (não altera o servidor)"
-          aria-label="Remover ${escapeHtml(acc.email)}"
-        >&#x2715;</button>
-      </li>
-    `;
-  }
-
-  list.innerHTML = html;
-
-  list.querySelectorAll<HTMLButtonElement>("[data-account-filter]").forEach((btn) => {
-    btn.onclick = () => {
-      const val = btn.dataset.accountFilter || "";
-      callbacks.onSelectAccount(val === "" ? null : val);
-    };
-  });
-
-  list.querySelectorAll<HTMLButtonElement>("[data-remove-account]").forEach((btn) => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      const id = btn.dataset.removeAccount!;
-      const email = btn.dataset.removeEmail || "";
-      callbacks.onRemoveAccount(id, email);
-    };
-  });
 }

@@ -8,16 +8,50 @@ import { renderSidebar } from "./ui/sidebar";
 import { renderStatusBar } from "./ui/statusBar";
 
 let searchDebounce: number | null = null;
+let openAddAccountFn: () => void = () => {};
+
+function showToast(text: string): void {
+  let el = document.getElementById("toast") as (HTMLElement & { _t?: number }) | null;
+  if (!el) {
+    el = document.createElement("div") as HTMLElement & { _t?: number };
+    el.id = "toast";
+    el.setAttribute("role", "status");
+    el.style.cssText =
+      "position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:rgba(28,32,38,.88);color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;box-shadow:0 10px 30px rgba(52,78,104,.3);z-index:50";
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+  el.hidden = false;
+  if (el._t) window.clearTimeout(el._t);
+  el._t = window.setTimeout(() => {
+    if (el) el.hidden = true;
+  }, 2600);
+}
 
 async function refreshAccountsAndStatus(): Promise<void> {
-  const [accounts, statuses, counts] = await Promise.all([
+  const [accounts, statuses, counts, allInbox] = await Promise.all([
     api.listAccounts(),
     api.getSyncStatus(),
     api.getInboxCounts(),
+    api.listMessages({
+      folder: "inbox",
+      account_id: null,
+      search: "",
+      sort_by: "date",
+      sort_dir: "desc",
+    }),
   ]);
   state.accounts = accounts;
   state.statuses = statuses;
   state.counts = counts;
+
+  const byAcct: Record<string, number> = {};
+  for (const m of allInbox) {
+    if (!m.is_read_local) {
+      byAcct[m.account_id] = (byAcct[m.account_id] || 0) + 1;
+    }
+  }
+  state.unreadByAccount = byAcct;
 
   if (state.accountFilter && !accounts.some((a) => a.id === state.accountFilter)) {
     state.accountFilter = null;
@@ -48,7 +82,11 @@ async function refreshMessages(): Promise<void> {
     state.selectedDetail = null;
   }
 
-  renderProtocolList((id) => void selectMessage(id));
+  renderProtocolList({
+    onSelectMessage: (id) => void selectMessage(id),
+    onClearSearch: clearSearchNow,
+    onAddAccount: () => openAddAccountFn(),
+  });
   renderReader({
     onShowImages: handleShowImages,
     onOpenAttachment: (attId) => void handleOpenAttachment(attId),
@@ -74,6 +112,7 @@ async function selectFolder(folder: FolderKind): Promise<void> {
 }
 
 async function selectAccountFilter(accountId: string | null): Promise<void> {
+  state.folder = "inbox";
   state.accountFilter = accountId;
   renderSidebar({
     onSelectFolder: (f) => void selectFolder(f),
@@ -90,25 +129,44 @@ async function removeAccount(accountId: string, email: string): Promise<void> {
   if (!confirmed) return;
   await api.removeAccount(accountId);
   await refreshAll();
+  showToast(`Conta ${email} removida do Pauta.`);
 }
 
 async function selectMessage(messageId: string): Promise<void> {
+  const summary = state.messages.find((m) => m.id === messageId);
+  const wasUnread = summary ? !summary.is_read_local : false;
+
   state.selectedMessageId = messageId;
-  renderProtocolList((id) => void selectMessage(id));
+  if (wasUnread) {
+    state.stampAnimateMessageId = messageId;
+  }
 
   try {
     const detail = await api.getMessage(messageId);
     state.selectedDetail = detail;
 
-    // Atualiza estado local na lista sem alterar o servidor.
-    const idx = state.messages.findIndex((m) => m.id === messageId);
-    if (idx !== -1) {
-      state.messages[idx].is_read_local = true;
-      state.messages[idx].read_at_local = detail.read_at_local;
+    if (summary) {
+      summary.is_read_local = true;
+      summary.read_at_local = detail.read_at_local;
+      if (wasUnread && state.unreadByAccount[summary.account_id]) {
+        state.unreadByAccount[summary.account_id] = Math.max(
+          0,
+          state.unreadByAccount[summary.account_id] - 1
+        );
+      }
     }
 
     state.counts = await api.getInboxCounts();
-    renderProtocolList((id) => void selectMessage(id));
+
+    document.getElementById("body")?.classList.add("reading");
+    const backBtn = document.getElementById("back");
+    if (backBtn) backBtn.dataset.on = "1";
+
+    renderProtocolList({
+      onSelectMessage: (id) => void selectMessage(id),
+      onClearSearch: clearSearchNow,
+      onAddAccount: () => openAddAccountFn(),
+    });
     renderReader({
       onShowImages: handleShowImages,
       onOpenAttachment: (attId) => void handleOpenAttachment(attId),
@@ -175,21 +233,18 @@ async function handleOpenAttachment(attachmentId: string): Promise<void> {
 async function triggerSync(): Promise<void> {
   if (state.syncing) return;
   state.syncing = true;
-  const syncBtn = document.getElementById("btn-sync") as HTMLButtonElement | null;
-  if (syncBtn) {
-    syncBtn.disabled = true;
-    syncBtn.textContent = "Sincronizando…";
-  }
+  const syncBtn = document.getElementById("syncBtn") as HTMLButtonElement | null;
+  const syncLabel = document.getElementById("syncLabel");
+  if (syncBtn) syncBtn.disabled = true;
+  if (syncLabel) syncLabel.textContent = "Sincronizando…";
 
   try {
     await api.syncNow();
     await refreshAll();
   } finally {
     state.syncing = false;
-    if (syncBtn) {
-      syncBtn.disabled = false;
-      syncBtn.textContent = "Sincronizar";
-    }
+    if (syncBtn) syncBtn.disabled = false;
+    if (syncLabel) syncLabel.textContent = "Sincronizar";
   }
 }
 
@@ -218,37 +273,48 @@ function moveSelection(delta: number): void {
   }
 }
 
+function clearSearchNow(): void {
+  const q = document.getElementById("q") as HTMLInputElement | null;
+  if (q) {
+    q.value = "";
+    q.blur();
+  }
+  if (state.search !== "") {
+    state.search = "";
+    void refreshMessages();
+  }
+}
+
 function setupMenus(actions: {
   openAddAccount: () => void;
   openAbout: () => void;
   focusSearch: () => void;
-  clearSearch: () => void;
 }): void {
-  const closeAllMenus = () => {
-    document.querySelectorAll<HTMLElement>(".menu-dropdown").forEach((d) => (d.hidden = true));
-    document.querySelectorAll<HTMLElement>(".menu-trigger").forEach((t) => t.classList.remove("is-open"));
+  const closeMenus = () => {
+    document.querySelectorAll<HTMLElement>(".menu-pop").forEach((d) => (d.hidden = true));
+    document.querySelectorAll<HTMLElement>(".menubar .m").forEach((t) => t.classList.remove("is-open"));
   };
 
-  document.querySelectorAll<HTMLButtonElement>(".menu-trigger").forEach((trigger) => {
+  document.querySelectorAll<HTMLButtonElement>(".menubar [data-menu]").forEach((trigger) => {
     trigger.onclick = (e) => {
       e.stopPropagation();
       const name = trigger.dataset.menu;
-      const dd = document.querySelector<HTMLElement>(`.menu-dropdown[data-dropdown="${name}"]`);
-      const wasOpen = dd ? !dd.hidden : false;
-      closeAllMenus();
-      if (dd && !wasOpen) {
-        dd.hidden = false;
+      const pop = document.querySelector<HTMLElement>(`.menu-pop[data-dropdown="${name}"]`);
+      const wasOpen = pop ? !pop.hidden : false;
+      closeMenus();
+      if (pop && !wasOpen) {
+        pop.hidden = false;
         trigger.classList.add("is-open");
       }
     };
   });
 
-  document.addEventListener("click", closeAllMenus);
+  document.addEventListener("click", closeMenus);
 
-  document.querySelectorAll<HTMLButtonElement>(".menu-dropdown [data-action]").forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>(".menu-pop [data-action]").forEach((btn) => {
     btn.onclick = () => {
       const action = btn.dataset.action;
-      closeAllMenus();
+      closeMenus();
       switch (action) {
         case "add-account":
           actions.openAddAccount();
@@ -263,7 +329,7 @@ function setupMenus(actions: {
           actions.focusSearch();
           break;
         case "clear-search":
-          actions.clearSearch();
+          clearSearchNow();
           break;
         case "sort-date":
           toggleSort("date");
@@ -277,6 +343,12 @@ function setupMenus(actions: {
         case "filter-all":
           void selectAccountFilter(null);
           break;
+        case "win-min":
+          void api.window.minimize();
+          break;
+        case "win-max":
+          void api.window.toggleMaximize();
+          break;
         case "show-about":
           actions.openAbout();
           break;
@@ -286,62 +358,56 @@ function setupMenus(actions: {
 }
 
 async function bootstrap(): Promise<void> {
-  // Controles da janela customizada
-  document.getElementById("win-min")?.addEventListener("click", () => void api.window.minimize());
-  document.getElementById("win-max")?.addEventListener("click", () => void api.window.toggleMaximize());
+  // Quadradinhos clássico-modernos da barra de título ligados aos comandos da janela
   document.getElementById("win-close")?.addEventListener("click", () => void api.window.close());
+  document.getElementById("win-max")?.addEventListener("click", () => void api.window.toggleMaximize());
+
+  // Botão Voltar à lista em telas estreitas
+  document.getElementById("back")?.addEventListener("click", () => {
+    document.getElementById("body")?.classList.remove("reading");
+    const backBtn = document.getElementById("back");
+    if (backBtn) delete backBtn.dataset.on;
+  });
 
   const accountModal = setupAccountModal(async () => {
     await refreshAll();
+    showToast("Conta conectada. Os e-mails dela entram na caixa a partir de agora.");
   });
+  openAddAccountFn = () => accountModal.open();
 
-  // Modal Sobre
-  const aboutBackdrop = document.getElementById("about-modal-backdrop") as HTMLElement;
-  const closeAbout = () => (aboutBackdrop.hidden = true);
-  const openAbout = () => {
-    const vEl = document.getElementById("about-version");
-    const dEl = document.getElementById("about-datadir");
-    if (vEl) vEl.textContent = state.appInfo?.version || "0.1.0 (v0)";
-    if (dEl) dEl.textContent = state.appInfo?.data_dir || "%APPDATA%\\Pauta";
-    aboutBackdrop.hidden = false;
+  // Diálogo Sobre
+  const aboutDlg = document.getElementById("aboutDlg") as HTMLDialogElement;
+  const closeAbout = () => {
+    if (aboutDlg.open) aboutDlg.close();
   };
-  document.getElementById("about-modal-close")?.addEventListener("click", closeAbout);
-  document.getElementById("about-ok-btn")?.addEventListener("click", closeAbout);
-  aboutBackdrop.addEventListener("click", (e) => {
-    if (e.target === aboutBackdrop) closeAbout();
-  });
+  const openAbout = () => {
+    const v = document.getElementById("aboutVer");
+    const d = document.getElementById("aboutDir");
+    if (v) v.textContent = state.appInfo?.version || "0.1.0 (v0)";
+    if (d) d.textContent = state.appInfo?.data_dir || "%APPDATA%\\Pauta";
+    if (!aboutDlg.open) aboutDlg.showModal();
+  };
+  document.getElementById("aboutClose")?.addEventListener("click", closeAbout);
+  document.getElementById("aboutOk")?.addEventListener("click", closeAbout);
 
-  // Botões da barra de ferramentas e lateral
-  document.getElementById("btn-sync")?.addEventListener("click", () => void triggerSync());
-  document.getElementById("btn-add-account")?.addEventListener("click", () => accountModal.open());
-  document.getElementById("sidebar-add-btn")?.addEventListener("click", () => accountModal.open());
+  document.getElementById("syncBtn")?.addEventListener("click", () => void triggerSync());
+  document.getElementById("addAcct")?.addEventListener("click", () => accountModal.open());
 
-  // Ordenação pelas colunas do livro de protocolo
-  document.querySelectorAll<HTMLButtonElement>(".col-sort").forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>(".list-head [data-sort]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const col = btn.dataset.sort as SortBy;
-      toggleSort(col);
+      toggleSort(btn.dataset.sort as SortBy);
     });
   });
 
-  // Busca local
-  const searchInput = document.getElementById("search-input") as HTMLInputElement;
+  const qInput = document.getElementById("q") as HTMLInputElement;
   const focusSearch = () => {
-    searchInput.focus();
-    searchInput.select();
+    qInput.focus();
+    qInput.select();
   };
-  const clearSearch = () => {
-    searchInput.value = "";
-    searchInput.blur();
-    if (state.search !== "") {
-      state.search = "";
-      void refreshMessages();
-    }
-  };
-  searchInput.addEventListener("input", () => {
+  qInput.addEventListener("input", () => {
     if (searchDebounce !== null) window.clearTimeout(searchDebounce);
     searchDebounce = window.setTimeout(() => {
-      state.search = searchInput.value;
+      state.search = qInput.value;
       void refreshMessages();
     }, 140);
   });
@@ -350,7 +416,6 @@ async function bootstrap(): Promise<void> {
     openAddAccount: () => accountModal.open(),
     openAbout,
     focusSearch,
-    clearSearch,
   });
 
   setupShortcuts({
@@ -358,20 +423,22 @@ async function bootstrap(): Promise<void> {
     onPrev: () => moveSelection(-1),
     onFocusSearch: focusSearch,
     onEscape: () => {
-      if (accountModal.isOpen()) {
-        accountModal.close();
-      } else if (!aboutBackdrop.hidden) {
-        closeAbout();
-      } else {
-        clearSearch();
-      }
+      if (accountModal.isOpen()) accountModal.close();
+      else if (aboutDlg.open) closeAbout();
+      else clearSearchNow();
     },
   });
 
-  // Carrega dados iniciais e escuta eventos do sincronizador em segundo plano
+  // Atualiza relógio da barra de menus a cada 30s
+  window.setInterval(() => renderStatusBar(), 30_000);
+
   try {
     state.appInfo = await api.getAppInfo();
     await refreshAll();
+    // Em modo prévia de navegador (sem Tauri), seleciona a primeira mensagem para comparar com o mockup.
+    if (!("__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>)) && state.messages.length > 0) {
+      await selectMessage(state.messages[0].id);
+    }
     await api.onSyncUpdated(() => {
       void refreshAll();
     });

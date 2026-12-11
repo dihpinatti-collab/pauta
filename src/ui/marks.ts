@@ -9,26 +9,43 @@ export function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
-/**
- * Marcas das contas por FORMA, nunca por cor:
- * - quadrado = Outlook/Hotmail
- * - anel = Gmail
- * - losango = IMAP
- */
-export function renderAccountMarkSvg(provider: Provider, extraClass = ""): string {
-  const cls = `acct-mark ${extraClass}`.trim();
+export function providerSymbolId(provider: Provider): string {
   switch (provider) {
     case "hotmail":
-      return `<svg class="${cls}" viewBox="0 0 12 12" role="img" aria-label="Outlook/Hotmail"><title>Outlook/Hotmail</title><rect x="2" y="2" width="8" height="8" fill="currentColor" /></svg>`;
+      return "m-outlook";
     case "gmail":
-      return `<svg class="${cls}" viewBox="0 0 12 12" role="img" aria-label="Gmail"><title>Gmail</title><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>`;
+      return "m-gmail";
     case "imap":
-      return `<svg class="${cls}" viewBox="0 0 12 12" role="img" aria-label="IMAP"><title>IMAP</title><rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" /></svg>`;
+      return "m-imap";
   }
 }
 
+export function providerLabel(provider: Provider): string {
+  switch (provider) {
+    case "hotmail":
+      return "Outlook";
+    case "gmail":
+      return "Gmail";
+    case "imap":
+      return "IMAP";
+  }
+}
+
+/**
+ * Marcas das contas por FORMA (nunca por cor):
+ * - quadrado preenchido = Outlook/Hotmail
+ * - anel = Gmail
+ * - losango vazado = IMAP
+ */
+export function renderAccountMark(provider: Provider): string {
+  const sym = providerSymbolId(provider);
+  const title = providerLabel(provider);
+  return `<span class="mark" title="${title}"><svg role="img" aria-label="${title}"><use href="#${sym}"/></svg></span>`;
+}
+
+/** Número de protocolo em 4 dígitos monoespaçados (conforme DESIGN.md). */
 export function formatProtocolNumber(num: number): string {
-  return String(num).padStart(5, "0");
+  return String(num).padStart(4, "0");
 }
 
 export function formatTimeHm(dateIso: string): string {
@@ -40,33 +57,49 @@ export function formatTimeHm(dateIso: string): string {
 export function formatFullDate(dateIso: string): string {
   const d = new Date(dateIso);
   if (Number.isNaN(d.getTime())) return dateIso;
-  return d.toLocaleString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const day = String(d.getDate()).padStart(2, "0");
+  const mon = String(d.getMonth() + 1).padStart(2, "0");
+  const yr = d.getFullYear();
+  return `${day}/${mon}/${yr} ${formatTimeHm(dateIso)}`;
+}
+
+export function formatStampDate(dateIso: string): string {
+  const d = new Date(dateIso);
+  if (Number.isNaN(d.getTime())) return "";
+  const months = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${day} ${months[d.getMonth()]} ${d.getFullYear()} · ${formatTimeHm(dateIso)}`;
+}
+
+export function formatMenuClock(now = new Date()): string {
+  const weekdays = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+  const months = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  const wd = weekdays[now.getDay()];
+  const day = String(now.getDate()).padStart(2, "0");
+  const mon = months[now.getMonth()];
+  const hm = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  return `${wd} ${day} ${mon} · ${hm}`;
 }
 
 export function formatDayGroupLabel(dateIso: string): string {
   const d = new Date(dateIso);
   if (Number.isNaN(d.getTime())) return "Data desconhecida";
 
+  const weekdays = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+  const months = [
+    "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+    "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+  ];
+
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const diffDays = Math.round((today - target) / 86_400_000);
 
-  if (diffDays === 0) return "Hoje";
-  if (diffDays === 1) return "Ontem";
-
-  return d.toLocaleDateString("pt-BR", {
-    weekday: "short",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
+  const detail = `${weekdays[d.getDay()]}, ${d.getDate()} de ${months[d.getMonth()]}`;
+  if (diffDays === 0) return `Hoje — ${detail}`;
+  if (diffDays === 1) return `Ontem — ${detail}`;
+  return `${detail.charAt(0).toUpperCase()}${detail.slice(1)} de ${d.getFullYear()}`;
 }
 
 export function formatFileSize(bytes: number): string {

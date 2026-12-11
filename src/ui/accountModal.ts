@@ -8,122 +8,107 @@ export function setupAccountModal(onAccountAdded: () => Promise<void>): {
   close: () => void;
   isOpen: () => boolean;
 } {
-  const backdrop = document.getElementById("account-modal-backdrop") as HTMLElement;
-  const closeBtn = document.getElementById("account-modal-close") as HTMLButtonElement;
-  const cancelBtn = document.getElementById("account-cancel-btn") as HTMLButtonElement;
-  const form = document.getElementById("account-form") as HTMLFormElement;
-  const submitBtn = document.getElementById("account-submit-btn") as HTMLButtonElement;
-  const errorBox = document.getElementById("account-form-error") as HTMLElement;
-  const msWarn = document.getElementById("ms-config-warning") as HTMLElement;
+  const dlg = document.getElementById("dlg") as HTMLDialogElement;
+  const closeBtn = document.getElementById("dlgClose") as HTMLButtonElement;
+  const cancelBtn = document.getElementById("dlgCancel") as HTMLButtonElement;
+  const form = document.getElementById("acctForm") as HTMLFormElement;
+  const connectBtn = document.getElementById("connect") as HTMLButtonElement;
 
-  const sectionHotmail = document.getElementById("section-hotmail") as HTMLElement;
-  const sectionGmail = document.getElementById("section-gmail") as HTMLElement;
-  const sectionImap = document.getElementById("section-imap") as HTMLElement;
-
-  const emailInput = document.getElementById("acc-email") as HTMLInputElement;
-  const displayInput = document.getElementById("acc-display") as HTMLInputElement;
-  const gmailPassInput = document.getElementById("acc-gmail-pass") as HTMLInputElement;
-  const imapPassInput = document.getElementById("acc-imap-pass") as HTMLInputElement;
-  const imapHostInput = document.getElementById("acc-imap-host") as HTMLInputElement;
-  const imapPortInput = document.getElementById("acc-imap-port") as HTMLInputElement;
-  const imapTlsSelect = document.getElementById("acc-imap-tls") as HTMLSelectElement;
+  const emInput = document.getElementById("em") as HTMLInputElement;
+  const emErr = document.getElementById("emErr") as HTMLElement;
+  const dispInput = document.getElementById("accDisp") as HTMLInputElement;
+  const msInfo = document.getElementById("msInfo") as HTMLElement;
+  const msCfgWarn = document.getElementById("msCfgWarn") as HTMLElement;
+  const gmailF = document.getElementById("gmailF") as HTMLElement;
+  const gmailPass = document.getElementById("gmailPass") as HTMLInputElement;
+  const imapF = document.getElementById("imapF") as HTMLElement;
+  const imapPass = document.getElementById("imapPass") as HTMLInputElement;
+  const srvInput = document.getElementById("srv") as HTMLInputElement;
+  const prtInput = document.getElementById("prt") as HTMLInputElement;
+  const tlsSelect = document.getElementById("imapTls") as HTMLSelectElement;
+  const formErr = document.getElementById("formErr") as HTMLElement;
 
   let currentProvider: Provider = "hotmail";
   let busy = false;
 
-  function setError(msg: string | null): void {
-    if (!msg) {
-      errorBox.hidden = true;
-      errorBox.textContent = "";
-    } else {
-      errorBox.hidden = false;
-      errorBox.textContent = msg;
-    }
+  function setFormError(msg: string | null): void {
+    formErr.hidden = !msg;
+    formErr.textContent = msg || "";
   }
 
-  function updateProviderUI(provider: Provider): void {
+  function updateProvider(provider: Provider): void {
     currentProvider = provider;
-    setError(null);
+    setFormError(null);
+    emErr.hidden = true;
 
-    document.querySelectorAll<HTMLElement>("[data-provider-card]").forEach((card) => {
-      card.classList.toggle("is-selected", card.dataset.providerCard === provider);
-    });
-
-    sectionHotmail.hidden = provider !== "hotmail";
-    sectionGmail.hidden = provider !== "gmail";
-    sectionImap.hidden = provider !== "imap";
+    msInfo.hidden = provider !== "hotmail";
+    gmailF.hidden = provider !== "gmail";
+    imapF.hidden = provider !== "imap";
 
     if (provider === "hotmail") {
-      submitBtn.textContent = "Entrar com Microsoft";
-      msWarn.hidden = Boolean(state.appInfo?.microsoft_configured);
+      connectBtn.textContent = "Entrar com Microsoft";
+      msCfgWarn.hidden = Boolean(state.appInfo?.microsoft_configured);
     } else if (provider === "gmail") {
-      submitBtn.textContent = "Conectar Gmail";
+      connectBtn.textContent = "Conectar Gmail";
     } else {
-      submitBtn.textContent = "Conectar IMAP";
+      connectBtn.textContent = "Conectar";
     }
   }
 
-  document.querySelectorAll<HTMLInputElement>('input[name="provider"]').forEach((radio) => {
-    radio.addEventListener("change", () => {
-      updateProviderUI(radio.value as Provider);
-    });
+  document.querySelectorAll<HTMLInputElement>('input[name="p"]').forEach((r) => {
+    r.addEventListener("change", () => updateProvider(r.value as Provider));
   });
 
-  imapTlsSelect.addEventListener("change", () => {
-    if (imapTlsSelect.value === "tls") imapPortInput.value = "993";
-    else if (imapTlsSelect.value === "starttls") imapPortInput.value = "143";
+  tlsSelect.addEventListener("change", () => {
+    prtInput.value = tlsSelect.value === "starttls" ? "143" : "993";
   });
 
   function open(): void {
     form.reset();
-    (document.querySelector('input[name="provider"][value="hotmail"]') as HTMLInputElement).checked = true;
-    updateProviderUI("hotmail");
-    backdrop.hidden = false;
-    emailInput.focus();
+    const first = document.querySelector<HTMLInputElement>('input[name="p"][value="hotmail"]');
+    if (first) first.checked = true;
+    updateProvider("hotmail");
+    if (!dlg.open) dlg.showModal();
+    emInput.focus();
   }
 
   function close(): void {
     if (busy) return;
-    backdrop.hidden = true;
-    setError(null);
+    if (dlg.open) dlg.close();
+    setFormError(null);
+    emErr.hidden = true;
   }
 
   closeBtn.onclick = close;
   cancelBtn.onclick = close;
-  backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) close();
-  });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (busy) return;
-    setError(null);
+    setFormError(null);
+    emErr.hidden = true;
 
-    const email = emailInput.value.trim();
-    const displayName = displayInput.value.trim();
+    const email = emInput.value.trim();
+    const displayName = dispInput.value.trim();
 
     if (!EMAIL_RE.test(email)) {
-      setError("Informe um endereço de e-mail válido.");
-      emailInput.focus();
+      emErr.hidden = false;
+      emInput.focus();
       return;
     }
 
     busy = true;
-    const prevLabel = submitBtn.textContent;
-    submitBtn.disabled = true;
-    submitBtn.textContent =
-      currentProvider === "hotmail"
-        ? "Aguardando login no navegador…"
-        : "Testando conexão somente leitura…";
+    const prevText = connectBtn.textContent;
+    connectBtn.disabled = true;
+    connectBtn.textContent =
+      currentProvider === "hotmail" ? "Aguardando navegador…" : "Conectando…";
 
     try {
       if (currentProvider === "hotmail") {
         await api.startMicrosoftOAuth(email, displayName || undefined);
       } else if (currentProvider === "gmail") {
-        const password = gmailPassInput.value.replace(/\s+/g, "");
-        if (!password) {
-          throw new Error("Informe a senha de app do Google.");
-        }
+        const password = gmailPass.value.replace(/\s+/g, "");
+        if (!password) throw new Error("Informe a senha de app do Google.");
         await api.addPasswordAccount({
           provider: "gmail",
           display_name: displayName || undefined,
@@ -131,14 +116,12 @@ export function setupAccountModal(onAccountAdded: () => Promise<void>): {
           password,
         });
       } else {
-        const password = imapPassInput.value;
-        const host = imapHostInput.value.trim();
-        const port = Number.parseInt(imapPortInput.value, 10) || 993;
-        const tls = imapTlsSelect.value as TlsMode;
-
+        const host = srvInput.value.trim();
+        const port = Number.parseInt(prtInput.value, 10) || 993;
+        const tls = tlsSelect.value as TlsMode;
+        const password = imapPass.value;
         if (!host) throw new Error("Informe o servidor IMAP.");
         if (!password) throw new Error("Informe a senha da conta IMAP.");
-
         await api.addPasswordAccount({
           provider: "imap",
           display_name: displayName || undefined,
@@ -151,21 +134,21 @@ export function setupAccountModal(onAccountAdded: () => Promise<void>): {
       }
 
       busy = false;
-      submitBtn.disabled = false;
-      submitBtn.textContent = prevLabel;
+      connectBtn.disabled = false;
+      connectBtn.textContent = prevText;
       close();
       await onAccountAdded();
     } catch (err) {
       busy = false;
-      submitBtn.disabled = false;
-      submitBtn.textContent = prevLabel;
-      setError(typeof err === "string" ? err : err instanceof Error ? err.message : String(err));
+      connectBtn.disabled = false;
+      connectBtn.textContent = prevText;
+      setFormError(typeof err === "string" ? err : err instanceof Error ? err.message : String(err));
     }
   });
 
   return {
     open,
     close,
-    isOpen: () => !backdrop.hidden,
+    isOpen: () => dlg.open,
   };
 }

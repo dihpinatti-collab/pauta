@@ -107,7 +107,385 @@ export type OpenAttachmentResponse =
   | { kind: "needs_confirmation"; filename: string; extension: string; message: string }
   | { kind: "blocked"; filename: string; saved_path: string; message: string };
 
-export const api = {
+const isTauriRuntime =
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>);
+
+/* Simulação usada APENAS quando o frontend é aberto fora do Tauri (ex.: verificação visual no navegador). */
+function createPreviewMock() {
+  const now = new Date();
+  const dayIso = (daysAgo: number, hh: number, mm: number) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, hh, mm, 0);
+    return d.toISOString();
+  };
+
+  const accounts: Account[] = [
+    {
+      id: "sim-outlook",
+      display_name: "Outlook",
+      email: "diretor@escritorio.exemplo",
+      provider: "hotmail",
+      imap_host: "outlook.office365.com",
+      imap_port: 993,
+      imap_tls: "tls",
+      created_at: dayIso(10, 9, 0),
+    },
+    {
+      id: "sim-gmail",
+      display_name: "Gmail",
+      email: "diretor.rt@gmail.exemplo",
+      provider: "gmail",
+      imap_host: "imap.gmail.com",
+      imap_port: 993,
+      imap_tls: "tls",
+      created_at: dayIso(10, 9, 5),
+    },
+    {
+      id: "sim-imap",
+      display_name: "IMAP",
+      email: "contato@dominio.exemplo",
+      provider: "imap",
+      imap_host: "imap.dominio.exemplo",
+      imap_port: 993,
+      imap_tls: "tls",
+      created_at: dayIso(10, 9, 10),
+    },
+  ];
+
+  const details: MessageDetail[] = [
+    {
+      id: "m-418",
+      protocol_number: 418,
+      account_id: "sim-gmail",
+      account_email: "diretor.rt@gmail.exemplo",
+      provider: "gmail",
+      folder: "inbox",
+      from_name: "Marina Lopes",
+      from_email: "marina@clienteexemplo.com.br",
+      to_addrs: "diretor.rt@gmail.exemplo",
+      cc_addrs: "",
+      message_id_header: "<418@clienteexemplo.com.br>",
+      in_reply_to: null,
+      references_header: null,
+      subject: "Contrato de fornecimento — cláusula de reajuste com IBS/CBS",
+      preview: "Segue a minuta revisada pelo nosso jurídico. Ficou pendente a cláusula 7.2, que trata do reajuste de preço quando a alíquota de IBS e CBS mudar durante a transição.",
+      date_iso: dayIso(0, 14, 27),
+      date_ts: Math.floor(new Date(dayIso(0, 14, 27)).getTime() / 1000),
+      body_text: "Bom dia,\n\nSegue a minuta revisada pelo nosso jurídico. Ficou pendente a cláusula 7.2, que trata do reajuste de preço quando a alíquota de IBS e CBS mudar durante a transição.\n\nConseguimos falar amanhã às 10h?\n\nMarina Lopes\nCliente Exemplo Ltda",
+      body_html_blocked: null,
+      body_html_images: null,
+      has_remote_images: false,
+      is_read_local: true,
+      read_at_local: "14:32",
+      attachments: [
+        { id: "att-418-1", message_id: "m-418", filename: "minuta_v3.pdf", mime_type: "application/pdf", size_bytes: 194560 },
+      ],
+    },
+    {
+      id: "m-417",
+      protocol_number: 417,
+      account_id: "sim-outlook",
+      account_email: "diretor@escritorio.exemplo",
+      provider: "hotmail",
+      folder: "inbox",
+      from_name: "Ricardo Teixeira",
+      from_email: "ricardo@escritorio.exemplo",
+      to_addrs: "diretor@escritorio.exemplo",
+      cc_addrs: "",
+      message_id_header: "<417@escritorio.exemplo>",
+      in_reply_to: null,
+      references_header: null,
+      subject: "Pauta do comitê de sexta",
+      preview: "Incluí na pauta de sexta o item sobre split payment e o impacto no caixa dos clientes do varejo.",
+      date_iso: dayIso(0, 14, 5),
+      date_ts: Math.floor(new Date(dayIso(0, 14, 5)).getTime() / 1000),
+      body_text: "Pessoal,\n\nIncluí na pauta de sexta o item sobre split payment e o impacto no caixa dos clientes do varejo.\n\nQualquer ajuste, me avisem até quinta.\n\nRicardo",
+      body_html_blocked: null,
+      body_html_images: null,
+      has_remote_images: false,
+      is_read_local: false,
+      read_at_local: null,
+      attachments: [],
+    },
+    {
+      id: "m-416",
+      protocol_number: 416,
+      account_id: "sim-imap",
+      account_email: "contato@dominio.exemplo",
+      provider: "imap",
+      folder: "inbox",
+      from_name: "Associação Comercial Exemplo",
+      from_email: "eventos@acexemplo.org.br",
+      to_addrs: "contato@dominio.exemplo",
+      cc_addrs: "",
+      message_id_header: "<416@acexemplo.org.br>",
+      in_reply_to: null,
+      references_header: null,
+      subject: "Convite: painel sobre a transição tributária",
+      preview: "Gostaríamos de contar com sua participação como painelista no encontro de 22 de janeiro, sobre o período de transição para IBS e CBS.",
+      date_iso: dayIso(0, 13, 40),
+      date_ts: Math.floor(new Date(dayIso(0, 13, 40)).getTime() / 1000),
+      body_text: "Prezado,\n\nGostaríamos de contar com sua participação como painelista no encontro de 22 de janeiro, sobre o período de transição para IBS e CBS.\n\nAtenciosamente,\nAssociação Comercial Exemplo",
+      body_html_blocked: null,
+      body_html_images: null,
+      has_remote_images: false,
+      is_read_local: false,
+      read_at_local: null,
+      attachments: [],
+    },
+    {
+      id: "m-415",
+      protocol_number: 415,
+      account_id: "sim-outlook",
+      account_email: "diretor@escritorio.exemplo",
+      provider: "hotmail",
+      folder: "inbox",
+      from_name: "Fernanda Rocha",
+      from_email: "fernanda@escritorio.exemplo",
+      to_addrs: "diretor@escritorio.exemplo",
+      cc_addrs: "",
+      message_id_header: "<415@escritorio.exemplo>",
+      in_reply_to: null,
+      references_header: null,
+      subject: "URGENTE — prazo de resposta ao cliente Exemplo Indústria",
+      preview: "Precisamos devolver o parecer sobre o enquadramento dos produtos até amanhã às 12h. A equipe fechou a análise de NCM; falta sua revisão final.",
+      date_iso: dayIso(0, 12, 58),
+      date_ts: Math.floor(new Date(dayIso(0, 12, 58)).getTime() / 1000),
+      body_text: "Diretor,\n\nPrecisamos devolver o parecer sobre o enquadramento dos produtos até amanhã às 12h. A equipe fechou a análise de NCM; falta sua revisão final.\n\nFernanda",
+      body_html_blocked: null,
+      body_html_images: null,
+      has_remote_images: false,
+      is_read_local: false,
+      read_at_local: null,
+      attachments: [],
+    },
+    {
+      id: "m-414",
+      protocol_number: 414,
+      account_id: "sim-gmail",
+      account_email: "diretor.rt@gmail.exemplo",
+      provider: "gmail",
+      folder: "inbox",
+      from_name: "Paulo Mendes",
+      from_email: "paulo.mendes@gmail.exemplo",
+      to_addrs: "diretor.rt@gmail.exemplo",
+      cc_addrs: "",
+      message_id_header: "<414@gmail.exemplo>",
+      in_reply_to: null,
+      references_header: null,
+      subject: "Re: almoço na semana que vem",
+      preview: "Pode ser quarta? Terça estou em viagem.",
+      date_iso: dayIso(0, 11, 20),
+      date_ts: Math.floor(new Date(dayIso(0, 11, 20)).getTime() / 1000),
+      body_text: "Pode ser quarta? Terça estou em viagem.\n\nAbraço,\nPaulo",
+      body_html_blocked: null,
+      body_html_images: null,
+      has_remote_images: false,
+      is_read_local: true,
+      read_at_local: "11:25",
+      attachments: [],
+    },
+    {
+      id: "m-413",
+      protocol_number: 413,
+      account_id: "sim-imap",
+      account_email: "contato@dominio.exemplo",
+      provider: "imap",
+      folder: "inbox",
+      from_name: "Contabilidade Exemplo",
+      from_email: "fiscal@contabexemplo.com.br",
+      to_addrs: "contato@dominio.exemplo",
+      cc_addrs: "",
+      message_id_header: "<413@contabexemplo.com.br>",
+      in_reply_to: null,
+      references_header: null,
+      subject: "Planilha de créditos de PIS/COFINS — novembro",
+      preview: "Segue a planilha consolidada de créditos de novembro para conferência.",
+      date_iso: dayIso(0, 10, 2),
+      date_ts: Math.floor(new Date(dayIso(0, 10, 2)).getTime() / 1000),
+      body_text: "Bom dia,\n\nSegue a planilha consolidada de créditos de novembro para conferência.\n\nAtt.,\nEquipe Fiscal",
+      body_html_blocked: null,
+      body_html_images: null,
+      has_remote_images: false,
+      is_read_local: true,
+      read_at_local: "10:12",
+      attachments: [
+        { id: "att-413-1", message_id: "m-413", filename: "creditos_nov.xlsx", mime_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size_bytes: 86016 },
+      ],
+    },
+    {
+      id: "m-411",
+      protocol_number: 411,
+      account_id: "sim-gmail",
+      account_email: "diretor.rt@gmail.exemplo",
+      provider: "gmail",
+      folder: "inbox",
+      from_name: "Juliana Prado",
+      from_email: "juliana@clienteexemplo2.com.br",
+      to_addrs: "diretor.rt@gmail.exemplo",
+      cc_addrs: "",
+      message_id_header: "<411@clienteexemplo2.com.br>",
+      in_reply_to: null,
+      references_header: null,
+      subject: "Dúvida sobre o cashback na conta de luz",
+      preview: "Vi uma notícia sobre devolução de imposto na conta de luz e fiquei em dúvida se vale para a nossa empresa.",
+      date_iso: dayIso(1, 18, 44),
+      date_ts: Math.floor(new Date(dayIso(1, 18, 44)).getTime() / 1000),
+      body_text: "Olá,\n\nVi uma notícia sobre devolução de imposto na conta de luz e fiquei em dúvida se vale para a nossa empresa.\n\nObrigada,\nJuliana",
+      body_html_blocked: null,
+      body_html_images: null,
+      has_remote_images: false,
+      is_read_local: true,
+      read_at_local: "18:50",
+      attachments: [],
+    },
+    {
+      id: "m-410",
+      protocol_number: 410,
+      account_id: "sim-outlook",
+      account_email: "diretor@escritorio.exemplo",
+      provider: "hotmail",
+      folder: "inbox",
+      from_name: "Ricardo Teixeira",
+      from_email: "ricardo@escritorio.exemplo",
+      to_addrs: "diretor@escritorio.exemplo",
+      cc_addrs: "",
+      message_id_header: "<410@escritorio.exemplo>",
+      in_reply_to: null,
+      references_header: null,
+      subject: "Relatório mensal de horas",
+      preview: "Segue o fechamento de novembro para aprovação.",
+      date_iso: dayIso(1, 17, 10),
+      date_ts: Math.floor(new Date(dayIso(1, 17, 10)).getTime() / 1000),
+      body_text: "Segue o fechamento de novembro para aprovação.\n\nRicardo",
+      body_html_blocked: null,
+      body_html_images: null,
+      has_remote_images: false,
+      is_read_local: true,
+      read_at_local: "17:20",
+      attachments: [
+        { id: "att-410-1", message_id: "m-410", filename: "horas_nov.pdf", mime_type: "application/pdf", size_bytes: 122880 },
+      ],
+    },
+    {
+      id: "m-409",
+      protocol_number: 409,
+      account_id: "sim-imap",
+      account_email: "contato@dominio.exemplo",
+      provider: "imap",
+      folder: "inbox",
+      from_name: "Fornecedor de TI Exemplo",
+      from_email: "suporte@tiexemplo.com.br",
+      to_addrs: "contato@dominio.exemplo",
+      cc_addrs: "",
+      message_id_header: "<409@tiexemplo.com.br>",
+      in_reply_to: null,
+      references_header: null,
+      subject: "Manutenção programada no servidor de arquivos",
+      preview: "Informamos manutenção programada no servidor de arquivos no sábado, das 8h às 12h. Pode haver lentidão no acesso.",
+      date_iso: dayIso(1, 15, 32),
+      date_ts: Math.floor(new Date(dayIso(1, 15, 32)).getTime() / 1000),
+      body_text: "Informamos manutenção programada no servidor de arquivos no sábado, das 8h às 12h. Pode haver lentidão no acesso.",
+      body_html_blocked: null,
+      body_html_images: null,
+      has_remote_images: false,
+      is_read_local: true,
+      read_at_local: "15:40",
+      attachments: [],
+    },
+  ];
+
+  const statuses: AccountSyncStatus[] = [
+    { account_id: "sim-outlook", label: "Outlook", provider: "hotmail", state: "ok", detail: null, last_sync_iso: now.toISOString() },
+    { account_id: "sim-gmail", label: "Gmail", provider: "gmail", state: "ok", detail: null, last_sync_iso: now.toISOString() },
+    { account_id: "sim-imap", label: "IMAP", provider: "imap", state: "ok", detail: null, last_sync_iso: now.toISOString() },
+  ];
+
+  return {
+    getAppInfo: async (): Promise<AppInfo> => ({
+      version: "0.1.0 (v0 — prévia navegador)",
+      data_dir: "%APPDATA%\\Pauta",
+      microsoft_configured: false,
+    }),
+    listAccounts: async () => [...accounts],
+    getSyncStatus: async () => [...statuses],
+    syncNow: async () => [...statuses],
+    addPasswordAccount: async () => {
+      throw new Error("Conecte contas no aplicativo desktop Tauri.");
+    },
+    startMicrosoftOAuth: async () => {
+      throw new Error("Login Microsoft disponível no aplicativo desktop Tauri.");
+    },
+    removeAccount: async () => {},
+    listMessages: async (input: {
+      folder: FolderKind;
+      account_id: string | null;
+      search: string;
+      sort_by: SortBy;
+      sort_dir: SortDir;
+    }): Promise<MessageSummary[]> => {
+      const q = input.search.trim().toLowerCase();
+      let list = details.filter(
+        (m) =>
+          m.folder === input.folder &&
+          (!input.account_id || m.account_id === input.account_id) &&
+          (!q ||
+            `${m.from_name} ${m.from_email} ${m.subject} ${m.body_text ?? ""} ${m.protocol_number}`
+              .toLowerCase()
+              .includes(q))
+      );
+      list = [...list].sort((a, b) => {
+        let d = 0;
+        if (input.sort_by === "protocol") d = a.protocol_number - b.protocol_number;
+        else if (input.sort_by === "sender") d = a.from_name.localeCompare(b.from_name, "pt-BR");
+        else d = a.date_ts - b.date_ts;
+        return input.sort_dir === "asc" ? d : -d;
+      });
+      return list.map((m) => ({
+        id: m.id,
+        protocol_number: m.protocol_number,
+        account_id: m.account_id,
+        account_email: m.account_email,
+        provider: m.provider,
+        folder: m.folder,
+        from_name: m.from_name,
+        from_email: m.from_email,
+        subject: m.subject,
+        preview: m.preview,
+        date_iso: m.date_iso,
+        date_ts: m.date_ts,
+        is_read_local: m.is_read_local,
+        read_at_local: m.read_at_local,
+        attachments_count: m.attachments.length,
+      }));
+    },
+    getMessage: async (messageId: string): Promise<MessageDetail> => {
+      const m = details.find((x) => x.id === messageId);
+      if (!m) throw new Error("Mensagem não encontrada.");
+      if (!m.is_read_local) {
+        m.is_read_local = true;
+        m.read_at_local = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      }
+      return { ...m };
+    },
+    getInboxCounts: async (): Promise<InboxCounts> => ({
+      total: details.filter((m) => m.folder === "inbox").length,
+      unread: details.filter((m) => m.folder === "inbox" && !m.is_read_local).length,
+    }),
+    openAttachment: async (): Promise<OpenAttachmentResponse> => ({ kind: "opened", path: "preview" }),
+    revealAttachmentInFolder: async () => {},
+    openExternalLink: async () => {},
+    onSyncUpdated: async (): Promise<UnlistenFn> => () => {},
+    window: {
+      minimize: async () => {},
+      toggleMaximize: async () => {},
+      close: async () => {},
+    },
+  };
+}
+
+const mockApi = isTauriRuntime ? null : createPreviewMock();
+
+export const api = mockApi ?? {
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
   listAccounts: () => invoke<Account[]>("list_accounts"),
   getSyncStatus: () => invoke<AccountSyncStatus[]>("get_sync_status"),

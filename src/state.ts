@@ -15,6 +15,7 @@ export interface AppState {
   accounts: Account[];
   statuses: AccountSyncStatus[];
   counts: InboxCounts;
+  unreadByAccount: Record<string, number>;
   folder: FolderKind;
   accountFilter: string | null;
   search: string;
@@ -23,6 +24,7 @@ export interface AppState {
   messages: MessageSummary[];
   selectedMessageId: string | null;
   selectedDetail: MessageDetail | null;
+  stampAnimateMessageId: string | null;
   showImagesForMessageIds: Set<string>;
   syncing: boolean;
 }
@@ -32,6 +34,7 @@ export const state: AppState = {
   accounts: [],
   statuses: [],
   counts: { total: 0, unread: 0 },
+  unreadByAccount: {},
   folder: "inbox",
   accountFilter: null,
   search: "",
@@ -40,6 +43,7 @@ export const state: AppState = {
   messages: [],
   selectedMessageId: null,
   selectedDetail: null,
+  stampAnimateMessageId: null,
   showImagesForMessageIds: new Set<string>(),
   syncing: false,
 };

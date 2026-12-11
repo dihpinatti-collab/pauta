@@ -1,0 +1,1003 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T14:36:21+00:00",
+  "title": "Design System: Pauta",
+  "extensions": {
+    "colorMeta": {
+      "stamp": {
+        "role": "primary",
+        "displayName": "Misty Stamp Blue",
+        "canonical": "#5B7C99",
+        "oklch": "oklch(57.3% 0.059 245.6)",
+        "tonalRamp": [
+          "#060C11",
+          "#15232F",
+          "#283D4F",
+          "#3D5870",
+          "#557592",
+          "#809CB4",
+          "#B3C7D9",
+          "#E6F0F9"
+        ]
+      },
+      "stamp-deep": {
+        "role": "primary",
+        "displayName": "Deep Stamp Blue",
+        "canonical": "#46647F",
+        "oklch": "oklch(49.1% 0.056 246.4)",
+        "tonalRamp": [
+          "#060C11",
+          "#16232F",
+          "#293D4E",
+          "#3F586F",
+          "#567591",
+          "#829CB3",
+          "#B4C7D8",
+          "#E7F0F8"
+        ]
+      },
+      "stamp-primary-top": {
+        "role": "primary",
+        "displayName": "Primary Top",
+        "canonical": "#52728E",
+        "oklch": "oklch(53.9% 0.058 245.6)",
+        "tonalRamp": [
+          "#060C11",
+          "#15232F",
+          "#283D4E",
+          "#3E586F",
+          "#557591",
+          "#819CB4",
+          "#B3C7D9",
+          "#E6F0F8"
+        ]
+      },
+      "stamp-primary-hover": {
+        "role": "primary",
+        "displayName": "Primary Hover",
+        "canonical": "#4D6C88",
+        "oklch": "oklch(51.9% 0.057 246.4)",
+        "tonalRamp": [
+          "#060C11",
+          "#16232F",
+          "#293D4F",
+          "#3E586F",
+          "#567592",
+          "#819CB4",
+          "#B3C7D9",
+          "#E7F0F8"
+        ]
+      },
+      "stamp-tint": {
+        "role": "primary",
+        "displayName": "Stamp Wash",
+        "canonical": "#E7EEF4",
+        "oklch": "oklch(94.6% 0.011 243.7)",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#1F2224",
+          "#373B3E",
+          "#51565A",
+          "#6C7278",
+          "#94999D",
+          "#C1C5C8",
+          "#EDEFF0"
+        ]
+      },
+      "stamp-soft": {
+        "role": "primary",
+        "displayName": "Stamp Mist",
+        "canonical": "#DCE6EE",
+        "oklch": "oklch(92.0% 0.015 241.8)",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#1E2225",
+          "#363B40",
+          "#4F565C",
+          "#6A737A",
+          "#92999F",
+          "#BFC5C9",
+          "#ECEFF1"
+        ]
+      },
+      "row-hover": {
+        "role": "primary",
+        "displayName": "Ledger Hover",
+        "canonical": "#F3F7FA",
+        "oklch": "oklch(97.4% 0.006 239.8)",
+        "tonalRamp": [
+          "#0B0B0C",
+          "#202223",
+          "#393B3C",
+          "#535658",
+          "#6F7275",
+          "#96999B",
+          "#C2C4C6",
+          "#EDEEEF"
+        ]
+      },
+      "urgent": {
+        "role": "secondary",
+        "displayName": "Docket Red",
+        "canonical": "#9C2B2B",
+        "oklch": "oklch(46.6% 0.149 25.1)",
+        "tonalRamp": [
+          "#190404",
+          "#3F0E0D",
+          "#661E1C",
+          "#8F312E",
+          "#B94643",
+          "#D97972",
+          "#F7AFA8",
+          "#FEE9E6"
+        ]
+      },
+      "urgent-deep": {
+        "role": "secondary",
+        "displayName": "Docket Red Deep",
+        "canonical": "#7A1F1F",
+        "oklch": "oklch(38.9% 0.125 25.2)",
+        "tonalRamp": [
+          "#170505",
+          "#3B1211",
+          "#602422",
+          "#873935",
+          "#AF504B",
+          "#D07F78",
+          "#F0B3AC",
+          "#FFE9E6"
+        ]
+      },
+      "done": {
+        "role": "secondary",
+        "displayName": "Filed Green",
+        "canonical": "#2E6A4E",
+        "oklch": "oklch(47.6% 0.078 161.0)",
+        "tonalRamp": [
+          "#040E08",
+          "#0D281B",
+          "#1D4331",
+          "#306149",
+          "#448063",
+          "#75A58C",
+          "#ABCEBB",
+          "#E3F3EA"
+        ]
+      },
+      "warn": {
+        "role": "secondary",
+        "displayName": "Caution Amber",
+        "canonical": "#8A5A12",
+        "oklch": "oklch(50.9% 0.103 70.8)",
+        "tonalRamp": [
+          "#120901",
+          "#311C01",
+          "#523304",
+          "#744C12",
+          "#976623",
+          "#B9905D",
+          "#DDBE9B",
+          "#FBECDB"
+        ]
+      },
+      "chrome-glass": {
+        "role": "neutral",
+        "displayName": "Chrome Glass",
+        "canonical": "rgba(236,241,245,.74)",
+        "oklch": "oklch(95.6% 0.008 241.7)",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#202223",
+          "#383B3D",
+          "#525659",
+          "#6E7276",
+          "#95999C",
+          "#C2C4C7",
+          "#EDEFF0"
+        ],
+        "note": "Translucent glass value; oklch and ramp computed from its opaque rgb."
+      },
+      "chrome-solid": {
+        "role": "neutral",
+        "displayName": "Chrome Solid",
+        "canonical": "#ECF1F5",
+        "oklch": "oklch(95.6% 0.008 241.7)",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#202223",
+          "#383B3D",
+          "#525659",
+          "#6E7276",
+          "#95999C",
+          "#C2C4C7",
+          "#EDEFF0"
+        ]
+      },
+      "menubar-glass": {
+        "role": "neutral",
+        "displayName": "Menu Bar Glass",
+        "canonical": "rgba(255,255,255,.55)",
+        "oklch": "oklch(100.0% 0.000 89.9)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#222222",
+          "#3A3A3A",
+          "#555555",
+          "#717171",
+          "#989898",
+          "#C4C4C4",
+          "#EEEEEE"
+        ],
+        "note": "Translucent glass value; oklch and ramp computed from its opaque rgb."
+      },
+      "drawer-glass": {
+        "role": "neutral",
+        "displayName": "Drawer Glass",
+        "canonical": "rgba(245,248,250,.82)",
+        "oklch": "oklch(97.7% 0.004 236.5)",
+        "tonalRamp": [
+          "#0B0B0C",
+          "#212222",
+          "#393B3C",
+          "#535657",
+          "#6F7274",
+          "#96999A",
+          "#C3C4C5",
+          "#EEEEEF"
+        ],
+        "note": "Translucent glass value; oklch and ramp computed from its opaque rgb."
+      },
+      "dialog-glass": {
+        "role": "neutral",
+        "displayName": "Dialog Glass",
+        "canonical": "rgba(240,244,247,.86)",
+        "oklch": "oklch(96.5% 0.006 239.8)",
+        "tonalRamp": [
+          "#0B0B0C",
+          "#202223",
+          "#393B3C",
+          "#535658",
+          "#6F7275",
+          "#96999B",
+          "#C2C4C6",
+          "#EDEEEF"
+        ],
+        "note": "Translucent glass value; oklch and ramp computed from its opaque rgb."
+      },
+      "chrome-hi": {
+        "role": "neutral",
+        "displayName": "Chrome Highlight",
+        "canonical": "#FFFFFF",
+        "oklch": "oklch(100.0% 0.000 89.9)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#222222",
+          "#3A3A3A",
+          "#555555",
+          "#717171",
+          "#989898",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "chrome-lo": {
+        "role": "neutral",
+        "displayName": "Chrome Line",
+        "canonical": "#C9D1D9",
+        "oklch": "oklch(85.7% 0.014 248.0)",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#1F2225",
+          "#373B40",
+          "#50565C",
+          "#6B727A",
+          "#93999F",
+          "#C0C5C9",
+          "#ECEFF1"
+        ]
+      },
+      "chrome-edge": {
+        "role": "neutral",
+        "displayName": "Chrome Edge",
+        "canonical": "#B3BCC6",
+        "oklch": "oklch(79.1% 0.017 250.9)",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#1F2226",
+          "#363B41",
+          "#4F565D",
+          "#6A737C",
+          "#9299A1",
+          "#BFC5CA",
+          "#ECEFF1"
+        ]
+      },
+      "button-face-low": {
+        "role": "neutral",
+        "displayName": "Button Face Low",
+        "canonical": "#F1F5F8",
+        "oklch": "oklch(96.8% 0.006 239.8)",
+        "tonalRamp": [
+          "#0B0B0C",
+          "#202223",
+          "#393B3C",
+          "#535658",
+          "#6F7275",
+          "#96999B",
+          "#C2C4C6",
+          "#EDEEEF"
+        ]
+      },
+      "button-pressed": {
+        "role": "neutral",
+        "displayName": "Button Pressed",
+        "canonical": "#E2E9EF",
+        "oklch": "oklch(93.0% 0.011 243.7)",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#1F2224",
+          "#373B3E",
+          "#51565A",
+          "#6C7278",
+          "#94999E",
+          "#C1C5C8",
+          "#EDEFF0"
+        ]
+      },
+      "tab-inactive": {
+        "role": "neutral",
+        "displayName": "Unselected Tab",
+        "canonical": "rgba(220,228,235,.7)",
+        "oklch": "oklch(91.5% 0.013 244.3)",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#1F2225",
+          "#373B3F",
+          "#50565B",
+          "#6B7379",
+          "#93999E",
+          "#C0C5C9",
+          "#EDEFF1"
+        ],
+        "note": "Translucent glass value; oklch and ramp computed from its opaque rgb."
+      },
+      "tab-selected": {
+        "role": "neutral",
+        "displayName": "Selected Tab",
+        "canonical": "#F6F9FB",
+        "oklch": "oklch(98.0% 0.004 236.5)",
+        "tonalRamp": [
+          "#0B0B0C",
+          "#212222",
+          "#393B3C",
+          "#535657",
+          "#6F7274",
+          "#96999A",
+          "#C3C4C5",
+          "#EEEEEF"
+        ]
+      },
+      "box-edge": {
+        "role": "neutral",
+        "displayName": "Box Edge",
+        "canonical": "#7D8894",
+        "oklch": "oklch(62.2% 0.022 250.5)",
+        "tonalRamp": [
+          "#090B0E",
+          "#1E2227",
+          "#353B43",
+          "#4E5660",
+          "#68737E",
+          "#9099A3",
+          "#BEC5CC",
+          "#ECEFF2"
+        ]
+      },
+      "desk-mist": {
+        "role": "neutral",
+        "displayName": "Desk Mist",
+        "canonical": "#D7E1EA",
+        "oklch": "oklch(90.5% 0.016 245.1)",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#1E2225",
+          "#363B40",
+          "#4F565D",
+          "#6A737B",
+          "#9299A0",
+          "#BFC5CA",
+          "#ECEFF1"
+        ]
+      },
+      "desk-glow": {
+        "role": "neutral",
+        "displayName": "Desk Glow",
+        "canonical": "#F7FAFC",
+        "oklch": "oklch(98.3% 0.004 236.5)",
+        "tonalRamp": [
+          "#0B0B0C",
+          "#212222",
+          "#393B3C",
+          "#535657",
+          "#6F7274",
+          "#96999A",
+          "#C3C4C5",
+          "#EEEEEF"
+        ]
+      },
+      "desk-haze": {
+        "role": "neutral",
+        "displayName": "Desk Haze",
+        "canonical": "#E9EEF5",
+        "oklch": "oklch(94.7% 0.011 256.7)",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#202224",
+          "#383B3F",
+          "#52565B",
+          "#6E7278",
+          "#95999E",
+          "#C1C4C8",
+          "#EDEEF0"
+        ]
+      },
+      "desk-shade": {
+        "role": "neutral",
+        "displayName": "Desk Shade",
+        "canonical": "#BFCFDD",
+        "oklch": "oklch(84.7% 0.026 244.5)",
+        "tonalRamp": [
+          "#090C0E",
+          "#1C2228",
+          "#333C44",
+          "#4B5761",
+          "#657480",
+          "#8E9AA5",
+          "#BCC5CD",
+          "#EBEFF3"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#FFFFFF",
+        "oklch": "oklch(100.0% 0.000 89.9)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#222222",
+          "#3A3A3A",
+          "#555555",
+          "#717171",
+          "#989898",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "paper-alt": {
+        "role": "neutral",
+        "displayName": "Paper Alt",
+        "canonical": "#F5F8FA",
+        "oklch": "oklch(97.7% 0.004 236.5)",
+        "tonalRamp": [
+          "#0B0B0C",
+          "#212222",
+          "#393B3C",
+          "#535657",
+          "#6F7274",
+          "#96999A",
+          "#C3C4C5",
+          "#EEEEEF"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#E1E7EC",
+        "oklch": "oklch(92.5% 0.009 242.8)",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#202224",
+          "#383B3E",
+          "#525659",
+          "#6D7277",
+          "#94999D",
+          "#C1C4C7",
+          "#EDEFF0"
+        ]
+      },
+      "row-rule": {
+        "role": "neutral",
+        "displayName": "Row Rule",
+        "canonical": "#EEF2F5",
+        "oklch": "oklch(95.9% 0.006 239.8)",
+        "tonalRamp": [
+          "#0B0B0C",
+          "#202223",
+          "#393B3C",
+          "#535658",
+          "#6F7275",
+          "#96999B",
+          "#C2C4C6",
+          "#EDEEEF"
+        ]
+      },
+      "scroll-thumb": {
+        "role": "neutral",
+        "displayName": "Scroll Thumb",
+        "canonical": "#C9D3DC",
+        "oklch": "oklch(86.2% 0.017 245.1)",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#1E2226",
+          "#363B40",
+          "#4F565D",
+          "#6A737B",
+          "#9299A0",
+          "#BFC5CA",
+          "#ECEFF1"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1C2026",
+        "oklch": "oklch(24.2% 0.013 258.4)",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#202225",
+          "#383B3F",
+          "#52565C",
+          "#6D7279",
+          "#94999F",
+          "#C1C4C9",
+          "#EDEEF1"
+        ]
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Ink 2",
+        "canonical": "#48505A",
+        "oklch": "oklch(42.8% 0.020 254.0)",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#1E2226",
+          "#363B42",
+          "#4F565F",
+          "#6A727D",
+          "#9299A2",
+          "#BFC5CB",
+          "#ECEFF2"
+        ]
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "Ink 3",
+        "canonical": "#5A636E",
+        "oklch": "oklch(49.6% 0.021 253.5)",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#1E2227",
+          "#353B42",
+          "#4E565F",
+          "#69737E",
+          "#9199A3",
+          "#BFC5CC",
+          "#ECEFF2"
+        ]
+      },
+      "toast-ink": {
+        "role": "neutral",
+        "displayName": "Toast Ink",
+        "canonical": "rgba(28,32,38,.88)",
+        "oklch": "oklch(24.2% 0.013 258.4)",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#202225",
+          "#383B3F",
+          "#52565C",
+          "#6D7279",
+          "#94999F",
+          "#C1C4C9",
+          "#EDEEF1"
+        ],
+        "note": "Translucent glass value; oklch and ramp computed from its opaque rgb."
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Open e-mail subject in the reading pane; largest type in the window."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Window and dialog titles on the Chrome Solid plate over the pinstriped title bar."
+      },
+      "body-reading": {
+        "displayName": "Body Reading",
+        "purpose": "E-mail body as received, max 68ch."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "All UI text: menus, buttons, ledger rows, sidebar, metadata."
+      },
+      "body-dense": {
+        "displayName": "Body Dense",
+        "purpose": "Agent drawer copy: transcript, citation, refusal."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Ledger header, status bar, attachments, quota, notices, field errors."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase source-list and drawer section headings."
+      },
+      "numeral": {
+        "displayName": "Numeral",
+        "purpose": "Protocol numbers, times, dates, counts; tabular figures."
+      },
+      "stamp": {
+        "displayName": "Stamp",
+        "purpose": "Protocol stamp and 'Não revisado' seal text."
+      },
+      "stamp-number": {
+        "displayName": "Stamp Number",
+        "purpose": "The 'Nº 0418' line inside the protocol stamp."
+      }
+    },
+    "shadows": [
+      {
+        "name": "window-float",
+        "value": "inset 0 1px 0 rgba(255,255,255,.9), 0 28px 70px rgba(52,78,104,.20), 0 3px 10px rgba(52,78,104,.10)",
+        "purpose": "Main glass window on the desk."
+      },
+      {
+        "name": "dialog-float",
+        "value": "0 30px 80px rgba(52,78,104,.30), 0 4px 12px rgba(52,78,104,.12)",
+        "purpose": "Modal dialogs, over a rgba(200,214,226,.45) backdrop blurred 3px."
+      },
+      {
+        "name": "drawer-cast",
+        "value": "-16px 0 40px rgba(52,78,104,.16)",
+        "purpose": "Open agent drawer over the reading pane."
+      },
+      {
+        "name": "toast",
+        "value": "0 10px 30px rgba(52,78,104,.3)",
+        "purpose": "Transient confirmation toast."
+      },
+      {
+        "name": "control-raised",
+        "value": "inset 0 1px 0 #fff, 0 1px 2px rgba(52,78,104,.10)",
+        "purpose": "Push buttons at rest."
+      },
+      {
+        "name": "primary-raised",
+        "value": "inset 0 1px 0 rgba(255,255,255,.25), 0 1px 3px rgba(70,100,127,.30)",
+        "purpose": "Primary button."
+      },
+      {
+        "name": "control-pressed",
+        "value": "inset 0 1px 2px rgba(52,78,104,.18)",
+        "purpose": "Button active."
+      },
+      {
+        "name": "field-inset",
+        "value": "inset 0 1px 2px rgba(52,78,104,.10)",
+        "purpose": "Search field; .08 alpha on dialog and ask inputs."
+      },
+      {
+        "name": "toolbar-highlight",
+        "value": "inset 0 1px 0 rgba(255,255,255,.7)",
+        "purpose": "Top edge of the toolbar."
+      },
+      {
+        "name": "etched-separator",
+        "value": "1px 0 0 rgba(255,255,255,.8)",
+        "purpose": "White line beside the chrome-lo toolbar separator."
+      },
+      {
+        "name": "live-halo",
+        "value": "0 0 0 3px rgba(156,43,43,.18)",
+        "purpose": "Recording dot on the Agent tab."
+      },
+      {
+        "name": "stamp-ring",
+        "value": "inset 0 0 0 2px #fff, inset 0 0 0 2.5px rgba(91,124,153,.55)",
+        "purpose": "White gap and fine inner line of the protocol stamp."
+      }
+    ],
+    "materials": [
+      {
+        "name": "glass-blur",
+        "value": "saturate(1.5) blur(28px)",
+        "purpose": "backdrop-filter for chrome glass: window, menu bar, drawer, dialog."
+      },
+      {
+        "name": "group-bar-blur",
+        "value": "blur(8px)",
+        "purpose": "Sticky day-group bar at rgba(245,248,250,.92); the one paper-side exception."
+      },
+      {
+        "name": "dialog-backdrop",
+        "value": "rgba(200,214,226,.45) + blur(3px)",
+        "purpose": "Misty backdrop behind modal dialogs."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-expo",
+        "value": "cubic-bezier(.16,1,.3,1)",
+        "purpose": "The single easing for every transition and animation."
+      },
+      {
+        "name": "stamp-press",
+        "value": "320ms",
+        "purpose": "Stamp strike from scale 1.35, blurred and transparent, to set; first open of an unread mail only."
+      },
+      {
+        "name": "row-arrive",
+        "value": "500ms",
+        "purpose": "New ledger row fades from stamp-tint to paper."
+      },
+      {
+        "name": "row-gone",
+        "value": "220ms",
+        "purpose": "Archived row slides 24px right and fades."
+      },
+      {
+        "name": "drawer-slide",
+        "value": "240ms",
+        "purpose": "Agent drawer width 0 to 400px."
+      },
+      {
+        "name": "delete-arm-window",
+        "value": "3000ms",
+        "purpose": "How long Delete stays armed before disarming."
+      },
+      {
+        "name": "toast-dwell",
+        "value": "2600ms",
+        "purpose": "Toast visible time."
+      },
+      {
+        "name": "button-state",
+        "value": "150ms",
+        "purpose": "Button background and shadow change."
+      },
+      {
+        "name": "row-hover",
+        "value": "120ms",
+        "purpose": "Ledger row hover background."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "none",
+        "purpose": "prefers-reduced-motion removes every animation and transition."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "1100px",
+        "purpose": "Ledger becomes 50% with no minimum width."
+      },
+      {
+        "name": "narrow",
+        "value": "820px",
+        "purpose": "Desk padding 0, window loses radius and side borders, sidebar and menu items hidden, ledger full width with two-line rows, reading pane swaps in with a back button."
+      },
+      {
+        "name": "reading-pane-container",
+        "value": "600px",
+        "purpose": "Container query on the reading pane: stamp above subject, padding 20px."
+      }
+    ],
+    "textures": [
+      {
+        "name": "titlebar-pinstripes",
+        "value": "repeating-linear-gradient(to bottom, transparent 0 1px, rgba(150,166,182,.32) 1px 2px) 0 8px / 100% 12px no-repeat",
+        "purpose": "Title bar of window and dialogs, over the glass."
+      },
+      {
+        "name": "desk-sky-mist",
+        "value": "radial-gradient(60% 55% at 18% 8%, #F7FAFC 0%, rgba(247,250,252,0) 70%), radial-gradient(55% 60% at 88% 92%, #BFCFDD 0%, rgba(191,207,221,0) 70%), radial-gradient(40% 45% at 70% 25%, #E9EEF5 0%, rgba(233,238,245,0) 70%), #D7E1EA",
+        "purpose": "Desktop behind the window, background-attachment fixed."
+      },
+      {
+        "name": "button-face",
+        "value": "linear-gradient(#FFFFFF, #F1F5F8)",
+        "purpose": "Default push-button face."
+      },
+      {
+        "name": "primary-face",
+        "value": "linear-gradient(#52728E, #46647F)",
+        "purpose": "Primary button face."
+      },
+      {
+        "name": "box-face",
+        "value": "linear-gradient(#FFFFFF, #E4EAEF)",
+        "purpose": "Title-bar close and zoom boxes."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Push Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Default raised control for secondary toolbar and dialog actions: white face, 7px radius, 1px white top highlight.",
+      "html": "<button class=\"ds-btn\"><svg class=\"ds-i\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2 3h12v3H2z\"/><path d=\"M3 6v7h10V6\"/><path d=\"M6.5 8.5h3\"/></svg>Arquivar</button>",
+      "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.ds-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:1px solid var(--chrome-edge);border-radius:7px;background:linear-gradient(#FFFFFF,#F1F5F8);box-shadow:inset 0 1px 0 #fff,0 1px 2px rgba(52,78,104,.10);font:13px/1.45 var(--sans);color:var(--ink);cursor:default;white-space:nowrap;transition:background .15s var(--ease),box-shadow .15s var(--ease)}.ds-btn:hover{background:#fff}.ds-btn:active{background:#E2E9EF;box-shadow:inset 0 1px 2px rgba(52,78,104,.18)}.ds-btn:focus-visible{outline:2px solid var(--stamp);outline-offset:2px}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "One per region. Misty-blue gradient ending on stamp-deep, white text.",
+      "html": "<button class=\"ds-btn ds-btn-primary\"><svg class=\"ds-i\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M6.5 4 2.5 8l4 4\"/><path d=\"M2.5 8H10a3.5 3.5 0 0 1 3.5 3.5V13\"/></svg>Responder</button>",
+      "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.ds-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:1px solid var(--chrome-edge);border-radius:7px;background:linear-gradient(#FFFFFF,#F1F5F8);box-shadow:inset 0 1px 0 #fff,0 1px 2px rgba(52,78,104,.10);font:13px/1.45 var(--sans);color:var(--ink);cursor:default;white-space:nowrap;transition:background .15s var(--ease),box-shadow .15s var(--ease)}.ds-btn:hover{background:#fff}.ds-btn:active{background:#E2E9EF;box-shadow:inset 0 1px 2px rgba(52,78,104,.18)}.ds-btn:focus-visible{outline:2px solid var(--stamp);outline-offset:2px}.ds-btn-primary{background:linear-gradient(#52728E,var(--stamp-deep));border-color:var(--stamp-deep);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 1px 3px rgba(70,100,127,.30)}.ds-btn-primary:hover{background:#4D6C88}.ds-btn-primary:active{background:var(--stamp-deep)}"
+    },
+    {
+      "name": "Armed Delete Button",
+      "kind": "button",
+      "refersTo": "button-danger-armed",
+      "description": "Delete at rest (red text) and armed after the first click (red fill, 3s window).",
+      "html": "<div class=\"ds-row\"><button class=\"ds-btn ds-btn-danger\"><svg class=\"ds-i\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2.5 4h11\"/><path d=\"M6 4V2.5h4V4\"/><path d=\"M3.5 4l.8 9.5h7.4l.8-9.5\"/></svg>Excluir</button><button class=\"ds-btn ds-btn-danger ds-armed\"><svg class=\"ds-i\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2.5 4h11\"/><path d=\"M6 4V2.5h4V4\"/><path d=\"M3.5 4l.8 9.5h7.4l.8-9.5\"/></svg>Confirmar exclusão</button></div>",
+      "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.ds-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:1px solid var(--chrome-edge);border-radius:7px;background:linear-gradient(#FFFFFF,#F1F5F8);box-shadow:inset 0 1px 0 #fff,0 1px 2px rgba(52,78,104,.10);font:13px/1.45 var(--sans);color:var(--ink);cursor:default;white-space:nowrap;transition:background .15s var(--ease),box-shadow .15s var(--ease)}.ds-btn:hover{background:#fff}.ds-btn:active{background:#E2E9EF;box-shadow:inset 0 1px 2px rgba(52,78,104,.18)}.ds-btn:focus-visible{outline:2px solid var(--stamp);outline-offset:2px}.ds-row{display:flex;gap:8px}.ds-btn-danger{color:var(--urgent)}.ds-btn-danger.ds-armed{background:var(--urgent);border-color:var(--urgent-deep);color:#fff}"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "280px search with field inset, 7px radius and a \"/\" key hint; focus outlines the whole field in stamp ink.",
+      "html": "<label class=\"ds-search\"><svg class=\"ds-i\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><circle cx=\"7\" cy=\"7\" r=\"4.5\"/><path d=\"m10.5 10.5 3 3\"/></svg><input placeholder=\"Buscar nas 3 contas\" aria-label=\"Buscar e-mails\"><span class=\"ds-kbd\">/</span></label>",
+      "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.ds-search{display:flex;align-items:center;gap:6px;height:28px;width:280px;padding:0 10px;background:rgba(255,255,255,.85);border:1px solid var(--chrome-edge);border-radius:7px;box-shadow:inset 0 1px 2px rgba(52,78,104,.10);font:13px/1.45 var(--sans);color:var(--ink-3)}.ds-search input{border:0;outline:0;flex:1;min-width:0;background:none;font:inherit;color:var(--ink)}.ds-search input::placeholder{color:var(--ink-3)}.ds-search:focus-within{outline:2px solid var(--stamp);outline-offset:1px}.ds-kbd{font-family:var(--mono);font-size:11px;color:var(--ink-3);border:1px solid var(--rule);padding:0 4px;border-radius:3px;background:var(--paper-alt)}"
+    },
+    {
+      "name": "Glass Window with Title Bar",
+      "kind": "nav",
+      "refersTo": "window",
+      "description": "Frosted chrome window on the sky-mist desk: 10px radius, pinstriped title bar with close and zoom boxes, title on a solid plate.",
+      "html": "<div class=\"ds-desk\"><div class=\"ds-win\"><div class=\"ds-titlebar\"><span class=\"ds-box\"></span><h1>Entrada · todas as contas</h1><span class=\"ds-box ds-zoom\"></span></div><div class=\"ds-pane\">Papel opaco</div></div></div>",
+      "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-desk{padding:16px;background:#D7E1EA radial-gradient(60% 55% at 18% 8%,#F7FAFC 0%,rgba(247,250,252,0) 70%)}.ds-win{background:var(--chrome);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border:1px solid rgba(70,90,110,.30);border-radius:var(--r);overflow:hidden;box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 28px 70px rgba(52,78,104,.20),0 3px 10px rgba(52,78,104,.10);font:13px/1.45 var(--sans);color:var(--ink)}.ds-titlebar{height:28px;position:relative;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--chrome-lo);background:repeating-linear-gradient(to bottom,transparent 0 1px,rgba(150,166,182,.32) 1px 2px) 0 8px/100% 12px no-repeat}.ds-titlebar h1{margin:0;font-size:13px;font-weight:600;padding:0 12px;line-height:20px;background:var(--chrome-solid);border-radius:4px;letter-spacing:.005em}.ds-box{position:absolute;left:12px;top:7px;width:13px;height:13px;border:1px solid #7D8894;border-radius:3px;background:linear-gradient(#FFFFFF,#E4EAEF);box-shadow:inset 0 1px 0 #fff}.ds-zoom{left:auto;right:12px}.ds-pane{background:var(--paper);padding:24px;color:var(--ink-3)}"
+    },
+    {
+      "name": "Source List",
+      "kind": "nav",
+      "refersTo": "sidebar-item",
+      "description": "Sidebar on window glass: 6px-radius items, stamp-deep selection with white text, shape marks for accounts.",
+      "html": "<nav class=\"ds-side\"><h2>Contas</h2><button class=\"ds-item\" aria-current=\"true\"><span class=\"ds-lab\">Todas as contas</span><span class=\"ds-count\">5</span></button><button class=\"ds-item ds-acct\"><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\"1\" y=\"1\" width=\"8\" height=\"8\" fill=\"currentColor\"/></svg><span class=\"ds-lab\">Outlook<span class=\"ds-addr\">diretor@escritorio.exemplo</span></span><span class=\"ds-count\">2</span></button><button class=\"ds-item ds-acct\"><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"3.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg><span class=\"ds-lab\">Gmail<span class=\"ds-addr\">diretor.rt@gmail.exemplo</span></span><span class=\"ds-count\">1</span></button></nav>",
+      "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-mark{width:12px;height:12px;flex:none;display:block;color:var(--stamp);overflow:visible}.ds-side{width:224px;padding:12px 8px;background:#ECF1F5;font:13px/1.45 var(--sans);color:var(--ink)}.ds-side h2{margin:0 8px 6px;font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:.06em;text-transform:uppercase}.ds-item{width:100%;display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border:0;background:none;text-align:left;cursor:default;border-radius:6px;font:inherit;color:inherit}.ds-item:hover{background:rgba(255,255,255,.6)}.ds-item:focus-visible{outline:2px solid var(--stamp);outline-offset:2px}.ds-item[aria-current=true]{background:var(--stamp-deep);color:#fff}.ds-item[aria-current=true] .ds-count{color:#fff}.ds-item[aria-current=true] .ds-addr{color:var(--stamp-soft)}.ds-item[aria-current=true] .ds-mark{color:#fff}.ds-acct{height:40px}.ds-lab{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ds-addr{display:block;font-size:11px;color:var(--ink-3);line-height:1.2}.ds-count{font-family:var(--mono);font-size:12px;color:var(--ink-2)}"
+    },
+    {
+      "name": "Protocol Ledger",
+      "kind": "custom",
+      "refersTo": "ledger-row",
+      "description": "The signature list on opaque paper: mono four-digit numbers, shape marks, sticky day group, stamp-deep selection.",
+      "html": "<div class=\"ds-ledger\"><div class=\"ds-head\"><span>Nº</span><span></span><span>Remetente</span><span>Assunto</span><span class=\"ds-on\">Hora</span></div><div class=\"ds-group\">Hoje — quinta, 11 de dezembro</div><div class=\"ds-r ds-unread\"><span class=\"ds-no\">0417</span><span><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\"1\" y=\"1\" width=\"8\" height=\"8\" fill=\"currentColor\"/></svg></span><span>Ricardo Teixeira</span><span class=\"ds-subj\"><b>Pauta do comitê de sexta</b> — Incluí na pauta de sexta o item…</span><span class=\"ds-time\">14:05</span></div><div class=\"ds-r ds-sel\"><span class=\"ds-no\">0416</span><span><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><path d=\"M5 .9 9.1 5 5 9.1.9 5z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/></svg></span><span>Associação Comercial Exemplo</span><span class=\"ds-subj\"><b>Convite: painel sobre a transição</b> — Prezado…</span><span class=\"ds-time\">13:40</span></div><div class=\"ds-r ds-unread\"><span class=\"ds-no\">0415</span><span><svg class=\"ds-mark\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"3.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg></span><span>Fernanda Rocha</span><span class=\"ds-subj\"><span class=\"ds-flag\">Urgente · </span><b>Prazo de resposta ao cliente</b> — Precisamos…</span><span class=\"ds-time\">12:58</span></div></div>",
+      "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-mark{width:12px;height:12px;flex:none;display:block;color:var(--stamp);overflow:visible}.ds-ledger{background:var(--paper);font:13px/1.45 var(--sans);color:var(--ink);border:1px solid var(--chrome-lo)}.ds-head,.ds-r{display:grid;grid-template-columns:72px 28px minmax(120px,170px) minmax(0,1fr) 64px;align-items:center}.ds-head{height:26px;background:var(--paper-alt);border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink-2)}.ds-head span{padding:0 8px;border-right:1px solid var(--rule)}.ds-head .ds-on{color:var(--ink);font-weight:600}.ds-group{padding:4px 12px;font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:.04em;background:rgba(245,248,250,.92);border-bottom:1px solid var(--rule)}.ds-r{height:34px;border-bottom:1px solid #EEF2F5;transition:background .12s var(--ease)}.ds-r:hover{background:#F3F7FA}.ds-r>span{padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ds-r>span:nth-child(2){display:flex;justify-content:center}.ds-no{font-family:var(--mono);font-size:12px;color:var(--ink-3);padding-left:12px!important}.ds-no::before{content:'';display:inline-block;width:9px;margin-right:6px}.ds-unread .ds-no{color:var(--stamp);font-weight:600}.ds-unread .ds-no::before{width:6px;height:6px;border:1.5px solid var(--stamp);border-radius:50%;background:var(--stamp);vertical-align:1px}.ds-unread>span:nth-child(3),.ds-unread .ds-subj b{font-weight:650}.ds-subj{color:var(--ink-2)}.ds-subj b{color:var(--ink);font-weight:500}.ds-flag{color:var(--urgent);font-weight:600}.ds-time{font-family:var(--mono);font-size:12px;color:var(--ink-3);text-align:right;padding-right:12px!important}.ds-sel{background:var(--stamp-deep)}.ds-sel,.ds-sel *{color:#fff!important}.ds-sel:hover{background:var(--stamp-deep)}"
+    },
+    {
+      "name": "Protocol Stamp",
+      "kind": "custom",
+      "refersTo": "protocol-stamp",
+      "description": "Receipt stamp on the reading pane: misty-blue double line at 4px radius, -2deg, multiplied over paper. Strikes once per mail.",
+      "html": "<div class=\"ds-paper\"><div class=\"ds-stamp\">Recebido<b>Nº 0418</b>11 dez 2026 · 14:27<br>Gmail<span class=\"ds-lido\">Lido 14:32</span></div></div>",
+      "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-paper{background:var(--paper);padding:24px;display:flex;justify-content:flex-end}.ds-stamp{transform:rotate(-2deg);color:var(--stamp);border:1.5px solid currentColor;border-radius:4px;padding:6px 10px 5px;font-family:var(--mono);font-size:11px;line-height:1.35;letter-spacing:.04em;text-transform:uppercase;text-align:center;box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 2.5px rgba(91,124,153,.55);background:rgba(231,238,244,.55);mix-blend-mode:multiply;animation:ds-press .32s var(--ease)}.ds-stamp b{display:block;font-size:15px;letter-spacing:.06em}.ds-lido{display:block;margin-top:3px;padding-top:3px;border-top:1px dashed currentColor}@keyframes ds-press{0%{transform:rotate(-2deg) scale(1.35);opacity:0;filter:blur(2px)}60%{opacity:1;filter:blur(0)}100%{transform:rotate(-2deg) scale(1)}}@media (prefers-reduced-motion:reduce){.ds-stamp{animation:none}}"
+    },
+    {
+      "name": "Cited Answer with Seal",
+      "kind": "card",
+      "refersTo": "citation",
+      "description": "Agent answer box (8px) with a 6px citation on Stamp Wash and the square amber seal; below, the dashed refusal for no source.",
+      "html": "<div class=\"ds-wrap\"><div class=\"ds-answer\"><p>Em regra, sim: o modelo é de não cumulatividade ampla, com crédito sobre as aquisições.</p><div class=\"ds-cite\"><span class=\"ds-ref\">LC 214/2025 · dispositivo de exemplo</span><q>[Trecho literal da norma — texto de exemplo.]</q></div><div class=\"ds-sealrow\"><span class=\"ds-seal\">Não revisado</span><button class=\"ds-btn\">Copiar com citação</button></div></div><div class=\"ds-refused\"><b>Sem fonte na base.</b> A alíquota ainda não consta nas normas indexadas.</div></div>",
+      "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:1px solid var(--chrome-edge);border-radius:7px;background:linear-gradient(#FFFFFF,#F1F5F8);box-shadow:inset 0 1px 0 #fff,0 1px 2px rgba(52,78,104,.10);font:13px/1.45 var(--sans);color:var(--ink);cursor:default;white-space:nowrap;transition:background .15s var(--ease),box-shadow .15s var(--ease)}.ds-btn:hover{background:#fff}.ds-btn:active{background:#E2E9EF;box-shadow:inset 0 1px 2px rgba(52,78,104,.18)}.ds-btn:focus-visible{outline:2px solid var(--stamp);outline-offset:2px}.ds-wrap{display:grid;gap:12px;padding:16px;background:rgba(245,248,250,.82);font:13px/1.45 var(--sans);color:var(--ink);width:368px}.ds-answer{background:#fff;border:1px solid var(--rule);border-radius:8px;padding:12px}.ds-answer p{margin:0 0 10px}.ds-cite{border:1px solid rgba(91,124,153,.45);border-radius:6px;background:var(--stamp-tint);padding:8px 10px;font-size:12.5px}.ds-ref{display:block;font-family:var(--mono);font-size:11px;color:var(--stamp);margin-bottom:4px;letter-spacing:.02em}.ds-cite q{quotes:'\\201C' '\\201D';font-style:normal}.ds-sealrow{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px}.ds-seal{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--warn);border:1.5px solid currentColor;padding:2px 6px;transform:rotate(-1.5deg)}.ds-refused{background:#fff;border:1px dashed var(--chrome-edge);padding:12px;color:var(--ink-2);font-size:12.5px}.ds-refused b{color:var(--ink)}"
+    },
+    {
+      "name": "Drawer Tabs",
+      "kind": "nav",
+      "refersTo": "drawer-tab",
+      "description": "Classic folder tabs in the glass agent drawer: 4px top corners, selected tab merges into the panel.",
+      "html": "<div class=\"ds-dr\"><div class=\"ds-tabs\" role=\"tablist\"><button role=\"tab\" aria-selected=\"true\">Reunião</button><button role=\"tab\" aria-selected=\"false\">Perguntar</button><button role=\"tab\" aria-selected=\"false\">Base legal</button></div><div class=\"ds-panel\">Transcrição ao vivo…</div></div>",
+      "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-dr{width:368px;background:rgba(245,248,250,.82);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);font:13px/1.45 var(--sans);color:var(--ink)}.ds-tabs{display:flex;padding:8px 12px 0;border-bottom:1px solid var(--chrome-edge)}.ds-tabs button{border:1px solid var(--chrome-edge);border-bottom:0;background:rgba(220,228,235,.7);padding:4px 14px;margin-right:-1px;border-radius:4px 4px 0 0;cursor:default;position:relative;top:1px;font:inherit;color:inherit}.ds-tabs button[aria-selected=true]{background:#F6F9FB;font-weight:600;z-index:1}.ds-tabs button:focus-visible{outline:2px solid var(--stamp);outline-offset:2px}.ds-panel{padding:16px;background:#F6F9FB;color:var(--ink-2)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Protocol Ledger, Under Glass",
+    "overview": "**Creative North Star: \"The Protocol Ledger, Under Glass\"**\n\nPauta is a single desktop window that behaves like an office's incoming-mail register. Every message from every account (Outlook, Gmail, IMAP) is entered in one ledger with a four-digit protocol number and an arrival time, and opening it strikes a receipt stamp. Half of the frame is still classic Mac: a menu bar across the top, a pinstriped title bar with close and zoom boxes, 1px structure lines between regions, mono protocol numbers. The other half is modern Apple: the window, menu bar, drawer and dialogs are frosted glass over a sky-mist desk, corners are softly rounded, and shadows are diffuse and blue-grey.\n\nThe window is for a tax-firm director who reads it between and during video calls, so nothing in it competes for attention. Opaque white paper carries the content. Light glass chrome frames it. One misty-blue stamp ink marks what is selected, what is new, what is primary and what is official. Red, green and amber only report state. The agent lives in a collapsible glass drawer on the right edge and speaks only in cited, sealed answers.\n\nThe world refuses the Gmail clone: coloured avatars, pill labels and AI summaries in the list. Mail is shown as it arrived.",
+    "keyCharacteristics": [
+      "Frosted glass chrome (window, menu bar, drawer, dialog) over a sky-mist desk; opaque white paper inside.",
+      "One misty-blue stamp ink for selection, unread marks, primary action, focus and stamps; its deep shade carries every white-on-accent fill.",
+      "Classic structure kept: menu bar, pinstriped title bar, close and zoom boxes, 1px lines between regions.",
+      "Monospace tabular numerals for every protocol number, time, date and count.",
+      "A soft corner scale (3, 4, 6, 7, 8, 10px) with circles reserved for status dots.",
+      "Signature gesture: the protocol stamp, struck once when a new mail is first opened."
+    ],
+    "rules": [
+      {
+        "name": "The One Ink Rule",
+        "body": "Misty Stamp Blue is the only hue that means \"this\". Selection, primary action, focus, unread and official marks all use it, in its mark shade (`stamp`) or its fill shade (`stamp-deep`), and nothing decorative ever does. A second accent hue does not exist.",
+        "section": "colors"
+      },
+      {
+        "name": "The Deep Fill Rule",
+        "body": "White text on the accent sits on Deep Stamp Blue, never on Misty Stamp Blue. The lighter shade marks, outlines and tints; the deeper shade fills.",
+        "section": "colors"
+      },
+      {
+        "name": "The State-Only Colour Rule",
+        "body": "Red, green and amber report a state (urgent, replied or connected, unreviewed or low quota). They are never decoration, never a category and never an account identity.",
+        "section": "colors"
+      },
+      {
+        "name": "The Shape-Not-Hue Accounts Rule",
+        "body": "Accounts are told apart by a 12px mark in stamp ink: filled square for Outlook, ring for Gmail, outlined diamond for IMAP. Never by colour, never by avatar.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ledger Numeral Rule",
+        "body": "Every number a person might compare (protocol number, time, date, count, clock) is set in the monospace with tabular figures. Proportional digits never appear in a column.",
+        "section": "typography"
+      },
+      {
+        "name": "The No Display Rule",
+        "body": "Nothing in the window is larger than the 20px subject line. Chrome never enlarges type to make a point; emphasis comes from weight and stamp ink.",
+        "section": "typography"
+      },
+      {
+        "name": "The Glass Chrome Rule",
+        "body": "Translucency and backdrop blur belong to chrome only: the window body, the menu bar, the agent drawer, the dialog and its backdrop, the toast. Paper and reading surfaces (ledger rows, reading pane, transcript, answers, citations, fields) are always opaque. The sticky day-group bar is the one paper-side exception, at 92% opacity with an 8px blur, so scrolled rows never show through legibly.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Mist Shadow Rule",
+        "body": "Shadows are tinted blue-grey (`rgba(52,78,104,…)`, or `rgba(70,100,127,…)` under the primary button) and diffuse. Never black, never a hard offset.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Flat Paper Rule",
+        "body": "Paper surfaces carry no shadow. Only the window, drawer, dialog and toast float.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Soft Scale Rule",
+        "body": "Corners come from the scale (3, 4, 6, 7, 8, 10px), larger for larger and more outer objects. Nothing is pill-shaped, and circles are reserved for status dots.",
+        "section": "shapes"
+      },
+      {
+        "name": "The One Strike Rule",
+        "body": "The stamp strikes once, the first time an unread mail is opened. Re-opening a read mail shows the stamp already set, with no animation.",
+        "section": "components"
+      },
+      {
+        "name": "The Cited-or-Refused Rule",
+        "body": "Every agent answer carries a citation block and the \"Não revisado\" seal. Without a source the agent shows the dashed refusal and nothing else.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "Do use stamp ink for every selected, unread, primary, focused or official mark, and for nothing else: `stamp` for marks, outlines and tints, `stamp-deep` for fills under white text.",
+      "Do set protocol numbers as four-digit zero-padded mono numerals, with tabular figures in every column of numbers.",
+      "Do keep glass on chrome: window body, menu bar, drawer, dialog and toast, with `saturate(1.5) blur(28px)`.",
+      "Do keep paper panes opaque and flat, and separate their parts with hairline rules (`rule`, `row-rule`).",
+      "Do draw structure with 1px lines and give raised controls a 1px white top highlight.",
+      "Do take every radius from the scale: 10px window and dialog, 8px containers, 7px buttons and search, 6px items and inputs, 4px tabs and stamp, 3px boxes and key hints.",
+      "Do tint every shadow blue-grey (`rgba(52,78,104,…)`) and keep it diffuse.",
+      "Do isolate destructive actions after a separator and require an armed second click.",
+      "Do show every agent answer with a literal citation and the amber \"Não revisado\" seal, or show the dashed refusal.",
+      "Do honour `prefers-reduced-motion` by removing all animation."
+    ],
+    "donts": [
+      "Don't use coloured avatars, pill-shaped labels or AI summaries in the ledger. Mail is listed as it arrived.",
+      "Don't give accounts their own colours. Use the square, ring and diamond marks in stamp ink.",
+      "Don't introduce a second accent hue, or use red, green or amber for anything but state.",
+      "Don't put white text on `stamp`; fill with `stamp-deep` instead.",
+      "Don't make paper or reading surfaces translucent, or blur what sits behind them.",
+      "Don't put shadows inside paper panes or on rows, or use black or hard-offset shadows. Only the window, drawer, dialog and toast float.",
+      "Don't round anything into a pill, or go past 10px. Circles are reserved for status dots.",
+      "Don't enlarge type past the 20px subject line, or add a display face.",
+      "Don't repeat the stamp animation on mail that has already been read."
+    ]
+  }
+}
