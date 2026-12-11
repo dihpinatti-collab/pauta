@@ -565,8 +565,6 @@ svg.i {
 }
 .list-head button:last-child {
   border-right: 0;
-  justify-content: flex-end;
-  padding-right: 12px;
 }
 .list-head button:focus-visible {
   outline: 2px solid var(--stamp);
