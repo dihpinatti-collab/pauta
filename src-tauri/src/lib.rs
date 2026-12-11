@@ -1,3 +1,4 @@
+pub mod attachments;
 #[cfg(feature = "desktop")]
 pub mod commands;
 pub mod config;
@@ -79,6 +80,7 @@ pub fn run() {
             commands::get_message,
             commands::get_inbox_counts,
             commands::open_attachment,
+            commands::reveal_attachment_in_folder,
         ])
         .run(tauri::generate_context!())
         .expect("Erro ao executar Pauta");

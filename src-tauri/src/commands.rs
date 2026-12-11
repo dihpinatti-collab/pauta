@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
+use crate::attachments::{classify_attachment, write_attachment_safely, AttachmentPolicy};
 use crate::config::{attachments_temp_dir, data_dir, load_config};
 use crate::db::queries::ListMessagesFilter;
 use crate::db::Database;
@@ -67,23 +68,6 @@ fn validate_email(email: &str) -> PautaResult<String> {
         return Err(PautaError::Config("Endereço de e-mail inválido.".into()));
     }
     Ok(trimmed)
-}
-
-fn sanitize_filename(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-            c if c.is_control() => '_',
-            c => c,
-        })
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        "anexo.bin".into()
-    } else {
-        trimmed.to_string()
-    }
 }
 
 #[tauri::command]
@@ -342,24 +326,79 @@ pub fn get_inbox_counts(state: State<'_, AppState>) -> PautaResult<InboxCounts> 
     Ok(InboxCounts { total, unread })
 }
 
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OpenAttachmentResponse {
+    Opened {
+        path: String,
+    },
+    NeedsConfirmation {
+        filename: String,
+        extension: String,
+        message: String,
+    },
+    Blocked {
+        filename: String,
+        saved_path: String,
+        message: String,
+    },
+}
+
 #[tauri::command]
 pub fn open_attachment(
     app: AppHandle,
     state: State<'_, AppState>,
     attachment_id: String,
-) -> PautaResult<String> {
+    confirmed: Option<bool>,
+) -> PautaResult<OpenAttachmentResponse> {
     let att = state.db.get_attachment_binary(&attachment_id)?;
+    let (policy, ext) = classify_attachment(&att.filename);
     let base_dir = attachments_temp_dir()?.join(&att.message_id);
-    fs::create_dir_all(&base_dir)?;
 
-    let safe_name = sanitize_filename(&att.filename);
-    let target: PathBuf = base_dir.join(safe_name);
-    fs::write(&target, &att.content)?;
+    match policy {
+        AttachmentPolicy::Block => {
+            // Salva com Zone.Identifier para permitir "Mostrar na pasta", mas NUNCA abre.
+            let target = write_attachment_safely(&base_dir, &att.filename, &att.content)?;
+            Ok(OpenAttachmentResponse::Blocked {
+                filename: att.filename,
+                saved_path: target.to_string_lossy().to_string(),
+                message: "Por segurança, o Pauta não abre este tipo de arquivo.".into(),
+            })
+        }
+        AttachmentPolicy::Confirm if !confirmed.unwrap_or(false) => {
+            let ext_label = ext.unwrap_or_default();
+            Ok(OpenAttachmentResponse::NeedsConfirmation {
+                filename: att.filename.clone(),
+                extension: ext_label.clone(),
+                message: format!(
+                    "O anexo \"{}\" (.{}) pode conter código ativo ou macros. Deseja abrir mesmo assim?",
+                    att.filename, ext_label
+                ),
+            })
+        }
+        AttachmentPolicy::Allow | AttachmentPolicy::Confirm => {
+            let target = write_attachment_safely(&base_dir, &att.filename, &att.content)?;
+            let path_str = target.to_string_lossy().to_string();
+            app.opener()
+                .open_path(&path_str, None::<&str>)
+                .map_err(|e| PautaError::Internal(format!("Não foi possível abrir o anexo: {e}")))?;
+            Ok(OpenAttachmentResponse::Opened { path: path_str })
+        }
+    }
+}
 
-    let path_str = target.to_string_lossy().to_string();
+#[tauri::command]
+pub fn reveal_attachment_in_folder(app: AppHandle, saved_path: String) -> PautaResult<()> {
+    let base = fs::canonicalize(attachments_temp_dir()?)?;
+    let target = fs::canonicalize(PathBuf::from(&saved_path))
+        .map_err(|_| PautaError::NotFound("Arquivo de anexo não encontrado.".into()))?;
+    if !target.starts_with(&base) {
+        return Err(PautaError::Config(
+            "Caminho fora da pasta temporária de anexos do Pauta.".into(),
+        ));
+    }
     app.opener()
-        .open_path(&path_str, None::<&str>)
-        .map_err(|e| PautaError::Internal(format!("Não foi possível abrir o anexo: {e}")))?;
-
-    Ok(path_str)
+        .reveal_item_in_dir(&target)
+        .map_err(|e| PautaError::Internal(format!("Não foi possível abrir a pasta: {e}")))?;
+    Ok(())
 }

@@ -134,7 +134,22 @@ function handleShowImages(messageId: string): void {
 
 async function handleOpenAttachment(attachmentId: string): Promise<void> {
   try {
-    await api.openAttachment(attachmentId);
+    const res = await api.openAttachment(attachmentId, false);
+    if (res.kind === "blocked") {
+      const showInFolder = window.confirm(
+        `${res.message}\n\nArquivo: ${res.filename}\n\nClique em OK para "Mostrar na pasta" ou Cancelar para fechar.`
+      );
+      if (showInFolder) {
+        await api.revealAttachmentInFolder(res.saved_path);
+      }
+      return;
+    }
+    if (res.kind === "needs_confirmation") {
+      const proceed = window.confirm(res.message);
+      if (proceed) {
+        await api.openAttachment(attachmentId, true);
+      }
+    }
   } catch (err) {
     window.alert(`Não foi possível abrir o anexo: ${String(err)}`);
   }

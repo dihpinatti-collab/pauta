@@ -102,6 +102,11 @@ export interface AddPasswordAccountPayload {
   imap_tls?: TlsMode;
 }
 
+export type OpenAttachmentResponse =
+  | { kind: "opened"; path: string }
+  | { kind: "needs_confirmation"; filename: string; extension: string; message: string }
+  | { kind: "blocked"; filename: string; saved_path: string; message: string };
+
 export const api = {
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
   listAccounts: () => invoke<Account[]>("list_accounts"),
@@ -126,8 +131,10 @@ export const api = {
   getMessage: (messageId: string) =>
     invoke<MessageDetail>("get_message", { messageId }),
   getInboxCounts: () => invoke<InboxCounts>("get_inbox_counts"),
-  openAttachment: (attachmentId: string) =>
-    invoke<string>("open_attachment", { attachmentId }),
+  openAttachment: (attachmentId: string, confirmed = false) =>
+    invoke<OpenAttachmentResponse>("open_attachment", { attachmentId, confirmed }),
+  revealAttachmentInFolder: (savedPath: string) =>
+    invoke<void>("reveal_attachment_in_folder", { savedPath }),
   onSyncUpdated: (handler: () => void): Promise<UnlistenFn> =>
     listen("pauta://sync-updated", () => handler()),
   window: {
