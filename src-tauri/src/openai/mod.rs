@@ -10,6 +10,7 @@
 //! - Respostas usam `store: false`: a OpenAI não guarda a conversa.
 
 pub mod budget;
+pub mod realtime;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -43,7 +44,7 @@ impl Default for OpenAiSettings {
         Self {
             base_url: "https://api.openai.com/v1".into(),
             realtime_url: "wss://api.openai.com/v1/realtime?intent=transcription".into(),
-            transcribe_model: "gpt-4o-transcribe".into(),
+            transcribe_model: "gpt-live-transcribe".into(),
             answer_model: "gpt-5.4-mini".into(),
             embed_model: "text-embedding-3-small".into(),
         }
