@@ -461,12 +461,20 @@ Opaque white paper with 24px by 32px padding. A head block holds the subject (He
 **The receipt stamp:** a 1.5px stamp-ink border at a 4px radius, a 2px white gap and a fine inner line in stamp ink at 55%, on Stamp Wash at 55%, rotated -2deg and multiplied over the paper. Uppercase mono reads "Recebido", then the arrival time ("14:27") at 15px, then the date and account. A dashed rule separates "Lido 14:32".
 
 ### Agent drawer
-- **Agent tab:** a 30px strip on the window's right edge, transparent over the glass, a 1px Chrome Line on the left. Vertical text reads "Agente · Ctrl+J" above a red live dot with the Live halo. Hover goes to 60% white.
-- **Drawer:** 400px of Drawer Glass with the chrome blur that slides open over the reading pane (width transition 0.24s), with a 1px Chrome Line and the Drawer cast. The header holds "Agente", the quota line (Caption in Ink 2, turning amber and bold when low) and a close button.
-- **Tabs:** classic folder tabs ("Reunião", "Perguntar", "Base legal"). 1px Chrome Edge with no bottom border, 4px top corners, overlapping by 1px. Inactive tabs are Unselected Tab. The selected tab is Selected Tab and bold, and merges into the panel.
-- **Recording row:** white box, 8px radius, Rule border, red live dot, "Gravando · Teams" with a numeral clock, and a Pausar/Retomar button. Paused turns the dot Chrome Line. Below it, the LGPD notice with a green shield.
-- **Transcript:** white box, 8px radius, max 168px, scrolling. The timestamp is mono 11px, the speaker bold. The detected question is highlighted in Stamp Wash.
+- **Agent tab:** a 30px strip on the window's right edge, transparent over the glass, a 1px Chrome Line on the left. Vertical text reads "Agente · Ctrl+J" above a red live dot with the Live halo when recording. Hover goes to 60% white.
+- **Drawer:** 400px of Drawer Glass with the chrome blur that slides open over the reading pane (width transition 0.24s), with a 1px Chrome Line and the Drawer cast. The header holds "Agente", the monthly OpenAI spend indicator (mono Caption `US$ 14,20 / US$ 50,00`, turning amber and bold at ≥80%, urgent red at cap) and a close button.
+- **Tabs:** classic folder tabs ("Ao vivo", "Perguntar", "Base legal"). 1px Chrome Edge with no bottom border, 4px top corners, overlapping by 1px. Inactive tabs are Unselected Tab. The selected tab is Selected Tab and bold, and merges into the panel.
+- **Consent & meters:** mandatory LGPD consent checkbox (stating live transcription, audio sent to OpenAI US servers, 90-day encrypted storage) above mic/output selectors, dual channel meters (`Microfone (Diretor)` / `Saída PC (Outros)`) and the verified headphone note (loopback works and echo disappears).
+- **Recording row:** white box, 8px radius, Rule border, red live dot, "Gravando · Teams" with a numeral clock, and Pausar/Retomar + Encerrar buttons. Paused turns the dot Chrome Line.
+- **Transcript:** white box, 8px radius, max 168px, scrolling. The timestamp is mono 11px, the speaker bold (`Diretor` vs `Outros`). The detected question is highlighted in Stamp Wash.
 - **Detected questions:** a 44px time column plus the question, separated by rules.
+
+### Meetings section (Reuniões)
+An analogous ledger below Pastas in the sidebar ("Reuniões": Todas as reuniões, Perguntas pendentes), strictly without protocol numbers.
+- **Platform marks (The Shape-Not-Hue Rule extended):** 12px marks in `stamp` ink, never colour: filled triangle = Google Meet, overlapping squares = Microsoft Teams, framed lens = Zoom, geometric speech outline = WhatsApp, concentric dot-in-ring = Presencial.
+- **Meeting ledger:** 5 columns (`26px` pending-question dot, `28px` platform mark, `120–175px` client, fluid title + scope, `114px` mono time + duration). At ≤820px, 2-line rows matching the mail ledger.
+- **Meeting reading pane:** opaque white paper with the `"Gravada"` stamp (time `15px`, date, platform, duration), metadata list (`Cliente`, `Participantes`, `Consentimento`, `Custo`), paper tabs (`Escopo`, `Perguntas do cliente` with state badges `Respondida` in Done / `Pendente` in Warn / `Virou e-mail` in Stamp Deep + `"Virar e-mail"` button, `Transcrição` `Diretor` × `Outros`, `Ata`), and the `"E-mails deste cliente"` linked list (plus reciprocal `"Reuniões com este cliente"` in the mail reading pane).
+- **Norms & Training dialogs:** accessible from the `Agente` menu item in the menu bar, using Dialog Glass (`520px+`), paper list `.laws` with 120-day validity states (`Conferida`, `Pendente`, `Revogada`), and `.qcard` training cards with local grading + optional AI grading.
 
 ### Citation block and "Não revisado" seal
 **The answer** is a white box with a Rule border and an 8px radius. **The citation** inside it has a 1px border in stamp ink at 45% on Stamp Wash, at a 6px radius. The reference line is in mono 11px stamp ink, and the literal excerpt is in typographic quotes, upright. Below sits a row: the seal on the left and "Copiar com citação" on the right.
