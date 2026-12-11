@@ -1,3 +1,4 @@
+pub mod assistant;
 pub mod attachments;
 #[cfg(feature = "desktop")]
 pub mod commands;
