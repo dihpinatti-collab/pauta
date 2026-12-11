@@ -268,4 +268,32 @@ mod tests {
         assert!(raw.contains("minuta.pdf"));
         assert!(raw.contains("multipart/mixed"));
     }
+
+    #[test]
+    fn rejects_invalid_or_missing_recipient_before_send() {
+        let no_to = OutgoingEmail {
+            from_name: "Diretor".into(),
+            from_email: "diretor@pauta.local".into(),
+            to_addrs: vec![],
+            subject: "Assunto".into(),
+            body_text: "Corpo válido".into(),
+            in_reply_to: None,
+            references: None,
+            attachments: vec![],
+        };
+        assert!(build_rfc822_message(&no_to).is_err());
+
+        let bad_to = OutgoingEmail {
+            to_addrs: vec!["destinatario-invalido".into()],
+            ..no_to
+        };
+        assert!(build_rfc822_message(&bad_to).is_err());
+    }
+
+    #[test]
+    fn sync_module_never_imports_or_invokes_smtp_send() {
+        let sync_src = include_str!("sync.rs");
+        assert!(!sync_src.contains("send_via_smtp"));
+        assert!(!sync_src.contains("mail::smtp"));
+    }
 }

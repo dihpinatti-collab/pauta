@@ -2,8 +2,9 @@
 
 O **Pauta** reúne em um único livro de protocolo desktop os e-mails de três contas (Hotmail/Outlook pessoal, Gmail e IMAP corporativo/próprio), mostrando cada mensagem exatamente como chegou — sem IA, sem resumo automático, sem telemetria e sem servidor próprio.
 
-- **Versão atual nesta branch (`feat/v1-envio`):** `v1` (`0.2.0` — leitura, resposta, encaminhamento com anexos, novo e-mail, arquivar, excluir em 2 cliques para Lixeira e preferência opcional para marcar lido no servidor).
-- **Branch `fix/v0-revisao`:** preserva a entrega `v0` estritamente somente leitura com todas as 8 correções da revisão (sem código de envio).
+- **Versão atual nesta branch (`fix/v1-revisao`):** `v1` (`0.2.0`) revisada com todas as 5 correções pós-revisão de 11/12/2026 (movimentação segura `MOVE`/`UIDPLUS` sem `EXPUNGE` global, bloqueio de `auxclick`/`target`/`on_new_window`, listas ampliadas de anexos, diálogos nativos do app sem `window.confirm`/`window.alert` e conferência completa das garantias de envio).
+- **Branch `feat/v1-envio`:** implementação inicial da v1 antes desta revisão.
+- **Branch `fix/v0-revisao`:** entrega `v0` estritamente somente leitura com todas as 8 correções da revisão da v0.
 
 ---
 
@@ -99,7 +100,8 @@ Se o Windows 11 local estiver com o Controle de Aplicativos Inteligente (*Smart 
   - **Modo somente leitura estrito na v0:** toda caixa abre com `EXAMINE` e baixa com `BODY.PEEK[]` / `BODY.PEEK[HEADER]`.
   - **Carga preguiçosa > 5 MB:** a sincronização consulta `RFC822.SIZE` e `BODYSTRUCTURE`; mensagens acima de 5 MB baixam inicialmente apenas cabeçalho + parte de texto e hidratam o corpo/anexos sob demanda na abertura (ainda com `EXAMINE` + `BODY.PEEK[]`).
   - **IMAP sem TLS:** opção oculta na interface e recusada em builds de release (liberada apenas em debug ou com `PAUTA_ALLOW_INSECURE_IMAP=1` para testes locais).
-  - **Anexos e links:** 37 extensões executáveis/perigosas são bloqueadas com opção apenas de "Mostrar na pasta"; 7 extensões ativas (`html`, `htm`, `svg`, `xml`, `docm`, `xlsm`, `pptm`) pedem confirmação explícita; links em HTML são interceptados e abertos apenas se `http`/`https`/`mailto` (com alerta se o texto visível diferir do destino real); `on_navigation` bloqueia navegação externa na janela; CSP `img-src` permite apenas `'self' data: https:`.
+  - **Anexos e links:** 57 extensões executáveis/perigosas são bloqueadas com opção apenas de "Mostrar na pasta"; 15 extensões ativas (`html`, `htm`, `svg`, `xml`, `docm`, `xlsm`, `pptm`, `dotm`, `xltm`, `potm`, `ppsm`, `sldm`, `mht`, `mhtml`, `xhtml`) pedem confirmação explícita em diálogo próprio do app; links em HTML têm `target` removido pelo `ammonia`, interceptam `click` e `auxclick`, são abertos apenas se `http`/`https`/`mailto` (com diálogo próprio exibindo texto visível e destino real em mono se divergirem); `on_navigation` bloqueia navegação externa e `on_new_window` recusa qualquer janela nova (`NewWindowResponse::Deny`); CSP `img-src` permite apenas `'self' data: https:`.
+  - **Movimentação segura (Arquivar e Excluir):** lê `CAPABILITY` da sessão; usa `UID MOVE` (RFC 6851) quando disponível, cai para `UID COPY` + `UID STORE \Deleted` + `UID EXPUNGE <uid>` (RFC 4315) quando só há `UIDPLUS`, e recusa sem alterar servidor/banco se o servidor não suportar nenhum dos dois. `session.expunge()` sem UID é proibido em todo `src-tauri/src` (garantido por teste unitário).
 
 ---
 
@@ -120,27 +122,30 @@ docker compose -f docker/docker-compose.test.yml down
 
 ---
 
-## 7. Status Honesto (v0 revisada + v1)
+## 7. Status Honesto (v0 revisada + v1 revisada em `fix/v1-revisao`)
 
-### Recursos entregues na v1 (`feat/v1-envio`)
-- **Responder:** abre diálogo com `De` fixo na conta de origem, `Para`, `Assunto "Re: …"`, corpo vazio, botão `Enviar` desativado com corpo vazio e aviso explícito. Nenhum atalho (nem `Ctrl+Enter`), nem envio agendado ou automático dispara envio — **apenas o clique em Enviar**. Envia com `In-Reply-To`, `References` e citação abaixo do texto; marca ícone verde de respondido e exibe toast somente após confirmação SMTP (em erro, rascunho permanece aberto com mensagem em português).
-- **Cópia única em Enviados:** Hotmail e Gmail gravam sozinhos pelo SMTP (sem `APPEND` duplicado); IMAP genérico consulta `HEADER Message-ID` antes de fazer `APPEND` em `Sent`.
-- **Encaminhar:** envia pela conta de origem levando os anexos originais (hidratando mensagens > 5 MB sob demanda).
-- **Novo e-mail:** escolha da conta de origem no diálogo.
-- **Arquivar e Excluir:** Arquivar (`Arquivar` ou `e`) move para `Archive` no servidor; Excluir (botão isolado) exige 2º clique armado por 3 segundos e move para `Trash` (nunca apaga definitivamente).
-- **Preferências (`Arquivo → Preferências…`):** opção **"Marcar e-mails como lidos no servidor ao abrir"** desligada por padrão.
+### Cobertura dos caminhos IMAP de movimentação nos testes (GreenMail 2.1.3)
+O **GreenMail 2.1.3** anuncia `CAPABILITY IMAP4rev1 LITERAL+ UIDPLUS SORT IDLE MOVE QUOTA` (suporta **ambos** `MOVE` e `UIDPLUS`). Os testes cobrem todos os três caminhos:
+- **Caminho `MOVE` (RFC 6851, `uid_mv`):** testado ao vivo contra GreenMail em `v1_archive_and_delete_preserve_other_deleted_flagged_messages` (cenários `move-archive` e `move-trash`) e em `v1_reply_threads_correctly_saves_once_in_sent_forwards_attachment_and_moves`.
+- **Caminho `UIDPLUS` (RFC 4315, `uid_copy` + `uid_store \Deleted` + `uid_expunge`):** testado ao vivo contra GreenMail na mesma suíte (`uidplus-archive` e `uidplus-trash`), comprovando que outra mensagem marcada com `\Deleted` sem expunge permanece intacta na `INBOX`.
+- **Caminho sem `MOVE` nem `UIDPLUS`:** testado em `selects_move_then_uidplus_then_unsupported` (unitário) e em `v1_archive_and_delete_preserve_other_deleted_flagged_messages` (integração), confirmando recusa com `"Este servidor não permite mover com segurança. Mova a mensagem pelo webmail."` sem alterar servidor nem banco local.
+- **Proibição de `EXPUNGE` sem UID:** garantida por `forbids_bare_expunge_anywhere_in_src_tree` varrendo todo `src-tauri/src/`.
 
-### O que foi testado em Docker (Linux `pauta-rust-test` + GreenMail)
-- `npm run build` (`tsc && vite build`): **OK** (0 erros).
-- **28/28 testes unitários Rust:** protocolo, prévia, sanitização HTML, cabeçalhos de resposta/encaminhamento, `lettre` MIME + anexos + recusa de corpo vazio, DPAPI payload sem `access_token`, `TokenCache`, classificação/higienização de anexos, links externos/`on_navigation`, recusa de IMAP sem TLS em release e loopback OAuth resiliente.
+### O que foi testado em Docker (Linux `pauta-rust-test` + GreenMail 2.1.3)
+- `npm run build` (`tsc && vite build`): **OK** (0 erros) e `0` ocorrências de `window.confirm`/`window.alert` em `src/`.
+- **33/33 testes unitários Rust:** protocolo, prévia, sanitização HTML (incluindo remoção de `target="_blank"`), cabeçalhos de resposta/encaminhamento, `lettre` MIME + anexos + recusa de corpo vazio ou destinatário inválido, isolamento de `sync.rs` sem SMTP, seleção `MOVE`/`UIDPLUS`/`Unsupported`, proibição de `EXPUNGE` sem UID, DPAPI payload sem `access_token`, `TokenCache`, classificação/higienização de todas as 57 extensões bloqueadas e 15 de confirmação, links externos/`on_navigation`, recusa de IMAP sem TLS em release e loopback OAuth resiliente.
 - **2/2 testes GreenMail v0 (`imap_greenmail`):** mistura das 3 contas, `SEARCH SEEN` vazio, persistência de protocolo, offline e reconciliação de exclusões sem reusar protocolo.
-- **1/1 teste GreenMail v1 (`v1_send_and_actions`):** resposta com `In-Reply-To`/`References` corretos na caixa do destinatário, cópia única em `Sent` (sem duplicata), encaminhamento com anexo original, mover para `Archive` e `Trash` no servidor, e preferência `mark_read_on_server` desligada por padrão.
+- **3/3 testes GreenMail v1 (`v1_send_and_actions`):**
+  1. `v1_reply_threads_correctly_saves_once_in_sent_forwards_attachment_and_moves` (thread `In-Reply-To`/`References`, cópia única em `Sent`, encaminhamento com anexo original, mover para `Archive` e `Trash`, `mark_read_on_server` default `false`).
+  2. `v1_archive_and_delete_preserve_other_deleted_flagged_messages` (preservação de mensagem `\Deleted` não-expunged ao arquivar e ao excluir, cobrindo `MOVE`, `UIDPLUS` e recusa em servidor sem suporte).
+  3. `v1_smtp_failure_does_not_mark_message_replied` (falha SMTP não marca a mensagem como respondida).
 
 ### O que só o workflow do Windows (`windows-latest`) testa
 - `secrets::tests::dpapi_roundtrip_handles_4000_char_token` (`#[cfg(windows)]`).
 - `attachments::tests::writes_ntfs_zone_identifier_mark_of_the_web` (`#[cfg(windows)]`).
-- Compilação desktop completa (`tauri` + `window-vibrancy` Mica/Acrylic) e empacotamento `.msi` / `.exe`.
+- Compilação desktop completa (`tauri` 2.13 com `on_new_window(NewWindowResponse::Deny)` + `window-vibrancy` Mica/Acrylic) e geração dos instaladores `.msi` / `.exe`.
 
 ### O que continua sem teste com conta real
-- Envio/leitura ao vivo em Hotmail pessoal (OAuth2 Entra ID + `smtp-mail.outlook.com:587`) e Gmail (`smtp.gmail.com:587` com senha de app), aguardando suas contas de teste e `microsoft_client_id`.
+- Leitura, movimentação (`MOVE`) e envio ao vivo em Hotmail pessoal (OAuth2 Entra ID + `outlook.office365.com:993` / `smtp-mail.outlook.com:587`) e Gmail (`imap.gmail.com:993` / `smtp.gmail.com:587` com senha de app), aguardando contas de teste e `microsoft_client_id`.
+- Conferência manual visual dos novos diálogos nativos (`noticeDlg`) dentro da janela Tauri compilada no Windows 11.
 

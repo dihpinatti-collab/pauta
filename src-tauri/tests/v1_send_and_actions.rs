@@ -501,3 +501,57 @@ async fn v1_archive_and_delete_preserve_other_deleted_flagged_messages() {
         "Mensagem de recusa inesperada: {err}"
     );
 }
+
+#[tokio::test]
+#[ignore = "Requer container Docker GreenMail ativo (docker/docker-compose.test.yml)"]
+async fn v1_smtp_failure_does_not_mark_message_replied() {
+    let dir = tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pauta_smtp_fail.db")).unwrap();
+
+    // Conta com porta SMTP inacessível para simular falha real de envio SMTP.
+    let broken_acc = Account {
+        id: "acc-smtp-fail".into(),
+        display_name: "Diretor".into(),
+        email: "diretor@pauta.local".into(),
+        provider: Provider::Imap,
+        imap_host: "127.0.0.1".into(),
+        imap_port: 13143,
+        imap_tls: TlsMode::None,
+        smtp_host: Some("127.0.0.1".into()),
+        smtp_port: Some(19998),
+        smtp_tls: Some(TlsMode::None),
+        created_at: Utc::now().to_rfc3339(),
+    };
+    db.insert_account(&broken_acc).unwrap();
+
+    let parsed = pauta_lib::mail::parser::parse_raw_email(
+        b"From: Cliente <c@exemplo.com.br>\r\nTo: diretor@pauta.local\r\nSubject: Teste falha\r\nMessage-ID: <fail-1@exemplo.com.br>\r\nDate: Fri, 11 Dec 2026 14:00:00 -0300\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nMensagem original.",
+    );
+    let inserted = db
+        .upsert_message_with_protocol(&broken_acc.id, FolderKind::Inbox, 1, 10, &parsed)
+        .unwrap();
+
+    let send_res = send_via_smtp(
+        &broken_acc,
+        SmtpAuth::Password("senha123".into()),
+        &OutgoingEmail {
+            from_name: broken_acc.display_name.clone(),
+            from_email: broken_acc.email.clone(),
+            to_addrs: vec!["c@exemplo.com.br".into()],
+            subject: "Re: Teste falha".into(),
+            body_text: "Tentativa que vai falhar no SMTP.".into(),
+            in_reply_to: Some("<fail-1@exemplo.com.br>".into()),
+            references: Some("<fail-1@exemplo.com.br>".into()),
+            attachments: vec![],
+        },
+    )
+    .await;
+    assert!(send_res.is_err(), "Esperava falha SMTP na porta inacessível");
+
+    // Como o envio falhou, a mensagem NÃO pode estar marcada como respondida.
+    let detail = db.get_message_and_mark_read_local(&inserted.message_id).unwrap();
+    assert!(
+        detail.replied_at_local.is_none(),
+        "Mensagem não pode ser marcada como respondida após falha SMTP"
+    );
+}

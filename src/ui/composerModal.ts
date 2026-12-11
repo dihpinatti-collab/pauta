@@ -37,10 +37,26 @@ export function setupComposerModal(onSent: (toastText: string) => Promise<void>)
     errEl.textContent = msg || "";
   }
 
+  function isValidRecipientToken(raw: string): boolean {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    const angleMatch = trimmed.match(/<([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>$/);
+    const addr = angleMatch ? angleMatch[1] : trimmed;
+    return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(addr);
+  }
+
+  function hasValidRecipients(raw: string): boolean {
+    const parts = raw
+      .split(/[,;]/)
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+    return parts.length > 0 && parts.every(isValidRecipientToken);
+  }
+
   function updateSendButtonState(): void {
-    // Regra absoluta v1: Enviar fica desativado com corpo vazio (ou sem destinatário).
+    // Regra absoluta v1: Enviar fica desativado com corpo vazio ou sem destinatário válido.
     const bodyOk = bodyArea.value.trim().length > 0;
-    const toOk = toInput.value.trim().length > 0;
+    const toOk = hasValidRecipients(toInput.value);
     sendBtn.disabled = sending || !bodyOk || !toOk;
   }
 
