@@ -59,7 +59,9 @@ function updateToolbarButtons(): void {
   (document.getElementById("reply") as HTMLButtonElement | null)!.disabled = !hasMsg;
   (document.getElementById("fwd") as HTMLButtonElement | null)!.disabled = !hasMsg;
   (document.getElementById("archive") as HTMLButtonElement | null)!.disabled = !canArchive;
-  (document.getElementById("del") as HTMLButtonElement | null)!.disabled = !canDelete;
+  (document.getElementById("del") as HTMLButtonElement | null)!.disabled = meetingsView?.isActive()
+    ? !meetingsView.hasSelection()
+    : !canDelete;
 
   const newBtn = document.getElementById("newEmail") as HTMLButtonElement | null;
   if (newBtn) newBtn.disabled = state.accounts.length === 0;
@@ -353,6 +355,10 @@ function toggleSort(col: SortBy): void {
 }
 
 function moveSelection(delta: number): void {
+  if (meetingsView?.isActive()) {
+    meetingsView.move(delta);
+    return;
+  }
   if (state.view !== "mail" || state.messages.length === 0) return;
   const currentIdx = state.messages.findIndex((m) => m.id === state.selectedMessageId);
   let nextIdx: number;
@@ -368,6 +374,11 @@ function moveSelection(delta: number): void {
 }
 
 function clearSearchNow(): void {
+  if (meetingsView?.isActive()) {
+    meetingsView.clearSearch();
+    (document.getElementById("q") as HTMLInputElement | null)?.blur();
+    return;
+  }
   const q = document.getElementById("q") as HTMLInputElement | null;
   if (q) {
     q.value = "";
@@ -415,6 +426,9 @@ function setupMenus(actions: {
       switch (action) {
         case "new-email":
           actions.openNewEmail();
+          break;
+        case "new-meeting":
+          meetingsView?.openNewMeeting();
           break;
         case "add-account":
           actions.openAddAccount();
@@ -510,12 +524,12 @@ async function bootstrap(): Promise<void> {
         await selectMessage(messageId);
       })();
     },
-    openDraft: (draft) => {
+    openDraft: (draft, onSent) => {
       if (state.accounts.length === 0) {
         accountModal.open();
         return;
       }
-      composerModal.open({ kind: "new", accounts: state.accounts, draft });
+      composerModal.open({ kind: "new", accounts: state.accounts, draft, onSent });
     },
     toast: showToast,
   });
@@ -565,11 +579,17 @@ async function bootstrap(): Promise<void> {
   });
   document.getElementById("archive")?.addEventListener("click", () => void moveSelected("archive"));
   document.getElementById("newEmail")?.addEventListener("click", openNewEmail);
+  document.getElementById("newMeeting")?.addEventListener("click", () => meetingsView?.openNewMeeting());
   document.getElementById("syncBtn")?.addEventListener("click", () => void triggerSync());
   document.getElementById("addAcct")?.addEventListener("click", () => accountModal.open());
 
   // Excluir exige 2º clique (armado por 3 segundos) e move para Lixeira
+  // Na seção Reuniões, o mesmo botão exclui a reunião (com confirmação, porque não há Lixeira).
   document.getElementById("del")?.addEventListener("click", () => {
+    if (meetingsView?.isActive()) {
+      meetingsView.deleteSelected();
+      return;
+    }
     if (!state.selectedMessageId) return;
     if (delArmTimer === null) {
       document.getElementById("del")?.classList.add("armed");

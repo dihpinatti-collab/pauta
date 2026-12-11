@@ -4,7 +4,13 @@ import { providerLabel } from "./marks";
 export type ComposeMode =
   | { kind: "reply"; message: MessageDetail }
   | { kind: "forward"; message: MessageDetail }
-  | { kind: "new"; accounts: Account[]; draft?: { to: string; subject: string; body: string } };
+  | {
+      kind: "new";
+      accounts: Account[];
+      draft?: { to: string; subject: string; body: string };
+      /** Chamado só depois do envio bem-sucedido (nunca ao cancelar). */
+      onSent?: () => Promise<void> | void;
+    };
 
 export function setupComposerModal(onSent: (toastText: string) => Promise<void>): {
   open: (mode: ComposeMode) => void;
@@ -187,7 +193,9 @@ export function setupComposerModal(onSent: (toastText: string) => Promise<void>)
       sending = false;
       sendBtn.textContent = "Enviar";
       if (dlg.open) dlg.close();
+      const sentMode = activeMode;
       activeMode = null;
+      if (sentMode?.kind === "new" && sentMode.onSent) await sentMode.onSent();
       await onSent(toastMsg);
     } catch (err) {
       // Se falhar, o rascunho permanece aberto com o texto intacto e erro claro em português.

@@ -154,3 +154,11 @@ dialog.wide { width: min(720px, 94vw); }
 }
 
 .list-head[hidden] { display: none; }
+
+/* Barra de ferramentas por seção: só aparecem as ações da seção ativa. */
+.toolbar [hidden] { display: none !important; }
+
+/* Nova reunião na área de leitura */
+.new-meet { max-width: 560px; }
+.new-meet h3 { margin: 0 0 4px; }
+.new-meet .sealrow { justify-content: flex-end; gap: 8px; }

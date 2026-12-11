@@ -18,8 +18,8 @@ export interface MeetingsHooks {
   onEnter: () => void;
   /** Saiu da seção para abrir um e-mail ligado. */
   openMail: (messageId: string) => void;
-  /** Abre o compositor com rascunho (nunca envia). */
-  openDraft: (draft: { to: string; subject: string; body: string }) => void;
+  /** Abre o compositor com rascunho (nunca envia). `onSent` roda só se o diretor enviar. */
+  openDraft: (draft: { to: string; subject: string; body: string }, onSent: () => Promise<void>) => void;
   toast: (text: string) => void;
 }
 
@@ -55,7 +55,10 @@ export function setupMeetings(hooks: MeetingsHooks) {
   let selected: string | null = null;
   let detail: MeetingDetail | null = null;
   let tab: "escopo" | "perguntas" | "transcricao" | "ata" = "perguntas";
-  let deleteArmed = false;
+  /** Formulário de nova reunião aberto na área de leitura. */
+  let composing = false;
+  /** Texto da ata ainda não salvo, por reunião: sobrevive a troca de aba e a redesenhos. */
+  const minutesDraft = new Map<string, string>();
 
   // estado ao vivo
   let liveId: string | null = null;
@@ -89,21 +92,43 @@ export function setupMeetings(hooks: MeetingsHooks) {
     document.querySelectorAll(".side #accts [aria-current], .side #folders [aria-current]").forEach((el) => el.removeAttribute("aria-current"));
     setNavCurrent();
     hooks.onEnter();
-    mailHeadEl.hidden = true;
-    meetHeadEl.hidden = false;
-    const q = $<HTMLInputElement>("#q");
-    q.placeholder = "Buscar nas reuniões";
+    applyChrome();
     await refresh();
   }
 
   function leave() {
     if (!active) return;
     active = false;
+    composing = false;
     state.view = "mail";
     setNavCurrent();
-    mailHeadEl.hidden = false;
-    meetHeadEl.hidden = true;
-    $<HTMLInputElement>("#q").placeholder = "Buscar nas contas";
+    applyChrome();
+  }
+
+  /** Troca tudo o que é da seção: barra de ferramentas, cabeçalho da lista, busca e rótulos. */
+  function applyChrome() {
+    const m = active;
+    mailHeadEl.hidden = m;
+    meetHeadEl.hidden = !m;
+    document.querySelectorAll<HTMLElement>("#toolbar [data-view]").forEach((el) => {
+      el.hidden = el.dataset.view !== (m ? "meetings" : "mail");
+    });
+    $("#toolbar").setAttribute("aria-label", m ? "Ações da reunião" : "Ações do e-mail");
+    const del = $("#del");
+    del.title = m ? "Excluir a reunião deste computador" : "Clique duas vezes para mover para a Lixeira";
+    const q = $<HTMLInputElement>("#q");
+    q.placeholder = m ? "Buscar nas reuniões" : "Buscar nas contas";
+    q.setAttribute("aria-label", m ? "Buscar reuniões" : "Buscar e-mails");
+    q.value = m ? search : state.search;
+    rowsEl.setAttribute("aria-label", m ? "Reuniões" : "E-mails");
+    $("section.list").setAttribute("aria-label", m ? "Reuniões" : "Caixa de entrada");
+    $("main.window").setAttribute("aria-label", m ? "Pauta — Reuniões" : "Pauta — Entrada");
+    document.title = m ? "Pauta — Reuniões" : "Pauta — Entrada";
+    updateDeleteButton();
+  }
+
+  function updateDeleteButton() {
+    if (active) $<HTMLButtonElement>("#del").disabled = !detail || composing;
   }
 
   async function refresh() {
@@ -116,9 +141,10 @@ export function setupMeetings(hooks: MeetingsHooks) {
     await updateCounts();
     if (!active) return;
     if (selected && !list.some((m) => m.id === selected)) selected = null;
-    if (!selected && list.length) selected = list[0].id;
+    if (!selected && list.length && !composing) selected = list[0].id;
     renderList();
-    await loadDetail();
+    if (composing) void renderNewForm();
+    else await loadDetail();
   }
 
   async function updateCounts() {
@@ -142,7 +168,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         lastDay = day;
       }
       const pend = m.pending_questions > 0;
-      html += `<div class="row meet-row${pend ? " unread" : ""}" role="option" data-mid="${esc(m.id)}" aria-selected="${selected === m.id}">
+      html += `<div class="row meet-row${pend ? " unread" : ""}" role="option" data-mid="${esc(m.id)}" aria-selected="${!composing && selected === m.id}">
         <span class="udot"${pend ? ' role="img" aria-label="Pergunta sem resposta"' : ""}></span>
         <span class="mark" title="${PNAME[m.platform]}"><svg><use href="#p-${m.platform}"/></svg></span>
         <span class="from">${esc(m.client_name || "Sem cliente")}</span>
@@ -151,26 +177,52 @@ export function setupMeetings(hooks: MeetingsHooks) {
     }
     rowsEl.innerHTML =
       html ||
-      `<div class="empty"><strong>${filter === "pending" ? "Nenhuma pergunta pendente" : "Nenhuma reunião"}</strong>Comece uma pela aba Agente (Ctrl+J).</div>`;
+      (search
+        ? `<div class="empty"><strong>Nada para “${esc(search)}”</strong><button class="btn" type="button" id="meetClearSearch">Limpar busca</button></div>`
+        : `<div class="empty"><strong>${filter === "pending" ? "Nenhuma pergunta pendente" : "Nenhuma reunião"}</strong>Comece uma em Nova reunião, na barra acima.</div>`);
+    const clr = document.getElementById("meetClearSearch");
+    if (clr) clr.onclick = () => clearSearch();
     rowsEl.querySelectorAll<HTMLElement>("[data-mid]").forEach((row) => {
-      row.onclick = async () => {
-        selected = row.dataset.mid!;
-        deleteArmed = false;
-        renderList();
-        await loadDetail();
-        document.getElementById("body")?.classList.add("reading");
-        const back = document.getElementById("back");
-        if (back) back.dataset.on = "1";
-      };
+      row.onclick = () => void select(row.dataset.mid!);
     });
     const pendN = list.filter((m) => m.pending_questions > 0).length;
     $("#stat").textContent = `${list.length} ${list.length === 1 ? "reunião" : "reuniões"} · ${pendN} com pendência`;
     $("#winTitle").textContent = `Reuniões — ${filter === "pending" ? "perguntas pendentes" : "todas"}`;
   }
 
+  async function select(id: string) {
+    selected = id;
+    composing = false;
+    renderList();
+    await loadDetail();
+    document.getElementById("body")?.classList.add("reading");
+    const back = document.getElementById("back");
+    if (back) back.dataset.on = "1";
+  }
+
+  /** Teclado (j/k, setas): mesma navegação da Entrada. */
+  function move(delta: number) {
+    if (!active || !list.length) return;
+    const i = list.findIndex((m) => m.id === selected);
+    const next = i === -1 ? (delta > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, i + delta));
+    if (list[next].id !== selected || composing) {
+      void select(list[next].id);
+      rowsEl.querySelector(`[data-mid="${CSS.escape(list[next].id)}"]`)?.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function clearSearch() {
+    search = "";
+    if (active) {
+      $<HTMLInputElement>("#q").value = "";
+      void refresh();
+    }
+  }
+
   async function loadDetail() {
     if (!selected) {
       detail = null;
+      updateDeleteButton();
       readEl.innerHTML = `<div class="none">Selecione uma reunião.</div>`;
       return;
     }
@@ -178,9 +230,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
       detail = await mapi.getMeeting(selected);
     } catch (e) {
       detail = null;
+      updateDeleteButton();
       readEl.innerHTML = `<div class="none">${esc(errText(e))}</div>`;
       return;
     }
+    updateDeleteButton();
     renderRead();
   }
 
@@ -228,9 +282,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
             .join("")
         : `<p class="none" style="padding:0">Sem falas transcritas.</p>`;
     } else {
-      const draft = detail.minutes?.draft ?? defaultMinutes(detail);
+      const unsaved = minutesDraft.get(m.id);
+      const draft = unsaved ?? detail.minutes?.draft ?? defaultMinutes(detail);
+      const note = unsaved !== undefined ? "Alterações não salvas." : detail.minutes ? (detail.minutes.approved ? "Ata aprovada." : "Rascunho salvo.") : "Rascunho ainda não salvo.";
       body = `<textarea class="minutes-edit" id="minutesText" aria-label="Rascunho da ata">${esc(draft)}</textarea>
-        <div class="minutes-foot"><span class="grow">${detail.minutes ? (detail.minutes.approved ? "Ata aprovada." : "Rascunho salvo.") : "Rascunho ainda não salvo."}</span>
+        <div class="minutes-foot"><span class="grow" id="minutesNote">${note}</span>
         <button class="btn" type="button" id="minutesSave">Salvar rascunho</button><button class="btn primary" type="button" id="minutesApprove">Aprovar ata</button></div>`;
     }
     const links = detail.related_emails.length
@@ -267,15 +323,24 @@ export function setupMeetings(hooks: MeetingsHooks) {
       </div>
       ${body}
       <div class="clinks"><h4>E-mails deste cliente</h4>${links}</div>
-      <div class="clinks"><button class="btn danger" type="button" id="meetDelete">${deleteArmed ? "Confirmar exclusão" : "Excluir reunião"}</button></div>
     </div>`;
 
     readEl.querySelectorAll<HTMLButtonElement>("[data-mtab]").forEach((b) => {
       b.onclick = () => {
         tab = b.dataset.mtab as typeof tab;
         renderRead();
+        readEl.querySelector<HTMLButtonElement>(`[data-mtab="${tab}"]`)?.focus();
       };
     });
+    const mt = document.getElementById("minutesText") as HTMLTextAreaElement | null;
+    if (mt) {
+      const mid = m.id;
+      mt.oninput = () => {
+        minutesDraft.set(mid, mt.value);
+        const n = document.getElementById("minutesNote");
+        if (n) n.textContent = "Alterações não salvas.";
+      };
+    }
     readEl.querySelectorAll<HTMLButtonElement>("[data-jump-mail]").forEach((b) => {
       b.onclick = () => hooks.openMail(b.dataset.jumpMail!);
     });
@@ -288,15 +353,19 @@ export function setupMeetings(hooks: MeetingsHooks) {
     readEl.querySelectorAll<HTMLButtonElement>("[data-qmail]").forEach((b) => {
       b.onclick = async () => {
         const q = detail!.questions.find((x) => x.id === b.dataset.qmail)!;
-        hooks.openDraft(questionDraft(detail!, q));
-        await mapi.setQuestionState(q.id, "virou_email");
-        await refresh();
+        // A pergunta só muda de estado depois que o e-mail for enviado; cancelar não a tira das pendentes.
+        hooks.openDraft(questionDraft(detail!, q), async () => {
+          await mapi.setQuestionState(q.id, "virou_email").catch((e) => hooks.toast(errText(e)));
+          await refresh();
+        });
       };
     });
     const save = async (approved: boolean) => {
       const text = $<HTMLTextAreaElement>("#minutesText").value;
+      const mid = detail!.summary.id;
       try {
-        await mapi.saveMinutes(detail!.summary.id, text, approved);
+        await mapi.saveMinutes(mid, text, approved);
+        minutesDraft.delete(mid);
         hooks.toast(approved ? "Ata aprovada." : "Rascunho da ata salvo.");
         await loadDetail();
       } catch (e) {
@@ -307,28 +376,30 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (ms) ms.onclick = () => void save(false);
     const ma = document.getElementById("minutesApprove");
     if (ma) ma.onclick = () => void save(true);
-    $("#meetDelete").onclick = async () => {
-      if (!deleteArmed) {
-        deleteArmed = true;
-        renderRead();
-        window.setTimeout(() => {
-          if (deleteArmed) {
-            deleteArmed = false;
-            if (active) renderRead();
-          }
-        }, 3000);
-        return;
-      }
-      deleteArmed = false;
-      try {
-        await mapi.deleteMeeting(detail!.summary.id);
-        selected = null;
-        hooks.toast("Reunião excluída deste computador.");
-        await refresh();
-      } catch (e) {
-        hooks.toast(errText(e));
-      }
-    };
+  }
+
+  /** Excluir da barra de ferramentas na seção Reuniões. Apaga de vez: pede confirmação nomeando a reunião. */
+  async function deleteSelected() {
+    if (!active || !detail || composing) return;
+    const m = detail.summary;
+    const ok = await openNoticeDialog({
+      title: "Excluir reunião",
+      lead: `“${m.title}” sai deste computador com falas, perguntas e ata. Não há Lixeira para reuniões: não pode ser desfeito.`,
+      details: [],
+      safeLabel: "Cancelar",
+      actionLabel: "Excluir",
+      actionStyle: "danger",
+    });
+    if (!ok) return;
+    try {
+      await mapi.deleteMeeting(m.id);
+      minutesDraft.delete(m.id);
+      selected = null;
+      hooks.toast("Reunião excluída deste computador.");
+      await refresh();
+    } catch (e) {
+      hooks.toast(errText(e));
+    }
   }
 
   // ---------- gaveta do agente ----------
@@ -362,29 +433,17 @@ export function setupMeetings(hooks: MeetingsHooks) {
 
   async function renderLivePanel() {
     const panel = $('[data-panel="live"]');
-    const status = await loadQuota();
+    await loadQuota();
     if (!liveId) {
-      const notice = await mapi.getLgpdNotice().catch(() => "");
+      // A gaveta é só o acompanhamento da reunião ao vivo; criar reunião é da seção Reuniões.
       panel.innerHTML = `
-        ${status && !status.has_key ? `<p class="err-line">Chave da OpenAI não cadastrada. Informe em Agente › OpenAI e custos.</p>` : ""}
         ${liveError ? `<p class="err-line">${esc(liveError)}</p>` : ""}
-        <form class="mform" id="newMeetForm" novalidate>
-          <h3 class="dsec">Nova reunião</h3>
-          <label class="field"><span>Título</span><input id="nmTitle" required placeholder="Assunto da reunião" /></label>
-          <label class="field"><span>Cliente</span><input id="nmClient" placeholder="Empresa" /></label>
-          <label class="field"><span>Plataforma</span><select id="nmPlat">${(Object.keys(PNAME) as Platform[])
-            .map((p) => `<option value="${p}">${PNAME[p]}</option>`)
-            .join("")}</select></label>
-          <label class="field"><span>Participantes</span><textarea id="nmPeople" rows="2" placeholder="Um por linha: Nome <email@cliente.com.br>"></textarea></label>
-          <label class="field"><span>Escopo</span><textarea id="nmScope" rows="2" placeholder="O que será tratado"></textarea></label>
-          <label class="consent-box"><input type="checkbox" id="nmConsent" /><span>${esc(notice)} Confirmo que avisei todos os participantes.</span></label>
-          <p class="err-line" id="nmErr" hidden></p>
-          <div class="sealrow"><span></span><button class="btn primary" type="submit" id="nmStart">Iniciar reunião</button></div>
-        </form>
-        <p class="notice"><svg class="i"><use href="#i-shield"/></svg>Canal Eu = seu microfone; canal Outros = áudio do computador. Só falas do canal Outros viram pergunta do cliente.</p>`;
-      $("#newMeetForm").onsubmit = (e) => {
-        e.preventDefault();
-        void startMeeting(notice);
+        <p class="muted">Nenhuma reunião gravando agora.</p>
+        <div class="sealrow"><span></span><button class="btn primary" type="button" id="drawerNew">Nova reunião</button></div>
+        <p class="notice"><svg class="i"><use href="#i-shield"/></svg>Durante a gravação, aqui aparecem a transcrição e as perguntas do cliente com a resposta e a fonte.</p>`;
+      $("#drawerNew").onclick = () => {
+        setDrawer(false);
+        void openNewMeeting();
       };
       return;
     }
@@ -449,6 +508,55 @@ export function setupMeetings(hooks: MeetingsHooks) {
     });
   }
 
+  /** Abre o formulário de nova reunião na área de leitura da seção Reuniões. */
+  async function openNewMeeting() {
+    if (!active) await enter(filter);
+    if (liveId) {
+      hooks.toast("Já há uma reunião gravando. Encerre-a no painel do Agente (Ctrl+J) antes de começar outra.");
+      setDrawer(true);
+      return;
+    }
+    composing = true;
+    renderList();
+    void renderNewForm();
+    document.getElementById("body")?.classList.add("reading");
+    const back = document.getElementById("back");
+    if (back) back.dataset.on = "1";
+  }
+
+  async function renderNewForm() {
+    updateDeleteButton();
+    const [notice, status] = await Promise.all([mapi.getLgpdNotice().catch(() => ""), mapi.getOpenAiStatus().catch(() => null)]);
+    if (!composing) return;
+    readEl.innerHTML = `<div class="read-inner scroll">
+      <form class="mform new-meet" id="newMeetForm" novalidate>
+        <h3>Nova reunião</h3>
+        <p class="notice"><svg class="i"><use href="#i-shield"/></svg>Entre na chamada neste computador antes de iniciar. Canal Eu = seu microfone; canal Outros = áudio do computador. Só falas do canal Outros viram pergunta do cliente.</p>
+        ${status && !status.has_key ? `<p class="err-line">Chave da OpenAI não cadastrada. Informe em Agente › OpenAI e custos.</p>` : ""}
+        <label class="field"><span>Título</span><input id="nmTitle" required placeholder="Assunto da reunião" /></label>
+        <label class="field"><span>Cliente</span><input id="nmClient" placeholder="Empresa" /></label>
+        <label class="field"><span>Plataforma</span><select id="nmPlat">${(Object.keys(PNAME) as Platform[])
+          .map((p) => `<option value="${p}">${PNAME[p]}</option>`)
+          .join("")}</select></label>
+        <label class="field"><span>Participantes</span><textarea id="nmPeople" rows="2" placeholder="Um por linha: Nome <email@cliente.com.br>"></textarea></label>
+        <label class="field"><span>Escopo</span><textarea id="nmScope" rows="2" placeholder="O que será tratado"></textarea></label>
+        <label class="consent-box"><input type="checkbox" id="nmConsent" /><span>${esc(notice)} Confirmo que avisei todos os participantes.</span></label>
+        <p class="err-line" id="nmErr" hidden></p>
+        <div class="sealrow"><button class="btn" type="button" id="nmCancel">Cancelar</button><button class="btn primary" type="submit" id="nmStart">Iniciar reunião</button></div>
+      </form></div>`;
+    $("#newMeetForm").onsubmit = (e) => {
+      e.preventDefault();
+      void startMeeting(notice);
+    };
+    $("#nmCancel").onclick = () => {
+      composing = false;
+      if (!selected && list.length) selected = list[0].id;
+      renderList();
+      void loadDetail();
+    };
+    $<HTMLInputElement>("#nmTitle").focus();
+  }
+
   async function startMeeting(notice: string) {
     const err = $("#nmErr");
     const title = $<HTMLInputElement>("#nmTitle").value.trim();
@@ -486,8 +594,9 @@ export function setupMeetings(hooks: MeetingsHooks) {
       liveError = "";
       tabAgent.querySelector(".live")?.removeAttribute("hidden");
       selected = m.id;
+      composing = false;
       if (active) await refresh();
-      void renderLivePanel();
+      setDrawer(true);
     } catch (e) {
       btn.disabled = false;
       fail(errText(e));
@@ -695,7 +804,20 @@ export function setupMeetings(hooks: MeetingsHooks) {
       d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Fechar</button><button class="btn primary" type="button" id="oaSave">Salvar</button>`;
       d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
       const del = d.querySelector<HTMLButtonElement>("#keyDel");
-      if (del) del.onclick = async () => (await mapi.deleteOpenAiKey().catch((e) => hooks.toast(errText(e))), render("Chave removida."));
+      if (del)
+        del.onclick = async () => {
+          const ok = await openNoticeDialog({
+            title: "Remover chave da OpenAI",
+            lead: "A chave sai deste computador. Transcrição e respostas param até você informar outra.",
+            details: [],
+            safeLabel: "Cancelar",
+            actionLabel: "Remover",
+            actionStyle: "danger",
+          });
+          if (!ok) return;
+          await mapi.deleteOpenAiKey().catch((e) => hooks.toast(errText(e)));
+          await render("Chave removida.");
+        };
       const un = d.querySelector<HTMLButtonElement>("#unlock");
       if (un) un.onclick = async () => (await mapi.unlockBudget().catch((e) => hooks.toast(errText(e))), render("Liberado até o fim do mês."));
       $("#oaSave", d).onclick = async () => {
@@ -764,6 +886,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
       search = q;
       if (active) void refresh();
     },
+    clearSearch,
+    move,
+    deleteSelected: () => void deleteSelected(),
+    hasSelection: () => Boolean(detail) && !composing,
+    openNewMeeting: () => void openNewMeeting(),
     toggleDrawer: () => setDrawer(!drawer.classList.contains("open")),
     closeDrawer: () => setDrawer(false),
     isDrawerOpen: () => drawer.classList.contains("open"),

@@ -12,7 +12,8 @@ export function renderStatusBar(): void {
     clockEl.textContent = formatMenuClock();
   }
 
-  if (statEl) {
+  // Na seção Reuniões a contagem da barra é da própria seção.
+  if (statEl && state.view === "mail") {
     const total = state.counts.total;
     const unread = state.counts.unread;
     const eLabel = total === 1 ? "e-mail" : "e-mails";
