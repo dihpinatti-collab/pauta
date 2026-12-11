@@ -1,11 +1,19 @@
+pub mod assistant;
 pub mod attachments;
+pub mod audio;
 #[cfg(feature = "desktop")]
 pub mod commands;
+#[cfg(feature = "desktop")]
+pub mod commands_meetings;
 pub mod config;
 pub mod db;
 pub mod error;
 pub mod links;
+pub mod live;
 pub mod mail;
+pub mod meetings;
+pub mod norms;
+pub mod openai;
 pub mod secrets;
 
 #[cfg(feature = "desktop")]
@@ -32,6 +40,9 @@ use crate::secrets::TokenCache;
 pub fn run() {
     let path = db_path().expect("Não foi possível preparar %APPDATA%\\Pauta");
     let database = Arc::new(Database::open(&path).expect("Falha ao abrir banco SQLite do Pauta"));
+    // Retenção automática de 90 dias executada imediatamente na abertura do app.
+    let _ = database.purge_expired_meetings();
+    let _ = database.seed_own_sample_norms();
     let statuses = new_status_map();
     let token_cache = TokenCache::new();
 
@@ -44,6 +55,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .manage(commands_meetings::LiveState::default())
         .setup(move |app| {
             let handle = app.handle().clone();
             let db_bg = Arc::clone(&database);
@@ -61,6 +73,15 @@ pub fn run() {
                     .await;
                     let _ = handle.emit("pauta://sync-updated", ());
                     tokio::time::sleep(Duration::from_secs(120)).await;
+                }
+            });
+
+            // Retenção automática de 90 dias para reuniões a cada 6 horas.
+            let db_retention = Arc::clone(&database);
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+                    let _ = db_retention.purge_expired_meetings();
                 }
             });
 
@@ -118,6 +139,37 @@ pub fn run() {
             commands::open_attachment,
             commands::reveal_attachment_in_folder,
             commands::open_external_link,
+            commands_meetings::get_lgpd_notice,
+            commands_meetings::list_meetings,
+            commands_meetings::get_meeting,
+            commands_meetings::list_meetings_for_email,
+            commands_meetings::create_meeting,
+            commands_meetings::delete_meeting,
+            commands_meetings::set_question_state,
+            commands_meetings::save_minutes,
+            commands_meetings::set_meeting_client,
+            commands_meetings::get_live_status,
+            commands_meetings::start_live_meeting,
+            commands_meetings::pause_live_meeting,
+            commands_meetings::stop_live_meeting,
+            commands_meetings::list_norms,
+            commands_meetings::get_norm,
+            commands_meetings::save_norm,
+            commands_meetings::delete_norm,
+            commands_meetings::search_norms,
+            commands_meetings::import_norm_file,
+            commands_meetings::import_seed_json,
+            commands_meetings::list_training,
+            commands_meetings::submit_training_answer,
+            commands_meetings::add_training_item,
+            commands_meetings::delete_training_item,
+            commands_meetings::get_openai_status,
+            commands_meetings::set_openai_key,
+            commands_meetings::delete_openai_key,
+            commands_meetings::set_openai_settings,
+            commands_meetings::set_openai_pricing,
+            commands_meetings::set_monthly_limit,
+            commands_meetings::unlock_budget,
         ])
         .run(tauri::generate_context!())
         .expect("Erro ao executar Pauta");

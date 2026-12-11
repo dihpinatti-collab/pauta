@@ -152,7 +152,7 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .read{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--paper);container-type:inline-size;overflow:hidden}
 @container (max-width:600px){.read .head-wrap{grid-template-columns:1fr}.read .stamp{justify-self:start;order:-1;margin-bottom:8px}.read .read-inner{padding:20px}}
 .read-inner{flex:1;min-height:0;padding:24px 32px 40px}
-.read .meta{display:grid;grid-template-columns:72px 1fr;gap:4px 12px;font-size:13px;margin:0 0 20px;padding-bottom:16px;border-bottom:1px solid var(--rule)}
+.read .meta{display:grid;grid-template-columns:96px 1fr;gap:4px 12px;font-size:13px;margin:0 0 20px;padding-bottom:16px;border-bottom:1px solid var(--rule)}
 .read .meta dt{color:var(--ink-3)}
 .read .meta dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .read h3{margin:0 0 16px;font-size:20px;line-height:1.3;font-weight:650;letter-spacing:-.01em;text-wrap:balance;max-width:28em}
@@ -250,6 +250,39 @@ dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
 .imap[hidden]{display:none}
 .dfoot{display:flex;justify-content:flex-end;gap:8px;padding:12px 24px;border-top:1px solid var(--chrome-lo)}
 
+/* meeting reading tabs, question states, client links, meters & budget */
+.mtabs{display:flex;gap:0;border-bottom:1px solid var(--rule);margin:0 0 16px}
+.mtabs button{border:1px solid transparent;border-bottom:0;background:none;padding:6px 14px;border-radius:4px 4px 0 0;color:var(--ink-2);cursor:default;position:relative;top:1px}
+.mtabs button:hover{color:var(--ink)}
+.mtabs button[aria-selected="true"]{background:var(--paper);border-color:var(--rule);color:var(--ink);font-weight:600}
+.qcard{background:var(--paper-alt);border:1px solid var(--rule);border-radius:8px;padding:12px;margin-bottom:10px}
+.qcard-head{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px}
+.qstate{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding:1px 6px;border-radius:3px;border:1px solid var(--rule);background:#fff;color:var(--ink-2)}
+.qstate.ok{color:var(--done);border-color:rgba(46,106,78,.35)}
+.qstate.pend{color:var(--warn);border-color:rgba(138,90,18,.35)}
+.qstate.mail{color:var(--stamp-deep);border-color:rgba(70,100,127,.4);background:var(--stamp-tint)}
+.clinks{margin-top:24px;padding-top:16px;border-top:1px solid var(--rule)}
+.clinks h4{margin:0 0 8px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.clinks ul{list-style:none;margin:0;padding:0;border:1px solid var(--rule);border-radius:8px;overflow:hidden;background:var(--paper)}
+.clinks li button{width:100%;display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;padding:7px 10px;border:0;border-bottom:1px solid #EEF2F5;background:none;text-align:left;cursor:default}
+.clinks li:last-child button{border-bottom:0}
+.clinks li button:hover{background:#F3F7FA}
+.turn-row{display:grid;grid-template-columns:46px 64px 1fr;gap:8px;padding:6px 0;border-bottom:1px solid #EEF2F5;font-size:13.5px}
+.turn-row .tm{font-family:var(--mono);font-size:11.5px;color:var(--ink-3)}
+.turn-row .who{font-weight:600;color:var(--ink-2)}
+.turn-row.other .who{color:var(--stamp-deep)}
+.meters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.meter-box{background:#fff;border:1px solid var(--rule);border-radius:6px;padding:6px 8px;font-size:11.5px;color:var(--ink-2)}
+.meter-bar{height:5px;border-radius:3px;background:var(--paper-alt);overflow:hidden;margin-top:4px;border:1px solid var(--rule)}
+.meter-bar i{display:block;height:100%;background:var(--stamp)}
+.consent-box{display:flex;gap:8px;align-items:flex-start;background:#fff;border:1px solid var(--rule);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:12px;color:var(--ink-2)}
+.consent-box input{margin-top:2px}
+.menu-wrap{position:relative}
+.menu-pop{position:absolute;top:24px;left:0;min-width:190px;padding:4px;background:var(--paper);border:1px solid var(--chrome-edge);border-radius:6px;box-shadow:0 12px 32px rgba(52,78,104,.18);display:flex;flex-direction:column;z-index:20}
+.menu-pop button{text-align:left;height:auto;padding:5px 10px;border-radius:4px}
+.row.meet-row{grid-template-columns:26px 28px minmax(120px,175px) minmax(0,1fr) 114px}
+.list-head.meet-head{grid-template-columns:26px 28px minmax(120px,175px) minmax(0,1fr) 114px}
+
 .back{display:none}
 @media (max-width:1100px){
   .list{min-width:0;width:50%}
@@ -263,6 +296,7 @@ dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
   .side{display:none}
   .list{width:auto;flex:1;min-width:0;border-right:0}
   .list-head,.row{grid-template-columns:22px 24px minmax(0,1fr) 76px}
+  .list-head.meet-head,.row.meet-row{grid-template-columns:22px 24px minmax(0,1fr) 122px}
   .list-head .c-subj{display:none}
   .row{height:auto;padding:7px 0;grid-template-rows:auto auto;row-gap:2px}
   .row>.udot,.row>.mark,.row .from,.row .time{grid-row:1}
@@ -303,6 +337,12 @@ dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
   <symbol id="m-outlook" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" fill="currentColor" stroke="none"/></symbol>
   <symbol id="m-gmail" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
   <symbol id="m-imap" viewBox="0 0 10 10"><path d="M5 .9 9.1 5 5 9.1.9 5z" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="p-meet" viewBox="0 0 10 10"><polygon points="2,1.5 9,5 2,8.5" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="p-teams" viewBox="0 0 10 10"><rect x="1" y="2.5" width="5" height="5" fill="currentColor" stroke="none"/><rect x="5" y="1" width="4" height="4" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+  <symbol id="p-zoom" viewBox="0 0 10 10"><rect x="1" y="2" width="8" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="5" r="1.4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="p-whatsapp" viewBox="0 0 10 10"><path d="M1.5 2h7v5.2h-4L2.2 9V7.2h-.7z" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+  <symbol id="p-presencial" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="5" r="1.5" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7" rx="2"/><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5V15"/></symbol>
 </svg>
 
 <header class="menubar" role="menubar">
@@ -310,7 +350,14 @@ dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
   <button class="m" role="menuitem">Arquivo</button>
   <button class="m" role="menuitem">Editar</button>
   <button class="m" role="menuitem">Caixa</button>
-  <button class="m" role="menuitem" id="menuAgent">Agente</button>
+  <div class="menu-wrap">
+    <button class="m" role="menuitem" id="menuAgent">Agente</button>
+    <div class="menu-pop" id="agentMenuPop" hidden>
+      <button type="button" id="mOpenLive">Painel ao vivo (Ctrl+J)</button>
+      <button type="button" id="mOpenNorms">Base de normas…</button>
+      <button type="button" id="mOpenTrain">Treinamento…</button>
+    </div>
+  </div>
   <button class="m" role="menuitem">Janela</button>
   <button class="m" role="menuitem">Ajuda</button>
   <div class="right">
@@ -349,6 +396,11 @@ dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
         <li><button data-folder="arch"><svg class="i"><use href="#i-box"/></svg><span class="label">Arquivados</span><span class="count" id="archCount">0</span></button></li>
         <li><button data-folder="trash"><svg class="i"><use href="#i-trash"/></svg><span class="label">Lixeira</span></button></li>
       </ul>
+      <h2>Reuniões</h2>
+      <ul id="meetNav">
+        <li><button data-meetings="all"><svg class="i"><use href="#i-mic"/></svg><span class="label">Todas as reuniões</span><span class="count" id="meetCount">3</span></button></li>
+        <li><button data-meetings="pending"><span class="mark"><svg><use href="#p-presencial"/></svg></span><span class="label">Perguntas pendentes</span><span class="count" id="meetPendCount">2</span></button></li>
+      </ul>
       <div class="foot"><button class="btn" id="addAcct"><svg class="i"><use href="#i-plus"/></svg>Adicionar conta…</button></div>
     </nav>
 
@@ -367,10 +419,10 @@ dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
 
     <aside class="drawer" id="drawer" aria-label="Agente">
       <div class="drawer-in">
-        <div class="dhead"><strong>Agente</strong><span class="quota-chip" id="quota" title="Cota de uso do Claude Desktop">Claude · 71% da cota de hoje</span>
+        <div class="dhead"><strong>Agente</strong><span class="quota-chip num" id="quota" title="Gasto mensal OpenAI (teto US$ 50)">US$ 14,20 / US$ 50,00</span>
           <button class="btn x" id="closeDrawer" aria-label="Fechar agente"><svg class="i"><use href="#i-x"/></svg></button></div>
         <div class="tabs" role="tablist">
-          <button role="tab" aria-selected="true" data-tab="meet">Reunião</button>
+          <button role="tab" aria-selected="true" data-tab="meet">Ao vivo</button>
           <button role="tab" aria-selected="false" data-tab="ask">Perguntar</button>
           <button role="tab" aria-selected="false" data-tab="base">Base legal</button>
         </div>
@@ -378,10 +430,16 @@ dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
         <div class="panel scroll" data-panel="meet" role="tabpanel">
           <div class="rec">
             <span class="live" aria-hidden="true"></span>
-            <div class="t"><b>Gravando · Teams</b><small>Reunião com Cliente Exemplo Ltda · <span class="num" id="clock">00:23:41</span></small></div>
+            <div class="t"><b>Gravando · Teams</b><small>Cliente Exemplo Ltda · <span class="num" id="clock">00:23:41</span></small></div>
             <button class="btn" id="pause"><svg class="i"><use href="#i-pause"/></svg>Pausar</button>
+            <button class="btn danger" id="endLive">Encerrar</button>
           </div>
-          <p class="notice"><svg class="i"><use href="#i-shield"/></svg>Participantes avisados da gravação às 14:08. Transcrição feita neste computador.</p>
+          <label class="consent-box"><input type="checkbox" id="liveConsent" checked><span>Participantes avisados: reunião transcrita, áudio enviado à OpenAI (EUA) durante a chamada e transcrição guardada cifrada por 90 dias.</span></label>
+          <div class="meters">
+            <div class="meter-box">Microfone (Diretor)<div class="meter-bar"><i style="width:54%"></i></div></div>
+            <div class="meter-box">Saída PC (Outros)<div class="meter-bar"><i style="width:72%"></i></div></div>
+          </div>
+          <p class="notice"><svg class="i"><use href="#i-shield"/></svg>Com fone de ouvido, o loopback continua capturando o áudio remoto e o eco some.</p>
 
           <h3 class="dsec">Transcrição ao vivo</h3>
           <div class="transcript scroll" id="transcript">
@@ -476,6 +534,29 @@ dialog .dbody p{margin:0 0 16px;color:var(--ink-2)}
     </div>
     <div class="dfoot"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" id="connect" value="ok">Conectar</button></div>
   </form>
+</dialog>
+
+<dialog id="normsDlg" aria-labelledby="normsTitle">
+  <div class="titlebar"><span class="close" aria-hidden="true"></span><h1 id="normsTitle">Base de normas</h1></div>
+  <div class="dbody">
+    <p>Normas oficiais conferidas nos últimos 120 dias sustentam respostas ao vivo. Importação aceita PDF, DOCX, XLSX, TXT, MD e seed.json.</p>
+    <ul class="laws">
+      <li><span>LC 214/2025 — IBS, CBS e Imposto Seletivo</span><span class="num">Conferida · 10/12</span><small>planalto.gov.br · vigente</small></li>
+      <li><span>EC 132/2023 — Reforma Tributária</span><span class="num">Conferida · 10/12</span><small>planalto.gov.br · vigente</small></li>
+      <li><span>Decreto 12.955/2026 — Regulamento CBS</span><span class="num">Conferida · 10/12</span><small>senado.leg.br · vigente</small></li>
+    </ul>
+  </div>
+  <div class="dfoot"><button class="btn" onclick="this.closest('dialog').close()">Fechar</button><button class="btn primary">Importar documento…</button></div>
+</dialog>
+
+<dialog id="trainDlg" aria-labelledby="trainTitle">
+  <div class="titlebar"><span class="close" aria-hidden="true"></span><h1 id="trainTitle">Treinamento</h1></div>
+  <div class="dbody">
+    <p>Exercícios derivados da base de normas. Correção local gratuita; avaliação por IA é opcional com confirmação.</p>
+    <div class="qcard"><b>LC 214/2025 · Crédito de estoque de abertura</b><p style="margin:6px 0 0">Quais requisitos legais condicionam o crédito presumido de CBS sobre o estoque em 1º/01/2027?</p></div>
+    <textarea rows="4" placeholder="Escreva como você responderia ao cliente…" style="width:100%;padding:8px;border:1px solid var(--chrome-edge);border-radius:6px;background:#fff;font:inherit"></textarea>
+  </div>
+  <div class="dfoot"><button class="btn" onclick="this.closest('dialog').close()">Fechar</button><button class="btn">Avaliar com IA</button><button class="btn primary">Corrigir local</button></div>
 </dialog>
 
 <script>
@@ -674,8 +755,148 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&drawer.classList.contains('open')) setDrawer(false);
 });
 
+const PMARK={meet:'p-meet',teams:'p-teams',zoom:'p-zoom',whatsapp:'p-whatsapp',presencial:'p-presencial'};
+const PNAME={meet:'Google Meet',teams:'Microsoft Teams',zoom:'Zoom',whatsapp:'WhatsApp',presencial:'Presencial'};
+const meetings=[
+  {id:'r-1',plat:'teams',client:'Cliente Exemplo Ltda',clientKey:'clienteexemplo.com.br',title:'Transição CBS 2027 e cláusula de reajuste',
+   scope:'Revisar cláusula 7.2 do contrato de fornecimento e créditos de uso e consumo.',
+   date:'11 dez 2026',t:'14:00',dur:'42 min',d:0,cost:'US$ 0,84',
+   participants:'Marina Lopes (marina@clienteexemplo.com.br), Diretor',
+   consent:'Confirmado às 14:00 · Remota (2 canais) · OpenAI EUA · 90 dias cifrada',
+   questions:[
+     {t:'14:18',q:'Aquisição de bens de uso e consumo gera crédito de CBS a partir de 2027?',state:'respondida',
+      ans:'Em regra sim, pela não cumulatividade plena da LC 214/2025, excluídos itens de uso e consumo pessoal.',
+      cite:'LC 214/2025 · arts. 47 e 57 · planalto.gov.br'},
+     {t:'14:26',q:'Precisamos ajustar o preço líquido já na renovação de janeiro de 2027?',state:'pendente',
+      ans:'Sem fonte na base. Depende da redação contratual e do repasse negociado.',cite:null}
+   ],
+   turns:[
+     {t:'14:02',who:'Outros',txt:'Obrigado por receber nossa equipe. Queremos alinhar a cláusula 7.2 antes de assinar.'},
+     {t:'14:04',who:'Diretor',txt:'Perfeito. Vamos separar o impacto de transição de 2027 e a regra de crédito.'},
+     {t:'14:18',who:'Outros',txt:'Aquisição de bens de uso e consumo gera crédito de CBS a partir de 2027?'},
+     {t:'14:26',who:'Outros',txt:'Precisamos ajustar o preço líquido já na renovação de janeiro de 2027?'}
+   ],
+   minutes:'Escopo: revisão da cláusula 7.2 e créditos de uso e consumo.\nDecisões: manter tabela de preço líquida de tributos.\nPendências: enviar minuta revisada até sexta (Diretor).'
+  },
+  {id:'r-2',plat:'meet',client:'Exemplo Indústria S.A.',clientKey:'exemploindustria.com.br',title:'Enquadramento NCM e estoque de abertura',
+   scope:'Conferir inventário de 31/12/2026 e crédito presumido de CBS em 12 parcelas.',
+   date:'11 dez 2026',t:'10:30',dur:'35 min',d:0,cost:'US$ 0,68',
+   participants:'Carlos Souza (carlos@exemploindustria.com.br), Fernanda Rocha, Diretor',
+   consent:'Confirmado às 10:30 · Remota (2 canais) · OpenAI EUA · 90 dias cifrada',
+   questions:[
+     {t:'10:48',q:'Até quando podemos apropriar o crédito presumido do estoque de 31/12/2026?',state:'virou-email',
+      ans:'Até o último dia de junho de 2027, aproveitado em 12 parcelas mensais na compensação com CBS.',
+      cite:'LC 214/2025 · art. 381, § 4º · planalto.gov.br'}
+   ],
+   turns:[
+     {t:'10:32',who:'Outros',txt:'Nossa dúvida principal é o prazo de apropriação do estoque de abertura.'},
+     {t:'10:48',who:'Outros',txt:'Até quando podemos apropriar o crédito presumido do estoque de 31/12/2026?'}
+   ],
+   minutes:'Escopo: inventário de abertura 2027.\nPendências: validar registros F150 com a contabilidade (Fernanda).'
+  },
+  {id:'r-3',plat:'presencial',client:'Varejo Sul Ltda',clientKey:'varejosul.com.br',title:'Impacto do split payment no capital de giro',
+   scope:'Simular retenção na liquidação financeira e renegociação com fornecedores SN.',
+   date:'10 dez 2026',t:'16:00',dur:'50 min',d:1,cost:'US$ 0,52',
+   participants:'Paulo Mendes, Diretor (Presencial)',
+   consent:'Confirmado às 16:00 · Presencial (só microfone) · OpenAI EUA · 90 dias cifrada',
+   questions:[
+     {t:'16:22',q:'Qual a data exata de obrigatoriedade do split payment no varejo?',state:'pendente',
+      ans:'Sem fonte na base. Aguardando ato conjunto regulamentar com cronograma por setor.',cite:null}
+   ],
+   turns:[{t:'16:22',who:'Outros',txt:'Qual a data exata de obrigatoriedade do split payment no varejo?'}],
+   minutes:'Escopo: fluxo de caixa com split payment.\nPendências: levantar participação de fornecedores do Simples (Cliente).'
+  }
+];
+let viewMode='mail', meetFilter='all', selMeet='r-1', meetTab='perguntas';
+const listHeadEl=$('.list-head');
+
+function renderMeetings(){
+  const q=query.trim().toLowerCase();
+  const v=meetings.filter(m=>{
+    const hasPend=m.questions.some(x=>x.state==='pendente');
+    if(meetFilter==='pending'&&!hasPend) return false;
+    return !q||(m.client+' '+m.title+' '+m.scope).toLowerCase().includes(q);
+  });
+  listHeadEl.className='list-head meet-head';
+  listHeadEl.innerHTML=`<span aria-hidden="true"></span><button aria-label="Plataforma" disabled></button><button aria-sort="none">Cliente</button><button class="c-subj" aria-sort="none">Escopo</button><button aria-sort="descending">Data · Dur.</button>`;
+  let html='',last=-1;
+  for(const m of v){
+    if(m.d!==last){html+=`<div class="group">${DAYS[m.d]}</div>`;last=m.d;}
+    const hasPend=m.questions.some(x=>x.state==='pendente');
+    html+=`<div class="row meet-row${hasPend?' unread':''}" role="option" data-mid="${m.id}" aria-selected="${selMeet===m.id}">
+      <span class="udot"${hasPend?' role="img" aria-label="Pergunta sem resposta"':''}></span>
+      <span class="mark" title="${PNAME[m.plat]}"><svg><use href="#${PMARK[m.plat]}"/></svg></span>
+      <span class="from">${esc(m.client)}</span>
+      <span class="subj"><b>${esc(m.title)}</b> — ${esc(m.scope)}</span>
+      <span class="time">${m.t} · ${m.dur}</span></div>`;
+  }
+  rowsEl.innerHTML=html||`<div class="empty"><strong>Nenhuma reunião</strong>Inicie pela gaveta do Agente.</div>`;
+  $('#stat').textContent=`${meetings.length} reuniões · ${meetings.filter(m=>m.questions.some(x=>x.state==='pendente')).length} com pendência`;
+  $('#winTitle').textContent='Reuniões — '+(meetFilter==='pending'?'perguntas pendentes':'todas');
+  renderMeetingRead();
+}
+function renderMeetingRead(){
+  const m=meetings.find(x=>x.id===selMeet);
+  if(!m){readEl.innerHTML=`<div class="none">Selecione uma reunião.</div>`;return;}
+  const linked=mails.filter(e=>e.addr.includes(m.clientKey));
+  let tabBody='';
+  if(meetTab==='escopo'){
+    tabBody=`<div class="text">${esc(m.scope)}</div>`;
+  } else if(meetTab==='perguntas'){
+    tabBody=m.questions.map(q=>{
+      const stCls=q.state==='respondida'?'ok':q.state==='virou-email'?'mail':'pend';
+      const stLbl=q.state==='respondida'?'Respondida':q.state==='virou-email'?'Virou e-mail':'Pendente';
+      return `<div class="qcard"><div class="qcard-head"><span class="num">${q.t}</span><span class="qstate ${stCls}">${stLbl}</span><span style="margin-left:auto"><button class="btn" style="height:24px;font-size:12px" onclick="document.querySelector('#reply').click()">Virar e-mail</button></span></div>
+        <p style="margin:0 0 8px;font-weight:600">${esc(q.q)}</p>
+        ${q.cite?`<div class="answer" style="margin:0"><p>${esc(q.ans)}</p><div class="cite"><span class="ref">${esc(q.cite)}</span><q>Trecho conferido na base legal indexada.</q></div><div class="sealrow"><span class="seal">Não revisado</span></div></div>`:`<div class="refused"><b>Sem fonte na base.</b> ${esc(q.ans.replace(/^Sem fonte na base\.\s*/,''))}</div>`}
+      </div>`;
+    }).join('');
+  } else if(meetTab==='transcricao'){
+    tabBody=m.turns.map(tr=>`<div class="turn-row${tr.who==='Outros'?' other':''}"><span class="tm">${tr.t}</span><span class="who">${tr.who}</span><span>${esc(tr.txt)}</span></div>`).join('');
+  } else {
+    tabBody=`<div class="text">${esc(m.minutes)}</div>`;
+  }
+  const linkedHtml=`<div class="clinks"><h4>E-mails deste cliente</h4>${linked.length?`<ul>${linked.map(e=>`<li><button data-jump-mail="${e.no}"><span class="mark"><svg><use href="#${MARK[e.a]}"/></svg></span><span><b>${esc(e.subj)}</b> · ${esc(e.from)}</span><span class="num">${e.t}</span></button></li>`).join('')}</ul>`:`<p style="color:var(--ink-3);font-size:12.5px;margin:0">Nenhum e-mail vinculado a ${esc(m.client)}.</p>`}</div>`;
+  readEl.innerHTML=`<div class="read-inner scroll">
+    <div class="head-wrap"><div><h3>${esc(m.title)}</h3>
+      <dl class="meta">
+        <dt>Cliente</dt><dd>${esc(m.client)}</dd>
+        <dt>Participantes</dt><dd>${esc(m.participants)}</dd>
+        <dt>Consentimento</dt><dd>${esc(m.consent)}</dd>
+        <dt>Custo</dt><dd class="num">${esc(m.cost)}</dd>
+      </dl></div>
+      <div class="stamp" aria-label="Carimbo de gravação">Gravada<b>${m.t}</b>${m.date}<br>${PNAME[m.plat]}<span class="lido">${m.dur}</span></div>
+    </div>
+    <div class="mtabs" role="tablist">
+      <button role="tab" aria-selected="${meetTab==='escopo'}" data-mtab="escopo">Escopo</button>
+      <button role="tab" aria-selected="${meetTab==='perguntas'}" data-mtab="perguntas">Perguntas do cliente (${m.questions.length})</button>
+      <button role="tab" aria-selected="${meetTab==='transcricao'}" data-mtab="transcricao">Transcrição</button>
+      <button role="tab" aria-selected="${meetTab==='ata'}" data-mtab="ata">Ata</button>
+    </div>
+    ${tabBody}${linkedHtml}
+  </div>`;
+  $$('[data-mtab]').forEach(b=>b.onclick=()=>{meetTab=b.dataset.mtab;renderMeetingRead();});
+  $$('[data-jump-mail]').forEach(b=>b.onclick=()=>{viewMode='mail';restoreMailHead();sel=+b.dataset.jumpMail;render();});
+}
+function restoreMailHead(){
+  listHeadEl.className='list-head';
+  listHeadEl.innerHTML=`<span aria-hidden="true"></span><button aria-label="Conta" disabled></button><button aria-sort="none" data-sort="from">Remetente<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button><button class="c-subj" aria-sort="none">Assunto</button><button aria-sort="descending" data-sort="time">Hora<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>`;
+}
+$$('[data-meetings]').forEach(b=>b.onclick=()=>{
+  $$('.side li button').forEach(x=>x.removeAttribute('aria-current')); b.setAttribute('aria-current','true');
+  viewMode='meetings'; meetFilter=b.dataset.meetings; renderMeetings();
+});
+$('#mOpenLive').onclick=()=>{$('#agentMenuPop').hidden=true;setDrawer(true);};
+$('#mOpenNorms').onclick=()=>{$('#agentMenuPop').hidden=true;$('#normsDlg').showModal();};
+$('#mOpenTrain').onclick=()=>{$('#agentMenuPop').hidden=true;$('#trainDlg').showModal();};
+$('#menuAgent').onclick=e=>{e.stopPropagation();$('#agentMenuPop').hidden=!$('#agentMenuPop').hidden;};
+document.addEventListener('click',()=>{$('#agentMenuPop').hidden=true;});
+
 sel=418; mails.find(m=>m.no===418).unread=false;
 render();
+rowsEl.addEventListener('click',e=>{const mr=e.target.closest('[data-mid]');if(mr){selMeet=mr.dataset.mid;renderMeetings();$('#body').classList.add('reading');$('#back').dataset.on='1';}});
+if(location.hash==='#reunioes'){$('[data-meetings="all"]').click();}
+if(location.hash==='#reunioes-aovivo'){$('[data-meetings="all"]').click();setDrawer(true);}
 if(location.hash==='#agente'){setDrawer(true);}
 if(location.hash==='#responder'){$('#reply').click();}
 if(location.hash==='#agente-resposta'){setDrawer(true);$('#answerBtn').click();}

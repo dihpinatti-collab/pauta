@@ -4,6 +4,7 @@ export function setupShortcuts(handlers: {
   onArchive: () => void;
   onFocusSearch: () => void;
   onEscape: () => void;
+  onToggleAgent: () => void;
 }): void {
   window.addEventListener("keydown", (e) => {
     const target = e.target as HTMLElement | null;
@@ -19,9 +20,10 @@ export function setupShortcuts(handlers: {
       return;
     }
 
-    // Ctrl+J pertence à aba desativada "Agente · Em breve".
+    // Ctrl+J abre e fecha a gaveta do Agente.
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
       e.preventDefault();
+      handlers.onToggleAgent();
       return;
     }
 

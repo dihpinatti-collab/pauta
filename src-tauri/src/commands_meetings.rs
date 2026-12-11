@@ -1,0 +1,412 @@
+//! Comandos Tauri da seção Reuniões, da base de normas, do treinamento e da OpenAI.
+//! Nenhum comando daqui envia e-mail: "pergunta para e-mail" só monta rascunho.
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::assistant::openai_answer;
+use crate::commands::AppState;
+use crate::error::{PautaError, PautaResult};
+use crate::live::{run_live, AnswerFuture, Answerer, LiveConfig, LiveControl};
+use crate::meetings::{
+    CreateMeetingInput, MeetingDetail, MeetingMinutes, MeetingMode, MeetingSummary, QuestionState, LGPD_NOTICE_TEXT,
+};
+use crate::norms::importers::{extract_norm_file, parse_seed_json_file, MAX_FILE_BYTES};
+use crate::norms::training::{NewTrainingItem, TrainingEvaluation, TrainingItem};
+use crate::norms::{NormChunkInput, NormDetail, NormSearchHit, NormState, NormSummary, SaveNormInput};
+use crate::openai::budget::{BudgetStatus, Pricing};
+use crate::openai::realtime::ChannelConfig;
+use crate::openai::{self, OpenAiClient, OpenAiSettings};
+
+pub const LIVE_EVENT: &str = "pauta://meeting-live";
+
+/// Reunião ao vivo em andamento (no máximo uma por vez).
+#[derive(Default)]
+pub struct LiveState {
+    current: Mutex<Option<(String, Arc<LiveControl>)>>,
+}
+
+// ---------- Reuniões ----------
+
+#[tauri::command]
+pub fn get_lgpd_notice() -> String {
+    LGPD_NOTICE_TEXT.to_string()
+}
+
+#[tauri::command]
+pub fn list_meetings(
+    state: State<'_, AppState>,
+    search: Option<String>,
+    only_pending: Option<bool>,
+) -> PautaResult<Vec<MeetingSummary>> {
+    state.db.list_meetings(search.as_deref(), only_pending.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn get_meeting(state: State<'_, AppState>, meeting_id: String) -> PautaResult<MeetingDetail> {
+    state.db.get_meeting_detail(&meeting_id)
+}
+
+#[tauri::command]
+pub fn list_meetings_for_email(state: State<'_, AppState>, email: String) -> PautaResult<Vec<MeetingSummary>> {
+    state.db.list_meetings_for_email(&email)
+}
+
+#[tauri::command]
+pub fn create_meeting(state: State<'_, AppState>, input: CreateMeetingInput) -> PautaResult<MeetingSummary> {
+    if !input.consent_confirmed {
+        return Err(PautaError::Config(
+            "Confirme que os participantes foram avisados da transcrição antes de criar a reunião.".into(),
+        ));
+    }
+    state.db.create_meeting(&input)
+}
+
+#[tauri::command]
+pub fn delete_meeting(state: State<'_, AppState>, live: State<'_, LiveState>, meeting_id: String) -> PautaResult<()> {
+    if let Some((id, _)) = live.current.lock().unwrap().as_ref() {
+        if *id == meeting_id {
+            return Err(PautaError::Config("Encerre a reunião ao vivo antes de excluí-la.".into()));
+        }
+    }
+    state.db.delete_meeting(&meeting_id)
+}
+
+#[tauri::command]
+pub fn set_question_state(state: State<'_, AppState>, question_id: String, value: QuestionState) -> PautaResult<()> {
+    state.db.update_question_state(&question_id, value)
+}
+
+#[tauri::command]
+pub fn save_minutes(
+    state: State<'_, AppState>,
+    meeting_id: String,
+    draft: String,
+    approved: bool,
+) -> PautaResult<MeetingMinutes> {
+    state.db.save_meeting_minutes(&meeting_id, &draft, approved)
+}
+
+#[tauri::command]
+pub fn set_meeting_client(
+    state: State<'_, AppState>,
+    meeting_id: String,
+    client_name: String,
+    client_key: Option<String>,
+) -> PautaResult<()> {
+    state.db.update_meeting_client_link(&meeting_id, &client_name, client_key.as_deref())
+}
+
+// ---------- Ao vivo ----------
+
+#[derive(Debug, Serialize)]
+pub struct LiveStatus {
+    pub meeting_id: Option<String>,
+    pub paused: bool,
+}
+
+#[tauri::command]
+pub fn get_live_status(live: State<'_, LiveState>) -> LiveStatus {
+    match live.current.lock().unwrap().as_ref() {
+        Some((id, c)) => LiveStatus { meeting_id: Some(id.clone()), paused: c.paused.load(Ordering::SeqCst) },
+        None => LiveStatus { meeting_id: None, paused: false },
+    }
+}
+
+#[tauri::command]
+pub async fn start_live_meeting(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    live: State<'_, LiveState>,
+    meeting_id: String,
+) -> PautaResult<LiveStatus> {
+    if live.current.lock().unwrap().is_some() {
+        return Err(PautaError::Config("Já há uma reunião ao vivo em andamento.".into()));
+    }
+    let detail = state.db.get_meeting_detail(&meeting_id)?;
+    if !detail.consent.as_ref().map(|c| c.confirmed).unwrap_or(false) {
+        return Err(PautaError::Config("A reunião não tem o aviso de transcrição confirmado.".into()));
+    }
+    state.db.ensure_budget_allows()?;
+    let key = openai::load_api_key()?;
+    let settings = state.db.get_openai_settings()?;
+
+    let (director_audio, others_audio, capture) = start_meeting_capture(detail.summary.mode)?;
+
+    let control = Arc::new(LiveControl::default());
+    *live.current.lock().unwrap() = Some((meeting_id.clone(), control.clone()));
+
+    let cfg = LiveConfig {
+        director: ChannelConfig::new(&settings.realtime_url, &key, &settings.transcribe_model),
+        others: ChannelConfig::new(&settings.realtime_url, &key, &settings.transcribe_model),
+        budget_tick: Duration::from_secs(30),
+    };
+    let client = Arc::new(OpenAiClient::new(key, settings)?);
+    let db = Arc::clone(&state.db);
+    let db_for_answer = Arc::clone(&db);
+    let answerer: Answerer = Arc::new(move |input: String| {
+        let db = Arc::clone(&db_for_answer);
+        let client = Arc::clone(&client);
+        Box::pin(async move { openai_answer(&db, &client, input).await }) as AnswerFuture
+    });
+
+    let app_events = app.clone();
+    let mid = meeting_id.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = run_live(db.clone(), mid.clone(), cfg, director_audio, others_audio, control, answerer, move |u| {
+            let _ = app_events.emit(LIVE_EVENT, &u);
+        })
+        .await;
+        drop(capture);
+        let _ = db.finish_meeting(&mid, &chrono::Utc::now().to_rfc3339());
+        if let Err(e) = result {
+            let _ = app.emit(LIVE_EVENT, &crate::live::LiveUpdate::Error { message: e.to_string() });
+            let _ = app.emit(LIVE_EVENT, &crate::live::LiveUpdate::Ended);
+        }
+        if let Some(state) = app.try_state::<LiveState>() {
+            *state.current.lock().unwrap() = None;
+        }
+    });
+
+    Ok(LiveStatus { meeting_id: Some(meeting_id), paused: false })
+}
+
+#[tauri::command]
+pub fn pause_live_meeting(live: State<'_, LiveState>, paused: bool) -> PautaResult<LiveStatus> {
+    let guard = live.current.lock().unwrap();
+    let (id, c) = guard.as_ref().ok_or_else(|| PautaError::NotFound("Nenhuma reunião ao vivo.".into()))?;
+    c.paused.store(paused, Ordering::SeqCst);
+    Ok(LiveStatus { meeting_id: Some(id.clone()), paused })
+}
+
+#[tauri::command]
+pub fn stop_live_meeting(live: State<'_, LiveState>) -> PautaResult<()> {
+    if let Some((_, c)) = live.current.lock().unwrap().as_ref() {
+        c.stopped.store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+/// Liga a captura WASAPI (módulo `audio`) ao motor ao vivo: devolve um receptor de
+/// PCM16 24 kHz por canal e o guarda que encerra a captura ao sair de escopo.
+/// Na reunião presencial só existe o microfone, que capta o cliente: o áudio dele vai
+/// para o canal Outros, senão nenhuma pergunta do cliente seria detectada.
+type CaptureGuard = Box<dyn Send>;
+fn start_meeting_capture(
+    mode: MeetingMode,
+) -> PautaResult<(
+    tokio::sync::mpsc::Receiver<Vec<u8>>,
+    tokio::sync::mpsc::Receiver<Vec<u8>>,
+    CaptureGuard,
+)> {
+    let (tx, rx) = tokio::sync::mpsc::channel(256);
+    let handle = crate::audio::capture::start_capture(
+        crate::audio::capture::CaptureConfig { mode, ..Default::default() },
+        tx,
+    )?;
+    let (director, others) = crate::audio::capture::demux_chunks_to_channels(rx, 64);
+    let (director, others) = match mode {
+        MeetingMode::Presencial => (others, director),
+        MeetingMode::Remota => (director, others),
+    };
+    Ok((director, others, Box::new(handle)))
+}
+
+// ---------- Normas ----------
+
+#[tauri::command]
+pub fn list_norms(state: State<'_, AppState>) -> PautaResult<Vec<NormSummary>> {
+    state.db.list_norms()
+}
+
+#[tauri::command]
+pub fn get_norm(state: State<'_, AppState>, norm_id: String) -> PautaResult<NormDetail> {
+    state.db.get_norm_detail(&norm_id)
+}
+
+#[tauri::command]
+pub fn save_norm(state: State<'_, AppState>, input: SaveNormInput) -> PautaResult<NormDetail> {
+    state.db.save_norm(&input)
+}
+
+#[tauri::command]
+pub fn delete_norm(state: State<'_, AppState>, norm_id: String) -> PautaResult<()> {
+    state.db.delete_norm(&norm_id)
+}
+
+#[tauri::command]
+pub fn search_norms(state: State<'_, AppState>, query: String, only_valid: Option<bool>) -> PautaResult<Vec<NormSearchHit>> {
+    state.db.search_norms(&query, None, None, 10, only_valid.unwrap_or(false))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportNormInput {
+    pub file_name: String,
+    pub bytes: Vec<u8>,
+    pub title: String,
+    pub subject: String,
+    pub source: String,
+    pub published: String,
+    pub effective: String,
+}
+
+fn write_temp_import(file_name: &str, bytes: &[u8]) -> PautaResult<(tempfile_dir::Dir, std::path::PathBuf)> {
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(PautaError::Config("Arquivo acima do limite de importação (100 MB).".into()));
+    }
+    let ext = std::path::Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let dir = tempfile_dir::Dir::new()?;
+    let path = dir.path().join(format!("importar.{ext}"));
+    std::fs::write(&path, bytes)?;
+    Ok((dir, path))
+}
+
+/// Importa PDF/DOCX/XLSX/TXT/MD como norma NOVA em estado pendente: só vale como fonte
+/// ao vivo depois que o diretor conferir e marcar como conferida.
+#[tauri::command]
+pub fn import_norm_file(state: State<'_, AppState>, input: ImportNormInput) -> PautaResult<NormDetail> {
+    let (_dir, path) = write_temp_import(&input.file_name, &input.bytes)?;
+    let chunks = extract_norm_file(&path)?;
+    if chunks.is_empty() {
+        return Err(PautaError::Config("Não foi possível extrair texto do arquivo.".into()));
+    }
+    state.db.save_norm(&SaveNormInput {
+        id: None,
+        title: input.title,
+        subject: input.subject,
+        source: input.source,
+        state: NormState::Pendente,
+        published: input.published,
+        effective: input.effective,
+        reviewed: String::new(),
+        chunks: chunks.into_iter().map(|(locator, text)| NormChunkInput { locator, text }).collect(),
+    })
+}
+
+/// Importa um seed.json no formato do Diego Copilot. Uso condicionado à autorização do
+/// autor (ver README); todas as normas entram pendentes.
+#[tauri::command]
+pub fn import_seed_json(state: State<'_, AppState>, bytes: Vec<u8>) -> PautaResult<usize> {
+    let (_dir, path) = write_temp_import("seed.json", &bytes)?;
+    let specs = parse_seed_json_file(&path)?;
+    let mut n = 0;
+    for spec in specs {
+        let mut input = spec.into_save_input();
+        input.state = NormState::Pendente;
+        state.db.save_norm(&input)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+// ---------- Treinamento ----------
+
+#[tauri::command]
+pub fn list_training(state: State<'_, AppState>) -> PautaResult<Vec<TrainingItem>> {
+    state.db.seed_builtin_training()?;
+    state.db.list_training_items()
+}
+
+#[tauri::command]
+pub fn submit_training_answer(state: State<'_, AppState>, item_id: String, answer: String) -> PautaResult<TrainingEvaluation> {
+    state.db.submit_training_answer(&item_id, &answer)
+}
+
+#[tauri::command]
+pub fn add_training_item(state: State<'_, AppState>, item: NewTrainingItem) -> PautaResult<String> {
+    state.db.add_training_item(&item)
+}
+
+#[tauri::command]
+pub fn delete_training_item(state: State<'_, AppState>, item_id: String) -> PautaResult<()> {
+    state.db.delete_training_item(&item_id)
+}
+
+// ---------- OpenAI ----------
+
+#[derive(Debug, Serialize)]
+pub struct OpenAiStatus {
+    pub has_key: bool,
+    pub masked_key: Option<String>,
+    pub settings: OpenAiSettings,
+    pub pricing: Pricing,
+    pub budget: BudgetStatus,
+}
+
+#[tauri::command]
+pub fn get_openai_status(state: State<'_, AppState>) -> PautaResult<OpenAiStatus> {
+    let masked_key = openai::load_api_key().ok().map(|k| openai::mask_key(&k));
+    Ok(OpenAiStatus {
+        has_key: masked_key.is_some(),
+        masked_key,
+        settings: state.db.get_openai_settings()?,
+        pricing: state.db.get_pricing()?,
+        budget: state.db.budget_status()?,
+    })
+}
+
+#[tauri::command]
+pub fn set_openai_key(state: State<'_, AppState>, key: String) -> PautaResult<OpenAiStatus> {
+    openai::save_api_key(&key)?;
+    get_openai_status(state)
+}
+
+#[tauri::command]
+pub fn delete_openai_key(state: State<'_, AppState>) -> PautaResult<OpenAiStatus> {
+    openai::delete_api_key()?;
+    get_openai_status(state)
+}
+
+#[tauri::command]
+pub fn set_openai_settings(state: State<'_, AppState>, settings: OpenAiSettings) -> PautaResult<OpenAiStatus> {
+    state.db.set_openai_settings(&settings)?;
+    get_openai_status(state)
+}
+
+#[tauri::command]
+pub fn set_openai_pricing(state: State<'_, AppState>, pricing: Pricing) -> PautaResult<OpenAiStatus> {
+    state.db.set_pricing(&pricing)?;
+    get_openai_status(state)
+}
+
+#[tauri::command]
+pub fn set_monthly_limit(state: State<'_, AppState>, limit_usd: f64) -> PautaResult<BudgetStatus> {
+    state.db.set_monthly_limit_at(chrono::Utc::now(), limit_usd)
+}
+
+#[tauri::command]
+pub fn unlock_budget(state: State<'_, AppState>) -> PautaResult<BudgetStatus> {
+    state.db.unlock_budget_for_month_at(chrono::Utc::now())
+}
+
+/// Pasta temporária apagada ao sair de escopo (sem dependência extra em produção).
+mod tempfile_dir {
+    use std::path::{Path, PathBuf};
+
+    pub struct Dir(PathBuf);
+
+    impl Dir {
+        pub fn new() -> std::io::Result<Self> {
+            let p = std::env::temp_dir().join(format!("pauta-import-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&p)?;
+            Ok(Self(p))
+        }
+        pub fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}

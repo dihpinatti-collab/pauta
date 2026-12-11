@@ -210,6 +210,58 @@ mod dpapi {
     }
 }
 
+/// Cifra bytes sensíveis (falas, perguntas, respostas, ata, chave OpenAI).
+/// No Windows usa DPAPI (`CryptProtectData`, escopo do usuário Windows).
+/// Fora do Windows (testes em Docker Linux) usa envelope local próprio para garantir
+/// que texto puro nunca é persistido diretamente.
+pub fn protect_bytes(plaintext: &[u8]) -> PautaResult<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        dpapi::protect(plaintext)
+    }
+    #[cfg(not(windows))]
+    {
+        const MAGIC: &[u8] = b"PAUTA_DPAPI_SIM_V1:";
+        const MASK: &[u8] = b"PautaLocalEnvelopeKey2026!";
+        let mut out = Vec::with_capacity(MAGIC.len() + plaintext.len());
+        out.extend_from_slice(MAGIC);
+        for (i, b) in plaintext.iter().enumerate() {
+            out.push(b ^ MASK[i % MASK.len()]);
+        }
+        Ok(out)
+    }
+}
+
+pub fn unprotect_bytes(ciphertext: &[u8]) -> PautaResult<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        dpapi::unprotect(ciphertext)
+    }
+    #[cfg(not(windows))]
+    {
+        const MAGIC: &[u8] = b"PAUTA_DPAPI_SIM_V1:";
+        const MASK: &[u8] = b"PautaLocalEnvelopeKey2026!";
+        let rest = ciphertext.strip_prefix(MAGIC).ok_or_else(|| {
+            PautaError::Keyring("Envelope cifrado inválido ao ler dados locais.".into())
+        })?;
+        let mut out = Vec::with_capacity(rest.len());
+        for (i, b) in rest.iter().enumerate() {
+            out.push(b ^ MASK[i % MASK.len()]);
+        }
+        Ok(out)
+    }
+}
+
+pub fn protect_string(plaintext: &str) -> PautaResult<Vec<u8>> {
+    protect_bytes(plaintext.as_bytes())
+}
+
+pub fn unprotect_string(ciphertext: &[u8]) -> PautaResult<String> {
+    let bytes = unprotect_bytes(ciphertext)?;
+    String::from_utf8(bytes)
+        .map_err(|e| PautaError::Keyring(format!("Dados decifrados inválidos (UTF-8): {e}")))
+}
+
 /// Senhas curtas (Gmail senha de app e IMAP) permanecem no Gerenciador de Credenciais do Windows.
 pub fn save_password(account_id: &str, password: &str) -> PautaResult<()> {
     let entry = keyring::Entry::new(SERVICE_NAME, &password_key(account_id))
@@ -353,5 +405,14 @@ mod tests {
 
         let read_back = get_refresh_token_in_dir(dir.path(), "acc-ms-test").unwrap();
         assert_eq!(read_back, huge_token);
+    }
+
+    #[test]
+    fn protect_and_unprotect_string_hides_plaintext() {
+        let secret = "Transcrição confidencial sobre crédito presumido de CBS do cliente.";
+        let enc = protect_string(secret).unwrap();
+        assert!(!String::from_utf8_lossy(&enc).contains("confidencial"));
+        assert!(!String::from_utf8_lossy(&enc).contains("presumido"));
+        assert_eq!(unprotect_string(&enc).unwrap(), secret);
     }
 }

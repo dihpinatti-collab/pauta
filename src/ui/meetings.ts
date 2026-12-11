@@ -1,0 +1,811 @@
+import {
+  meetingsApi as mapi,
+  type CreateMeetingInput,
+  type LiveUpdate,
+  type MeetingDetail,
+  type MeetingQuestion,
+  type MeetingSummary,
+  type Platform,
+  type QuestionState,
+  type TrainingItem,
+} from "../meetingsApi";
+import { state } from "../state";
+import { escapeHtml as esc } from "./marks";
+import { openNoticeDialog } from "./noticeDialog";
+
+export interface MeetingsHooks {
+  /** Entrou na seção: limpar a seleção de e-mail e desativar as ações de e-mail. */
+  onEnter: () => void;
+  /** Saiu da seção para abrir um e-mail ligado. */
+  openMail: (messageId: string) => void;
+  /** Abre o compositor com rascunho (nunca envia). */
+  openDraft: (draft: { to: string; subject: string; body: string }) => void;
+  toast: (text: string) => void;
+}
+
+const PNAME: Record<Platform, string> = {
+  meet: "Google Meet", teams: "Microsoft Teams", zoom: "Zoom", whatsapp: "WhatsApp", presencial: "Presencial",
+};
+const STATE_LABEL: Record<QuestionState, [string, string]> = {
+  respondida: ["ok", "Respondida"], pendente: ["pend", "Pendente"], virou_email: ["mail", "Virou e-mail"],
+};
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+const dayLabel = (iso: string) => {
+  const d = new Date(iso);
+  const today = new Date();
+  const diff = Math.round((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400000);
+  const long = d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  return diff === 0 ? `Hoje — ${long}` : diff === 1 ? `Ontem — ${long}` : long.charAt(0).toUpperCase() + long.slice(1);
+};
+const usd = (v: number) => `US$ ${v.toFixed(2).replace(".", ",")}`;
+const duration = (m: MeetingSummary) => {
+  if (!m.ended_at) return "ao vivo";
+  const min = Math.max(1, Math.round((new Date(m.ended_at).getTime() - new Date(m.started_at).getTime()) / 60000));
+  return `${min} min`;
+};
+const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+
+export function setupMeetings(hooks: MeetingsHooks) {
+  let active = false;
+  let filter: "all" | "pending" = "all";
+  let search = "";
+  let list: MeetingSummary[] = [];
+  let selected: string | null = null;
+  let detail: MeetingDetail | null = null;
+  let tab: "escopo" | "perguntas" | "transcricao" | "ata" = "perguntas";
+  let deleteArmed = false;
+
+  // estado ao vivo
+  let liveId: string | null = null;
+  let livePaused = false;
+  let liveStart = 0;
+  let liveTurns: { origin: string; at: string; text: string }[] = [];
+  let livePartial: { origin: string; text: string } | null = null;
+  let liveQuestions: MeetingQuestion[] = [];
+  let liveError = "";
+  let quota = { spent: 0, limit: 50, warn: false };
+
+  const rowsEl = $("#rows");
+  const readEl = $("#read");
+  const mailHeadEl = $("#mailHead");
+  const meetHeadEl = $("#meetHead");
+  const drawer = $("#drawer");
+  const tabAgent = $<HTMLButtonElement>("#tabAgent");
+
+  // ---------- navegação ----------
+  function setNavCurrent() {
+    document.querySelectorAll<HTMLButtonElement>("[data-meetings]").forEach((b) => {
+      if (active && b.dataset.meetings === filter) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
+    });
+  }
+
+  async function enter(f: "all" | "pending") {
+    active = true;
+    state.view = "meetings";
+    filter = f;
+    document.querySelectorAll(".side #accts [aria-current], .side #folders [aria-current]").forEach((el) => el.removeAttribute("aria-current"));
+    setNavCurrent();
+    hooks.onEnter();
+    mailHeadEl.hidden = true;
+    meetHeadEl.hidden = false;
+    const q = $<HTMLInputElement>("#q");
+    q.placeholder = "Buscar nas reuniões";
+    await refresh();
+  }
+
+  function leave() {
+    if (!active) return;
+    active = false;
+    state.view = "mail";
+    setNavCurrent();
+    mailHeadEl.hidden = false;
+    meetHeadEl.hidden = true;
+    $<HTMLInputElement>("#q").placeholder = "Buscar nas contas";
+  }
+
+  async function refresh() {
+    try {
+      list = await mapi.listMeetings(search, filter === "pending");
+    } catch (e) {
+      list = [];
+      hooks.toast(errText(e));
+    }
+    await updateCounts();
+    if (!active) return;
+    if (selected && !list.some((m) => m.id === selected)) selected = null;
+    if (!selected && list.length) selected = list[0].id;
+    renderList();
+    await loadDetail();
+  }
+
+  async function updateCounts() {
+    try {
+      const all = filter === "all" && !search ? list : await mapi.listMeetings("", false);
+      $("#meetCount").textContent = all.length ? String(all.length) : "";
+      const pend = all.filter((m) => m.pending_questions > 0).length;
+      $("#meetPendCount").textContent = pend ? String(pend) : "";
+    } catch {
+      /* contagem é só informativa */
+    }
+  }
+
+  function renderList() {
+    let html = "";
+    let lastDay = "";
+    for (const m of list) {
+      const day = dayLabel(m.started_at);
+      if (day !== lastDay) {
+        html += `<div class="group">${esc(day)}</div>`;
+        lastDay = day;
+      }
+      const pend = m.pending_questions > 0;
+      html += `<div class="row meet-row${pend ? " unread" : ""}" role="option" data-mid="${esc(m.id)}" aria-selected="${selected === m.id}">
+        <span class="udot"${pend ? ' role="img" aria-label="Pergunta sem resposta"' : ""}></span>
+        <span class="mark" title="${PNAME[m.platform]}"><svg><use href="#p-${m.platform}"/></svg></span>
+        <span class="from">${esc(m.client_name || "Sem cliente")}</span>
+        <span class="subj"><b>${esc(m.title)}</b>${m.scope ? ` — ${esc(m.scope)}` : ""}</span>
+        <span class="time">${hhmm(m.started_at)} · ${duration(m)}</span></div>`;
+    }
+    rowsEl.innerHTML =
+      html ||
+      `<div class="empty"><strong>${filter === "pending" ? "Nenhuma pergunta pendente" : "Nenhuma reunião"}</strong>Comece uma pela aba Agente (Ctrl+J).</div>`;
+    rowsEl.querySelectorAll<HTMLElement>("[data-mid]").forEach((row) => {
+      row.onclick = async () => {
+        selected = row.dataset.mid!;
+        deleteArmed = false;
+        renderList();
+        await loadDetail();
+        document.getElementById("body")?.classList.add("reading");
+        const back = document.getElementById("back");
+        if (back) back.dataset.on = "1";
+      };
+    });
+    const pendN = list.filter((m) => m.pending_questions > 0).length;
+    $("#stat").textContent = `${list.length} ${list.length === 1 ? "reunião" : "reuniões"} · ${pendN} com pendência`;
+    $("#winTitle").textContent = `Reuniões — ${filter === "pending" ? "perguntas pendentes" : "todas"}`;
+  }
+
+  async function loadDetail() {
+    if (!selected) {
+      detail = null;
+      readEl.innerHTML = `<div class="none">Selecione uma reunião.</div>`;
+      return;
+    }
+    try {
+      detail = await mapi.getMeeting(selected);
+    } catch (e) {
+      detail = null;
+      readEl.innerHTML = `<div class="none">${esc(errText(e))}</div>`;
+      return;
+    }
+    renderRead();
+  }
+
+  // ---------- leitura ----------
+  function citeHtml(q: MeetingQuestion) {
+    return q.sources
+      .map(
+        (s) => `<div class="cite"><span class="ref">${esc(s.title)} · ${esc(s.locator)} · ${esc(hostOf(s.source_url))}</span><q>${esc(s.excerpt)}</q></div>`,
+      )
+      .join("");
+  }
+
+  function questionCard(q: MeetingQuestion) {
+    const [cls, lbl] = STATE_LABEL[q.state];
+    const body = q.answer
+      ? `<div class="answer"><p>${esc(q.answer)}</p>${citeHtml(q)}<div class="sealrow"><span class="seal">Não revisado</span></div></div>`
+      : `<div class="refused"><b>Sem resposta com fonte.</b> Nenhuma norma conferida na base sustenta esta pergunta. Responda depois, por e-mail.</div>`;
+    return `<div class="qcard"><div class="qcard-head"><span class="num">${hhmm(q.at_iso)}</span><span class="qstate ${cls}">${lbl}</span>
+      <span class="acts">${q.state === "pendente" ? `<button class="btn" type="button" data-qdone="${esc(q.id)}">Marcar respondida</button>` : ""}
+      <button class="btn" type="button" data-qmail="${esc(q.id)}">Virar e-mail</button></span></div>
+      <p class="q">${esc(q.excerpt)}</p>${body}</div>`;
+  }
+
+  function renderRead() {
+    if (!detail) return;
+    const m = detail.summary;
+    const people = detail.participants.map((p) => (p.email ? `${p.name} (${p.email})` : p.name)).join(", ") || "—";
+    const consent = detail.consent
+      ? `Confirmado às ${hhmm(detail.consent.recorded_at)} · ${m.mode === "presencial" ? "Presencial (só microfone)" : "Remota (2 canais)"} · OpenAI EUA · 90 dias cifrada`
+      : "Sem registro";
+    let body = "";
+    if (tab === "escopo") {
+      body = `<div class="text">${esc(m.scope || "Sem escopo registrado.")}</div>`;
+    } else if (tab === "perguntas") {
+      body = detail.questions.length
+        ? detail.questions.map(questionCard).join("")
+        : `<p class="none" style="padding:0">Nenhuma pergunta do cliente nesta reunião.</p>`;
+    } else if (tab === "transcricao") {
+      body = detail.turns.length
+        ? detail.turns
+            .map(
+              (t) =>
+                `<div class="turn-row${t.origin === "outros" ? " other" : ""}"><span class="tm">${hhmm(t.at_iso)}</span><span class="who">${t.origin === "outros" ? "Cliente" : "Diretor"}</span><span>${esc(t.text)}</span></div>`,
+            )
+            .join("")
+        : `<p class="none" style="padding:0">Sem falas transcritas.</p>`;
+    } else {
+      const draft = detail.minutes?.draft ?? defaultMinutes(detail);
+      body = `<textarea class="minutes-edit" id="minutesText" aria-label="Rascunho da ata">${esc(draft)}</textarea>
+        <div class="minutes-foot"><span class="grow">${detail.minutes ? (detail.minutes.approved ? "Ata aprovada." : "Rascunho salvo.") : "Rascunho ainda não salvo."}</span>
+        <button class="btn" type="button" id="minutesSave">Salvar rascunho</button><button class="btn primary" type="button" id="minutesApprove">Aprovar ata</button></div>`;
+    }
+    const links = detail.related_emails.length
+      ? `<ul>${detail.related_emails
+          .map(
+            (e) =>
+              `<li><button type="button" data-jump-mail="${esc(e.id)}"><span><b>${esc(e.subject)}</b> · ${esc(e.from_name || e.from_email)}</span><span class="num">${new Date(e.date_iso).toLocaleDateString("pt-BR")}</span></button></li>`,
+          )
+          .join("")}</ul>`
+      : `<p class="muted">Nenhum e-mail ligado a ${esc(m.client_name || "este cliente")}.</p>`;
+
+    readEl.innerHTML = `<div class="read-inner scroll">
+      <div class="head-wrap"><div><h3>${esc(m.title)}</h3>
+        <dl class="meta">
+          <dt>Cliente</dt><dd>${esc(m.client_name || "—")}</dd>
+          <dt>Participantes</dt><dd>${esc(people)}</dd>
+          <dt>Consentimento</dt><dd>${esc(consent)}</dd>
+          <dt>Custo</dt><dd class="num">${usd(m.cost_usd)}</dd>
+          <dt>Apagar em</dt><dd class="num">${new Date(m.expires_at).toLocaleDateString("pt-BR")}</dd>
+        </dl></div>
+        <div class="stamp" aria-label="Carimbo de gravação">${m.ended_at ? "Gravada" : "Ao vivo"}<b>${hhmm(m.started_at)}</b>${new Date(m.started_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })}<br>${PNAME[m.platform]}<span class="lido">${duration(m)}</span></div>
+      </div>
+      <div class="mtabs" role="tablist">
+        ${(
+          [
+            ["escopo", "Escopo"],
+            ["perguntas", `Perguntas do cliente (${detail.questions.length})`],
+            ["transcricao", "Transcrição"],
+            ["ata", "Ata"],
+          ] as const
+        )
+          .map(([k, l]) => `<button type="button" role="tab" aria-selected="${tab === k}" data-mtab="${k}">${l}</button>`)
+          .join("")}
+      </div>
+      ${body}
+      <div class="clinks"><h4>E-mails deste cliente</h4>${links}</div>
+      <div class="clinks"><button class="btn danger" type="button" id="meetDelete">${deleteArmed ? "Confirmar exclusão" : "Excluir reunião"}</button></div>
+    </div>`;
+
+    readEl.querySelectorAll<HTMLButtonElement>("[data-mtab]").forEach((b) => {
+      b.onclick = () => {
+        tab = b.dataset.mtab as typeof tab;
+        renderRead();
+      };
+    });
+    readEl.querySelectorAll<HTMLButtonElement>("[data-jump-mail]").forEach((b) => {
+      b.onclick = () => hooks.openMail(b.dataset.jumpMail!);
+    });
+    readEl.querySelectorAll<HTMLButtonElement>("[data-qdone]").forEach((b) => {
+      b.onclick = async () => {
+        await mapi.setQuestionState(b.dataset.qdone!, "respondida");
+        await refresh();
+      };
+    });
+    readEl.querySelectorAll<HTMLButtonElement>("[data-qmail]").forEach((b) => {
+      b.onclick = async () => {
+        const q = detail!.questions.find((x) => x.id === b.dataset.qmail)!;
+        hooks.openDraft(questionDraft(detail!, q));
+        await mapi.setQuestionState(q.id, "virou_email");
+        await refresh();
+      };
+    });
+    const save = async (approved: boolean) => {
+      const text = $<HTMLTextAreaElement>("#minutesText").value;
+      try {
+        await mapi.saveMinutes(detail!.summary.id, text, approved);
+        hooks.toast(approved ? "Ata aprovada." : "Rascunho da ata salvo.");
+        await loadDetail();
+      } catch (e) {
+        hooks.toast(errText(e));
+      }
+    };
+    const ms = document.getElementById("minutesSave");
+    if (ms) ms.onclick = () => void save(false);
+    const ma = document.getElementById("minutesApprove");
+    if (ma) ma.onclick = () => void save(true);
+    $("#meetDelete").onclick = async () => {
+      if (!deleteArmed) {
+        deleteArmed = true;
+        renderRead();
+        window.setTimeout(() => {
+          if (deleteArmed) {
+            deleteArmed = false;
+            if (active) renderRead();
+          }
+        }, 3000);
+        return;
+      }
+      deleteArmed = false;
+      try {
+        await mapi.deleteMeeting(detail!.summary.id);
+        selected = null;
+        hooks.toast("Reunião excluída deste computador.");
+        await refresh();
+      } catch (e) {
+        hooks.toast(errText(e));
+      }
+    };
+  }
+
+  // ---------- gaveta do agente ----------
+  function setDrawer(open: boolean) {
+    drawer.classList.toggle("open", open);
+    tabAgent.setAttribute("aria-expanded", String(open));
+    if (open) void renderLivePanel();
+  }
+
+  function selectDrawerTab(name: string) {
+    drawer.querySelectorAll<HTMLButtonElement>(".dtabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.dtab === name)));
+    drawer.querySelectorAll<HTMLElement>(".panel").forEach((p) => (p.hidden = p.dataset.panel !== name));
+  }
+
+  function renderQuota() {
+    const chip = $("#quota");
+    chip.textContent = `${usd(quota.spent)} / ${usd(quota.limit)}`;
+    chip.className = `quota-chip num${quota.spent >= quota.limit ? " blocked" : quota.warn ? " low" : ""}`;
+  }
+
+  async function loadQuota() {
+    try {
+      const s = await mapi.getOpenAiStatus();
+      quota = { spent: s.budget.spent_usd, limit: s.budget.limit_usd, warn: s.budget.warn };
+      renderQuota();
+      return s;
+    } catch {
+      return null;
+    }
+  }
+
+  async function renderLivePanel() {
+    const panel = $('[data-panel="live"]');
+    const status = await loadQuota();
+    if (!liveId) {
+      const notice = await mapi.getLgpdNotice().catch(() => "");
+      panel.innerHTML = `
+        ${status && !status.has_key ? `<p class="err-line">Chave da OpenAI não cadastrada. Informe em Agente › OpenAI e custos.</p>` : ""}
+        ${liveError ? `<p class="err-line">${esc(liveError)}</p>` : ""}
+        <form class="mform" id="newMeetForm" novalidate>
+          <h3 class="dsec">Nova reunião</h3>
+          <label class="field"><span>Título</span><input id="nmTitle" required placeholder="Assunto da reunião" /></label>
+          <label class="field"><span>Cliente</span><input id="nmClient" placeholder="Empresa" /></label>
+          <label class="field"><span>Plataforma</span><select id="nmPlat">${(Object.keys(PNAME) as Platform[])
+            .map((p) => `<option value="${p}">${PNAME[p]}</option>`)
+            .join("")}</select></label>
+          <label class="field"><span>Participantes</span><textarea id="nmPeople" rows="2" placeholder="Um por linha: Nome <email@cliente.com.br>"></textarea></label>
+          <label class="field"><span>Escopo</span><textarea id="nmScope" rows="2" placeholder="O que será tratado"></textarea></label>
+          <label class="consent-box"><input type="checkbox" id="nmConsent" /><span>${esc(notice)} Confirmo que avisei todos os participantes.</span></label>
+          <p class="err-line" id="nmErr" hidden></p>
+          <div class="sealrow"><span></span><button class="btn primary" type="submit" id="nmStart">Iniciar reunião</button></div>
+        </form>
+        <p class="notice"><svg class="i"><use href="#i-shield"/></svg>Canal Eu = seu microfone; canal Outros = áudio do computador. Só falas do canal Outros viram pergunta do cliente.</p>`;
+      $("#newMeetForm").onsubmit = (e) => {
+        e.preventDefault();
+        void startMeeting(notice);
+      };
+      return;
+    }
+    const elapsed = Math.floor((Date.now() - liveStart) / 1000);
+    const clock = `${String(Math.floor(elapsed / 3600)).padStart(2, "0")}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
+    const title = list.find((m) => m.id === liveId)?.client_name ?? "";
+    panel.innerHTML = `
+      <div class="rec"><span class="live${livePaused ? " paused" : ""}" aria-hidden="true"></span>
+        <div class="t"><b>${livePaused ? "Pausada" : "Gravando"}</b><small>${esc(title)} · <span class="num" id="liveClock">${clock}</span></small></div>
+        <button class="btn" type="button" id="livePause"><svg class="i"><use href="#i-pause"/></svg>${livePaused ? "Retomar" : "Pausar"}</button>
+        <button class="btn danger" type="button" id="liveStop">Encerrar</button></div>
+      ${liveError ? `<p class="err-line">${esc(liveError)}</p>` : ""}
+      <h3 class="dsec">Transcrição ao vivo</h3>
+      <div class="transcript" id="liveTranscript">${
+        liveTurns
+          .map((t) => `<p><span class="tm">${hhmm(t.at)}</span><span class="who">${t.origin === "outros" ? "Cliente" : "Diretor"}:</span> ${esc(t.text)}</p>`)
+          .join("") +
+        (livePartial ? `<p class="partial"><span class="who">${livePartial.origin === "outros" ? "Cliente" : "Diretor"}:</span> ${esc(livePartial.text)}</p>` : "") ||
+        `<p class="muted">Aguardando fala…</p>`
+      }</div>
+      <h3 class="dsec">Perguntas detectadas</h3>
+      ${
+        liveQuestions.length
+          ? liveQuestions
+              .slice()
+              .reverse()
+              .map(
+                (q) => `<div class="qrow"><span class="tm">${hhmm(q.at_iso)}</span><div><p>${esc(q.excerpt)}</p>${
+                  q.answer
+                    ? `<div class="answer"><p>${esc(q.answer)}</p>${citeHtml(q)}<div class="sealrow"><span class="seal">Não revisado</span><button class="btn" type="button" data-copy="${esc(q.id)}">Copiar com citação</button></div></div>`
+                    : `<div class="refused"><b>Sem fonte conferida.</b> Pergunta guardada como pendente para responder depois.</div>`
+                }</div></div>`,
+              )
+              .join("")
+          : `<p class="muted" style="font-size:12.5px;color:var(--ink-3)">Nenhuma pergunta do cliente ainda.</p>`
+      }`;
+    const tr = document.getElementById("liveTranscript");
+    if (tr) tr.scrollTop = tr.scrollHeight;
+    $("#livePause").onclick = async () => {
+      const s = await mapi.pauseLive(!livePaused).catch((e) => (hooks.toast(errText(e)), null));
+      if (s) livePaused = s.paused;
+      void renderLivePanel();
+    };
+    $("#liveStop").onclick = async () => {
+      const ok = await openNoticeDialog({
+        title: "Encerrar reunião",
+        lead: "A transcrição para e o áudio deixa de ser enviado. As falas e perguntas já gravadas ficam na reunião.",
+        details: [],
+        safeLabel: "Continuar gravando",
+        actionLabel: "Encerrar",
+        actionStyle: "danger",
+      });
+      if (ok) await mapi.stopLive();
+    };
+    panel.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
+      b.onclick = async () => {
+        const q = liveQuestions.find((x) => x.id === b.dataset.copy)!;
+        const refs = q.sources.map((s) => `${s.title}, ${s.locator} (${s.source_url})`).join("; ");
+        await navigator.clipboard.writeText(`${q.answer}\n\nFonte: ${refs}`).catch(() => {});
+        hooks.toast("Resposta copiada com a citação.");
+      };
+    });
+  }
+
+  async function startMeeting(notice: string) {
+    const err = $("#nmErr");
+    const title = $<HTMLInputElement>("#nmTitle").value.trim();
+    const consent = $<HTMLInputElement>("#nmConsent").checked;
+    const people = parsePeople($<HTMLTextAreaElement>("#nmPeople").value);
+    const fail = (t: string) => {
+      err.hidden = false;
+      err.textContent = t;
+    };
+    if (!title) return fail("Informe o título da reunião.");
+    if (!consent) return fail("Confirme que os participantes foram avisados da transcrição.");
+    const platform = $<HTMLSelectElement>("#nmPlat").value as Platform;
+    const input: CreateMeetingInput = {
+      title,
+      client_name: $<HTMLInputElement>("#nmClient").value.trim(),
+      platform,
+      mode: platform === "presencial" ? "presencial" : "remota",
+      scope: $<HTMLTextAreaElement>("#nmScope").value.trim(),
+      client_key: null,
+      participants: people,
+      consent_confirmed: true,
+      consent_notice_text: notice,
+    };
+    const btn = $<HTMLButtonElement>("#nmStart");
+    btn.disabled = true;
+    try {
+      const m = await mapi.createMeeting(input);
+      const s = await mapi.startLive(m.id);
+      liveId = s.meeting_id;
+      livePaused = false;
+      liveStart = Date.now();
+      liveTurns = [];
+      liveQuestions = [];
+      livePartial = null;
+      liveError = "";
+      tabAgent.querySelector(".live")?.removeAttribute("hidden");
+      selected = m.id;
+      if (active) await refresh();
+      void renderLivePanel();
+    } catch (e) {
+      btn.disabled = false;
+      fail(errText(e));
+    }
+  }
+
+  function onLive(u: LiveUpdate) {
+    switch (u.kind) {
+      case "partial":
+        livePartial = { origin: u.origin, text: u.text };
+        break;
+      case "turn":
+        livePartial = null;
+        liveTurns.push({ origin: u.turn.origin, at: u.turn.at_iso, text: u.turn.text });
+        break;
+      case "question":
+        liveQuestions.push(u.question);
+        break;
+      case "cost":
+        quota = { spent: u.month_spent_usd, limit: u.month_limit_usd, warn: u.warn };
+        renderQuota();
+        break;
+      case "error":
+        liveError = u.message;
+        break;
+      case "ended":
+        liveId = null;
+        livePartial = null;
+        tabAgent.querySelector(".live")?.setAttribute("hidden", "");
+        hooks.toast("Reunião encerrada. A ata pode ser escrita na aba Ata.");
+        if (active) void refresh();
+        break;
+    }
+    if (drawer.classList.contains("open")) void renderLivePanel();
+    else if (active && selected === liveId && (u.kind === "turn" || u.kind === "question")) void loadDetail();
+  }
+
+  // ---------- base legal (gaveta) ----------
+  async function runLawSearch() {
+    const q = $<HTMLInputElement>("#lawQ").value.trim();
+    const out = $("#lawHits");
+    if (!q) {
+      out.innerHTML = "";
+      return;
+    }
+    const hits = await mapi.searchNorms(q, false).catch(() => []);
+    out.innerHTML = hits.length
+      ? hits
+          .map(
+            (h) => `<div class="cite"><span class="ref">${esc(h.title)} · ${esc(h.locator)} · ${h.is_valid_official ? "conferida" : "pendente de conferência"}</span><q>${esc(h.text.slice(0, 600))}</q></div>`,
+          )
+          .join("")
+      : `<div class="refused"><b>Nada na base.</b> Importe a norma em Agente › Base de normas.</div>`;
+  }
+
+  // ---------- diálogos ----------
+  function dialog(id: string, title: string, wide = false): HTMLDialogElement {
+    let d = document.getElementById(id) as HTMLDialogElement | null;
+    if (!d) {
+      d = document.createElement("dialog");
+      d.id = id;
+      if (wide) d.className = "wide";
+      d.setAttribute("aria-labelledby", `${id}T`);
+      document.body.appendChild(d);
+    }
+    d.innerHTML = `<div class="titlebar"><button class="close" type="button" aria-label="Fechar" data-close></button><h1 id="${id}T">${esc(title)}</h1></div><div class="dbody"></div><div class="dfoot"></div>`;
+    d.querySelector<HTMLButtonElement>("[data-close]")!.onclick = () => d!.close();
+    return d;
+  }
+
+  async function openNorms() {
+    const d = dialog("normsDlg", "Base de normas", true);
+    const render = async () => {
+      const norms = await mapi.listNorms().catch(() => []);
+      d.querySelector(".dbody")!.innerHTML = `
+        <p>Só normas <b>conferidas</b>, de fonte oficial e revisadas nos últimos 120 dias sustentam respostas ao vivo. Importações entram pendentes até você conferir o texto na fonte.</p>
+        <ul class="laws">${
+          norms
+            .map(
+              (n) => `<li><span>${esc(n.title)}</span><span class="acts"><span class="num ${n.is_valid_official ? "ok" : "pend"}">${
+                n.is_valid_official ? `Conferida · ${esc(n.reviewed)}` : n.state === "conferida" ? "Revisão vencida" : "Pendente"
+              }</span><button class="btn" type="button" data-confer="${esc(n.id)}">Conferi hoje</button><button class="btn danger" type="button" data-ndel="${esc(n.id)}">Excluir</button></span><small>${esc(hostOf(n.source))} · ${n.chunks_count} trechos</small></li>`,
+            )
+            .join("") || `<li><span>Nenhuma norma.</span></li>`
+        }</ul>
+        <h3 class="dsec">Importar documento</h3>
+        <form class="mform" id="impForm" novalidate>
+          <label class="field"><span>Arquivo</span><input id="impFile" type="file" accept=".pdf,.docx,.xlsx,.txt,.md" /></label>
+          <label class="field"><span>Título</span><input id="impTitle" placeholder="Ex.: LC 214/2025" /></label>
+          <label class="field"><span>Assunto</span><input id="impSubj" placeholder="Ex.: Reforma Tributária" /></label>
+          <label class="field"><span>Fonte oficial</span><input id="impSrc" placeholder="https://www.planalto.gov.br/…" /></label>
+          <label class="field"><span>Publicação</span><input id="impPub" type="date" /></label>
+          <label class="field"><span>Vigência</span><input id="impEff" type="date" /></label>
+          <p class="err-line" id="impErr" hidden></p>
+        </form>`;
+      d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Fechar</button><button class="btn primary" type="button" id="impGo">Importar</button>`;
+      d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
+      d.querySelectorAll<HTMLButtonElement>("[data-confer]").forEach((b) => {
+        b.onclick = async () => {
+          try {
+            const full = await mapi.getNorm(b.dataset.confer!);
+            const s = full.summary;
+            await mapi.saveNorm({
+              id: s.id, title: s.title, subject: s.subject, source: s.source, state: "conferida",
+              published: s.published, effective: s.effective, reviewed: new Date().toISOString().slice(0, 10),
+              chunks: full.chunks.map((c) => ({ locator: c.locator, text: c.text })),
+            });
+            await render();
+          } catch (e) {
+            hooks.toast(errText(e));
+          }
+        };
+      });
+      d.querySelectorAll<HTMLButtonElement>("[data-ndel]").forEach((b) => {
+        b.onclick = async () => {
+          const ok = await openNoticeDialog({ title: "Excluir norma", lead: "A norma e os trechos saem da base deste computador.", details: [], safeLabel: "Cancelar", actionLabel: "Excluir", actionStyle: "danger" });
+          if (!ok) return;
+          await mapi.deleteNorm(b.dataset.ndel!).catch((e) => hooks.toast(errText(e)));
+          await render();
+        };
+      });
+      $("#impGo", d).onclick = async () => {
+        const err = $("#impErr", d);
+        const file = $<HTMLInputElement>("#impFile", d).files?.[0];
+        const title = $<HTMLInputElement>("#impTitle", d).value.trim();
+        const source = $<HTMLInputElement>("#impSrc", d).value.trim();
+        const show = (t: string) => ((err.hidden = false), (err.textContent = t));
+        if (!file) return show("Escolha o arquivo.");
+        if (!title || !source) return show("Informe título e fonte oficial.");
+        if (file.size > 100 * 1024 * 1024) return show("Arquivo acima de 100 MB.");
+        try {
+          const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+          await mapi.importNormFile({
+            file_name: file.name, bytes, title, subject: $<HTMLInputElement>("#impSubj", d).value.trim(), source,
+            published: $<HTMLInputElement>("#impPub", d).value, effective: $<HTMLInputElement>("#impEff", d).value,
+          });
+          hooks.toast("Norma importada como pendente. Confira o texto na fonte e marque “Conferi hoje”.");
+          await render();
+        } catch (e) {
+          show(errText(e));
+        }
+      };
+    };
+    await render();
+    if (!d.open) d.showModal();
+  }
+
+  async function openTraining() {
+    const d = dialog("trainDlg", "Treinamento", true);
+    let items: TrainingItem[] = await mapi.listTraining().catch(() => []);
+    let idx = 0;
+    const render = (feedback = "", answer = "") => {
+      const it = items[idx];
+      d.querySelector(".dbody")!.innerHTML = it
+        ? `<p>Exercícios ligados à base de normas, com os de mais lacunas primeiro. A correção é local e gratuita.</p>
+          <div class="train-nav"><select id="trSel" aria-label="Exercício">${items
+            .map((x, i) => `<option value="${i}"${i === idx ? " selected" : ""}>${esc(x.topic)}${x.last_gaps ? ` · ${x.last_gaps} lacuna(s)` : x.last_gaps === 0 ? " · ok" : ""}</option>`)
+            .join("")}</select></div>
+          <div class="train-q"><b>${esc(it.topic)} · ${esc(it.reference_text)}</b><p>${esc(it.question)}</p></div>
+          <textarea class="train-answer" id="trAns" placeholder="Escreva como você responderia ao cliente…">${esc(answer)}</textarea>
+          <div class="train-fb">${feedback}</div>`
+        : `<p>Nenhum exercício disponível.</p>`;
+      d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Fechar</button><button class="btn primary" type="button" id="trGo"${it ? "" : " disabled"}>Corrigir</button>`;
+      d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
+      const sel = d.querySelector<HTMLSelectElement>("#trSel");
+      if (sel) sel.onchange = () => ((idx = Number(sel.value)), render());
+      $("#trGo", d).onclick = async () => {
+        const ans = $<HTMLTextAreaElement>("#trAns", d).value;
+        if (!ans.trim()) return;
+        const ev = await mapi.submitTraining(it.id, ans).catch((e) => (hooks.toast(errText(e)), null));
+        if (!ev) return;
+        const fb = `<p><b>Conceitos encontrados: ${ev.matched.length}/${ev.total}</b></p>
+          ${ev.matched.length ? `<p class="ok">Presentes: ${ev.matched.map(esc).join(", ")}</p>` : ""}
+          ${ev.missing.length ? `<p class="miss">Faltaram: ${ev.missing.map(esc).join(", ")}</p>` : ""}
+          <p>Confira em: ${esc(ev.reference_text)}</p>`;
+        items = await mapi.listTraining().catch(() => items);
+        idx = Math.max(0, items.findIndex((x) => x.id === it.id));
+        render(fb, ans);
+      };
+    };
+    render();
+    if (!d.open) d.showModal();
+  }
+
+  async function openOpenAi() {
+    const d = dialog("openaiDlg", "OpenAI e custos");
+    const render = async (msg = "") => {
+      const s = await mapi.getOpenAiStatus().catch(() => null);
+      if (!s) return;
+      quota = { spent: s.budget.spent_usd, limit: s.budget.limit_usd, warn: s.budget.warn };
+      renderQuota();
+      const pct = Math.min(100, Math.round(s.budget.fraction * 100));
+      d.querySelector(".dbody")!.innerHTML = `
+        <p>Usada só nas reuniões: transcrição ao vivo e respostas com fonte. A chave fica cifrada neste computador.</p>
+        <div class="budget-grid">
+          <span>Chave</span><span>${s.has_key ? `<span class="num">${esc(s.masked_key ?? "")}</span> <button class="btn" type="button" id="keyDel">Remover</button>` : `<input id="keyIn" type="password" placeholder="sk-…" autocomplete="off" />`}</span>
+          <span>Gasto em ${esc(s.budget.month)}</span><span class="num">${usd(s.budget.spent_usd)} de ${usd(s.budget.limit_usd)} (${pct}%)</span>
+          <span></span><div class="meter-bar${s.budget.warn ? " warn" : ""}"><i style="width:${pct}%"></i></div>
+          <span>Teto mensal (US$)</span><input id="limIn" type="number" min="1" step="1" value="${s.budget.limit_usd}" />
+          <span>Modelo de transcrição</span><input id="mTr" value="${esc(s.settings.transcribe_model)}" />
+          <span>Modelo de resposta</span><input id="mAns" value="${esc(s.settings.answer_model)}" />
+        </div>
+        ${s.budget.blocked ? `<p class="err-line">Teto atingido: transcrição e respostas pausadas. <button class="btn" type="button" id="unlock">Liberar este mês</button></p>` : ""}
+        ${msg ? `<p>${esc(msg)}</p>` : ""}`;
+      d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Fechar</button><button class="btn primary" type="button" id="oaSave">Salvar</button>`;
+      d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
+      const del = d.querySelector<HTMLButtonElement>("#keyDel");
+      if (del) del.onclick = async () => (await mapi.deleteOpenAiKey().catch((e) => hooks.toast(errText(e))), render("Chave removida."));
+      const un = d.querySelector<HTMLButtonElement>("#unlock");
+      if (un) un.onclick = async () => (await mapi.unlockBudget().catch((e) => hooks.toast(errText(e))), render("Liberado até o fim do mês."));
+      $("#oaSave", d).onclick = async () => {
+        try {
+          const key = d.querySelector<HTMLInputElement>("#keyIn")?.value.trim();
+          if (key) await mapi.setOpenAiKey(key);
+          const lim = Number($<HTMLInputElement>("#limIn", d).value);
+          if (lim && lim !== s.budget.limit_usd) await mapi.setMonthlyLimit(lim);
+          const tr = $<HTMLInputElement>("#mTr", d).value.trim();
+          const an = $<HTMLInputElement>("#mAns", d).value.trim();
+          if (tr !== s.settings.transcribe_model || an !== s.settings.answer_model) {
+            await mapi.setOpenAiSettings({ ...s.settings, transcribe_model: tr, answer_model: an });
+          }
+          await render("Salvo.");
+        } catch (e) {
+          await render(errText(e));
+        }
+      };
+    };
+    await render();
+    if (!d.open) d.showModal();
+  }
+
+  // ---------- ligações ----------
+  document.querySelectorAll<HTMLButtonElement>("[data-meetings]").forEach((b) => {
+    b.onclick = () => void enter(b.dataset.meetings as "all" | "pending");
+  });
+  tabAgent.disabled = false;
+  tabAgent.removeAttribute("aria-disabled");
+  tabAgent.classList.add("on");
+  tabAgent.onclick = () => setDrawer(!drawer.classList.contains("open"));
+  $("#closeDrawer").onclick = () => {
+    setDrawer(false);
+    tabAgent.focus();
+  };
+  drawer.querySelectorAll<HTMLButtonElement>(".dtabs button").forEach((b) => (b.onclick = () => selectDrawerTab(b.dataset.dtab!)));
+  $("#lawForm").onsubmit = (e) => {
+    e.preventDefault();
+    void runLawSearch();
+  };
+  window.setInterval(() => {
+    const c = document.getElementById("liveClock");
+    if (c && liveId) {
+      const s = Math.floor((Date.now() - liveStart) / 1000);
+      c.textContent = `${String(Math.floor(s / 3600)).padStart(2, "0")}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    }
+  }, 1000);
+
+  void mapi.onLive(onLive);
+  void mapi.getLiveStatus().then((s) => {
+    if (s.meeting_id) {
+      liveId = s.meeting_id;
+      livePaused = s.paused;
+      liveStart = Date.now();
+      tabAgent.querySelector(".live")?.removeAttribute("hidden");
+    }
+  });
+  void loadQuota();
+  void updateCounts();
+
+  return {
+    isActive: () => active,
+    enter,
+    leave,
+    setSearch: (q: string) => {
+      search = q;
+      if (active) void refresh();
+    },
+    toggleDrawer: () => setDrawer(!drawer.classList.contains("open")),
+    closeDrawer: () => setDrawer(false),
+    isDrawerOpen: () => drawer.classList.contains("open"),
+    openNorms: () => void openNorms(),
+    openTraining: () => void openTraining(),
+    openOpenAi: () => void openOpenAi(),
+  };
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function parsePeople(raw: string): { name: string; email: string | null }[] {
+  return raw
+    .split(/\n|;/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const m = l.match(/^(.*?)\s*<\s*([^<>\s]+@[^<>\s]+)\s*>$/) || l.match(/^()([^\s]+@[^\s]+)$/);
+      if (m) return { name: (m[1] || m[2]).trim(), email: m[2].toLowerCase() };
+      return { name: l, email: null };
+    });
+}
+
+function defaultMinutes(d: MeetingDetail): string {
+  const m = d.summary;
+  const people = d.participants.map((p) => p.name).join(", ");
+  const qs = d.questions.map((q) => `- ${q.excerpt}${q.answer ? `\n  Resposta sugerida: ${q.answer}` : "\n  Pendente de resposta."}`).join("\n");
+  return `Reunião: ${m.title}\nCliente: ${m.client_name}\nData: ${new Date(m.started_at).toLocaleString("pt-BR")}\nParticipantes: ${people}\n\nEscopo:\n${m.scope}\n\nPerguntas do cliente:\n${qs || "- Nenhuma."}\n\nPendências:\n- `;
+}
+
+function questionDraft(d: MeetingDetail, q: MeetingQuestion) {
+  const to = d.participants.find((p) => p.email)?.email ?? "";
+  const date = new Date(d.summary.started_at).toLocaleDateString("pt-BR");
+  const refs = q.sources.map((s) => `- ${s.title}, ${s.locator}: ${s.source_url}`).join("\n");
+  const body = `Olá,\n\nNa reunião de ${date} você perguntou:\n"${q.excerpt}"\n\n${
+    q.answer ? `${q.answer.replace(/\s*\[\d+\]/g, "")}\n\nFundamento:\n${refs}` : "[Escreva a resposta aqui.]"
+  }\n\nAtenciosamente,`;
+  return { to, subject: `Sua pergunta na reunião de ${date}`, body };
+}

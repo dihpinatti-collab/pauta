@@ -9,7 +9,7 @@ export function renderSidebar(callbacks: {
 }): void {
   const acctList = document.getElementById("accts");
   if (acctList) {
-    const isAllInbox = state.folder === "inbox" && state.accountFilter === null;
+    const isAllInbox = state.view === "mail" && state.folder === "inbox" && state.accountFilter === null;
     const totalUnread = state.counts.unread > 0 ? String(state.counts.unread) : "";
 
     let html = `
@@ -23,7 +23,7 @@ export function renderSidebar(callbacks: {
     `;
 
     for (const acc of state.accounts) {
-      const isActive = state.folder === "inbox" && state.accountFilter === acc.id;
+      const isActive = state.view === "mail" && state.folder === "inbox" && state.accountFilter === acc.id;
       const unread = state.unreadByAccount[acc.id] || 0;
       const title =
         acc.display_name && acc.display_name !== acc.email
@@ -77,7 +77,7 @@ export function renderSidebar(callbacks: {
 
   document.querySelectorAll<HTMLButtonElement>("#folders [data-folder]").forEach((btn) => {
     const f = btn.dataset.folder as FolderKind;
-    if (state.folder === f) {
+    if (state.view === "mail" && state.folder === f) {
       btn.setAttribute("aria-current", "true");
     } else {
       btn.removeAttribute("aria-current");
@@ -92,7 +92,7 @@ export function renderSidebar(callbacks: {
 
   // Atualiza título da janela no padrão do mockup: "Entrada — todas as contas"
   const titleEl = document.getElementById("winTitle");
-  if (titleEl) {
+  if (titleEl && state.view === "mail") {
     if (state.folder === "sent") {
       titleEl.textContent = "Enviados";
     } else if (state.folder === "archive") {

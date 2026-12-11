@@ -67,7 +67,9 @@ npm run tauri build        # gera .msi e .exe em src-tauri\target\release\bundle
 
 | Dado | Localização | Proteção |
 |---|---|---|
-| Banco SQLite (cache local de mensagens e anexos) | `%APPDATA%\Pauta\pauta.db` | Schema versionado (`PRAGMA user_version = 2`); exclusões no servidor limpam o cache local correspondente em transação |
+| Banco SQLite (cache local de mensagens, anexos e reuniões) | `%APPDATA%\Pauta\pauta.db` | Schema versionado (`PRAGMA user_version = 3`); exclusões no servidor limpam o cache local correspondente em transação |
+| Falas, perguntas, respostas e atas das reuniões | Colunas `*_enc` do `pauta.db` | Cifradas com DPAPI por coluna; apagadas automaticamente 90 dias depois (na abertura e a cada 6 h) |
+| Chave da OpenAI | `%APPDATA%\Pauta\secrets\openai.bin` | Cifrada com DPAPI; a interface mostra só `sk-…` e os 4 últimos caracteres |
 | Refresh token Microsoft (OAuth2) | `%APPDATA%\Pauta\secrets\<account_id>.bin` | Cifrado com **DPAPI do Windows** (`CryptProtectData`, escopo do usuário; sem limite de 2560 bytes). **Nunca** grava `access_token` em disco |
 | Access token Microsoft | Apenas em memória (`TokenCache`) | Renovado automaticamente na abertura e serializado por conta (`tokio::sync::Mutex`) |
 | Senhas Gmail e IMAP | **Gerenciador de Credenciais do Windows** (`PautaDesktopMail`) | Via crate `keyring` (`windows-native`) |
@@ -149,4 +151,35 @@ docker compose -f docker/docker-compose.test.yml down
 ### O que ficou sem testar
 - Leitura, movimentação (`MOVE`) e envio ao vivo com contas reais de teste em Hotmail pessoal (OAuth2 Entra ID + `outlook.office365.com:993` / `smtp-mail.outlook.com:587`) e Gmail (`imap.gmail.com:993` / `smtp.gmail.com:587` com senha de app).
 - Conferência manual interativa dos diálogos nativos e do efeito Mica/Acrylic dentro da janela Tauri instalada no Windows 11.
-- Recursos explicitamente fora de escopo: reuniões, respostas de IA e agenda (a aba `Agente · Ctrl+J` permanece visível e desativada com `"Em breve"`).
+- Agenda continua fora de escopo. Reuniões: ver a seção 8.
+
+---
+
+## 8. Reuniões (branch `feat/reunioes`)
+
+Seção própria, ao lado da Entrada: lista de reuniões, ficha com Escopo, Perguntas do cliente, Transcrição e Ata, e a gaveta **Agente** (`Ctrl+J`) para a reunião ao vivo. Exceção paga aprovada pelo diretor: OpenAI, teto de US$ 50/mês.
+
+### Como funciona
+- **Dois canais:** Eu (microfone do diretor) e Outros (áudio do computador). Só falas do canal Outros viram pergunta do cliente.
+- **Aviso obrigatório:** a reunião só é criada com a caixa de aviso marcada. O texto diz que o áudio vai à OpenAI (EUA) e que a transcrição fica cifrada por 90 dias.
+- **Transcrição:** Realtime API, `session.update` tipo `transcription`, PCM 24 kHz, idioma `pt` e dica de vocabulário tributário. O fim de cada fala vem do silêncio local. Um filtro descarta no canal Outros o eco da fala do diretor.
+- **Perguntas:** a classificação é local e sem custo. Pergunta repetida não é respondida de novo. A busca usa só normas **conferidas**, de domínio oficial (lista fechada), revisadas há no máximo 120 dias e já vigentes. Sem base válida, a pergunta fica pendente e nada vai à OpenAI.
+- **Respostas:** Responses API com `store: false`. A IA recebe só os trechos numerados. Toda citação `[n]` é conferida contra o trecho; resposta sem citação conferida é descartada. A resposta é sempre sugestão (selo "Não revisado").
+- **Pergunta para e-mail:** monta um rascunho no compositor. Nada sai sem o clique em **Enviar**.
+- **Teto:** o gasto fica no SQLite e não zera ao reiniciar. Aviso aos 80%. No teto, toda chamada paga é recusada antes de sair, e a reunião ao vivo para de enviar áudio. O diretor pode liberar o mês em Agente › OpenAI e custos. O áudio enviado entra no teto a cada 30 s.
+- **Base de normas:** importa PDF, DOCX, XLSX, TXT e MD com limite real de bytes. Tudo entra **pendente**. Só depois de conferir o texto na fonte o diretor marca "Conferi hoje". A base de exemplo própria (LC 214/2025, EC 132/2023, orientação RFB) também entra pendente, porque os trechos são resumos e não texto literal. O `seed.json` do Diego Copilot só pode ser importado depois da autorização do autor.
+- **Treinamento:** exercícios ligados à base, com correção local por conceitos. Os de mais lacunas aparecem primeiro.
+
+### Status honesto
+- **Testado (Docker, sem chamada real):** 94/94 testes unitários Rust. Incluem teto e persistência do gasto, chave cifrada, `store: false`, protocolo Realtime contra servidor WebSocket falso, filtro de eco, pipeline de perguntas (diretor ignorado, repetição, base inválida sem custo, citação inventada descartada), motor ao vivo com dois canais, pausa e recusa no teto, normas, importadores e treinamento.
+- **Compilação desktop:** `cargo check --features desktop` OK em Docker Linux com as bibliotecas do Tauri.
+- **Telas:** conferidas no navegador (`npm run dev`, dados de exemplo).
+- **Captura ligada à reunião ao vivo:** **Iniciar reunião** abre o microfone e a saída do PC (WASAPI loopback) e envia cada canal à transcrição. Na reunião presencial só há microfone, e o áudio dele vai para o canal Outros, para as perguntas do cliente serem detectadas.
+- **Não testado:** o ramo Windows da captura (`wasapi`) não compila no Docker Linux. Ele só é compilado no workflow `windows-latest` e só funciona de fato no Windows 11, com dispositivos reais.
+
+### Homologação real (só com autorização do diretor; gasta crédito da OpenAI)
+1. Confirmar na documentação oficial da OpenAI os nomes atuais dos modelos e ajustar em Agente › OpenAI e custos. Padrões: `gpt-live-transcribe`, `gpt-5.4-mini` e `text-embedding-3-small`.
+2. Conferir na página de preços os valores por minuto de áudio e por milhão de tokens. Ajustar a tabela se mudar (`Pricing`, preferência `openai_pricing`).
+3. Cadastrar a chave de um projeto OpenAI com limite de gasto também configurado no painel da OpenAI.
+4. Fazer uma reunião de teste interna de 5 minutos, com fone de ouvido, e conferir: a transcrição dos dois canais, a ausência de eco, uma pergunta com resposta citada e o custo registrado.
+5. Conferir que, depois de 90 dias, a reunião some, ou testar com a data do sistema avançada numa máquina de teste.

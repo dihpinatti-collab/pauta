@@ -6,6 +6,7 @@
   <title>Pauta — Entrada</title>
   <link rel="stylesheet" href="/src/styles/tokens.css" />
   <link rel="stylesheet" href="/src/styles/app.css" />
+  <link rel="stylesheet" href="/src/styles/meetings.css" />
 </head>
 <body>
 
@@ -24,6 +25,15 @@
   <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
   <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
   <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7" rx="2"/><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5V15"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8 13 3.6v4c0 3-2.2 5.3-5 6.6-2.8-1.3-5-3.6-5-6.6v-4z"/><path d="m5.8 8 1.6 1.6 3-3.2"/></symbol>
+  <symbol id="i-pend" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.5l2 1.5"/></symbol>
+  <symbol id="p-meet" viewBox="0 0 10 10"><polygon points="2,1.5 9,5 2,8.5" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="p-teams" viewBox="0 0 10 10"><rect x="1" y="2.5" width="5" height="5" fill="currentColor" stroke="none"/><rect x="5" y="1" width="4" height="4" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+  <symbol id="p-zoom" viewBox="0 0 10 10"><rect x="1" y="2" width="8" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="5" r="1.4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="p-whatsapp" viewBox="0 0 10 10"><path d="M1.5 2h7v5.2h-4L2.2 9V7.2h-.7z" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+  <symbol id="p-presencial" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="5" r="1.5" fill="currentColor" stroke="none"/></symbol>
   <symbol id="m-outlook" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" fill="currentColor" stroke="none"/></symbol>
   <symbol id="m-gmail" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
   <symbol id="m-imap" viewBox="0 0 10 10"><path d="M5 .9 9.1 5 5 9.1.9 5z" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
@@ -63,7 +73,17 @@
     </div>
   </div>
 
-  <button class="m" role="menuitem" type="button" disabled title="Agente de reforma tributária — Em breve">Agente</button>
+  <div class="menu-wrap">
+    <button class="m" role="menuitem" type="button" data-menu="agente">Agente</button>
+    <div class="menu-pop" data-dropdown="agente" hidden>
+      <button type="button" data-action="agent-live">Painel ao vivo (Ctrl+J)</button>
+      <button type="button" data-action="agent-meetings">Reuniões</button>
+      <hr />
+      <button type="button" data-action="agent-norms">Base de normas…</button>
+      <button type="button" data-action="agent-training">Treinamento…</button>
+      <button type="button" data-action="agent-openai">OpenAI e custos…</button>
+    </div>
+  </div>
 
   <div class="menu-wrap">
     <button class="m" role="menuitem" type="button" data-menu="janela">Janela</button>
@@ -138,6 +158,24 @@
           </li>
         </ul>
 
+        <h2>Reuniões</h2>
+        <ul id="meetNav">
+          <li>
+            <button type="button" data-meetings="all">
+              <svg class="i"><use href="#i-mic"/></svg>
+              <span class="label">Todas as reuniões</span>
+              <span class="count" id="meetCount"></span>
+            </button>
+          </li>
+          <li>
+            <button type="button" data-meetings="pending">
+              <svg class="i"><use href="#i-pend"/></svg>
+              <span class="label">Perguntas pendentes</span>
+              <span class="count" id="meetPendCount"></span>
+            </button>
+          </li>
+        </ul>
+
         <div class="foot">
           <button class="btn" id="addAcct" type="button">
             <svg class="i"><use href="#i-plus"/></svg>Adicionar conta…
@@ -146,12 +184,19 @@
       </nav>
 
       <section class="list" aria-label="Caixa de entrada">
-        <div class="list-head" role="row">
+        <div class="list-head" id="mailHead" role="row">
           <span aria-hidden="true"></span>
           <button type="button" aria-label="Conta" disabled></button>
           <button type="button" aria-sort="none" data-sort="sender">Remetente<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
           <button type="button" class="c-subj" aria-sort="none" disabled>Assunto</button>
           <button type="button" aria-sort="descending" data-sort="date">Hora<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
+        </div>
+        <div class="list-head meet-head" id="meetHead" role="row" hidden>
+          <span aria-hidden="true"></span>
+          <button type="button" aria-label="Plataforma" disabled></button>
+          <button type="button" disabled>Cliente</button>
+          <button type="button" class="c-subj" disabled>Escopo</button>
+          <button type="button" aria-sort="descending" disabled>Data · Dur.</button>
         </div>
         <div class="rows scroll" id="rows" role="listbox" aria-label="E-mails" tabindex="0"></div>
       </section>
@@ -160,16 +205,25 @@
         <div class="none">Selecione um e-mail.</div>
       </article>
 
-      <button
-        class="tab-agent"
-        id="tabAgent"
-        type="button"
-        disabled
-        aria-disabled="true"
-        title="Agente de reforma tributária — Em breve"
-      >
+      <aside class="drawer" id="drawer" aria-label="Agente">
+        <div class="drawer-in">
+          <div class="dhead"><strong>Agente</strong><span class="quota-chip num" id="quota" title="Gasto mensal da OpenAI"></span>
+            <button class="btn x" id="closeDrawer" type="button" aria-label="Fechar agente"><svg class="i"><use href="#i-x"/></svg></button></div>
+          <div class="dtabs" role="tablist">
+            <button type="button" role="tab" aria-selected="true" data-dtab="live">Ao vivo</button>
+            <button type="button" role="tab" aria-selected="false" data-dtab="law">Base legal</button>
+          </div>
+          <div class="panel" data-panel="live" role="tabpanel"></div>
+          <div class="panel" data-panel="law" role="tabpanel" hidden>
+            <form class="ask" id="lawForm"><input id="lawQ" type="search" placeholder="Buscar na base de normas" aria-label="Buscar na base de normas" /><button class="btn" type="submit">Buscar</button></form>
+            <div id="lawHits"></div>
+          </div>
+        </div>
+      </aside>
+
+      <button class="tab-agent" id="tabAgent" type="button" aria-controls="drawer" aria-expanded="false" title="Agente (Ctrl+J)">
+        <span class="live" aria-hidden="true" hidden></span>
         <span>Agente · Ctrl+J</span>
-        <span class="soon">Em breve</span>
       </button>
     </div>
 

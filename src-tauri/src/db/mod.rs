@@ -8,7 +8,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::{PautaError, PautaResult};
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 2;
+pub const CURRENT_SCHEMA_VERSION: i32 = 3;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -136,10 +136,9 @@ impl Database {
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
-
-                PRAGMA user_version = 2;
                 ",
             )?;
+            Self::migrate_to_v3(&mut conn)?;
             return Ok(());
         }
 
@@ -153,8 +152,11 @@ impl Database {
             ",
         )?;
 
-        if user_version < CURRENT_SCHEMA_VERSION {
+        if user_version < 2 {
             Self::migrate_to_v2(&mut conn)?;
+        }
+        if user_version < CURRENT_SCHEMA_VERSION {
+            Self::migrate_to_v3(&mut conn)?;
         }
 
         conn.execute_batch(
@@ -168,6 +170,163 @@ impl Database {
                 ON attachments(message_id);
             ",
         )?;
+        Ok(())
+    }
+
+    /// Migração versionada v2 -> v3: tabelas da seção Reuniões, Base de Normas, Treinamento e Gasto Mensal.
+    fn migrate_to_v3(conn: &mut Connection) -> PautaResult<()> {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS meetings (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                client_name TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT,
+                scope TEXT NOT NULL,
+                cost_usd REAL NOT NULL DEFAULT 0.0,
+                client_key TEXT,
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_meetings_started
+                ON meetings(started_at DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_meetings_expires
+                ON meetings(expires_at ASC);
+            CREATE INDEX IF NOT EXISTS idx_meetings_client_key
+                ON meetings(client_key);
+
+            CREATE TABLE IF NOT EXISTS meeting_participants (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                email TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_meeting_participants_meeting
+                ON meeting_participants(meeting_id);
+
+            CREATE TABLE IF NOT EXISTS meeting_consents (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                recorded_at TEXT NOT NULL,
+                participants TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                notice_text TEXT NOT NULL,
+                confirmed INTEGER NOT NULL DEFAULT 1
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_meeting_consents_meeting
+                ON meeting_consents(meeting_id);
+
+            CREATE TABLE IF NOT EXISTS meeting_turns (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL,
+                origin TEXT NOT NULL,
+                at_iso TEXT NOT NULL,
+                text_enc BLOB NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_meeting_turns_meeting
+                ON meeting_turns(meeting_id, seq ASC);
+
+            CREATE TABLE IF NOT EXISTS meeting_questions (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL,
+                excerpt_enc BLOB NOT NULL,
+                at_iso TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pendente',
+                answer_enc BLOB,
+                sources_json TEXT NOT NULL DEFAULT '[]'
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_meeting_questions_meeting
+                ON meeting_questions(meeting_id, seq ASC);
+
+            CREATE TABLE IF NOT EXISTS meeting_minutes (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL UNIQUE REFERENCES meetings(id) ON DELETE CASCADE,
+                draft_enc BLOB NOT NULL,
+                approved INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS norms (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                source TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pendente',
+                published TEXT NOT NULL DEFAULT '',
+                effective TEXT NOT NULL DEFAULT '',
+                reviewed TEXT NOT NULL DEFAULT '',
+                revision INTEGER NOT NULL DEFAULT 1,
+                embedding_model TEXT,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_norms_subject
+                ON norms(subject ASC, title ASC);
+
+            CREATE TABLE IF NOT EXISTS norm_chunks (
+                id TEXT PRIMARY KEY,
+                norm_id TEXT NOT NULL REFERENCES norms(id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL,
+                locator TEXT NOT NULL,
+                text TEXT NOT NULL,
+                vector_json TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_norm_chunks_norm
+                ON norm_chunks(norm_id, seq ASC);
+
+            CREATE TABLE IF NOT EXISTS training_items (
+                id TEXT PRIMARY KEY,
+                norm_id TEXT REFERENCES norms(id) ON DELETE SET NULL,
+                topic TEXT NOT NULL,
+                question TEXT NOT NULL,
+                reference_text TEXT NOT NULL,
+                concepts_json TEXT NOT NULL DEFAULT '[]',
+                is_builtin INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS training_attempts (
+                id TEXT PRIMARY KEY,
+                item_id TEXT NOT NULL REFERENCES training_items(id) ON DELETE CASCADE,
+                answer_text TEXT NOT NULL,
+                matched INTEGER NOT NULL DEFAULT 0,
+                total INTEGER NOT NULL DEFAULT 0,
+                gaps_count INTEGER NOT NULL DEFAULT 0,
+                ai_feedback TEXT,
+                at_iso TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_training_attempts_item
+                ON training_attempts(item_id, at_iso DESC);
+
+            CREATE TABLE IF NOT EXISTS api_usage (
+                month_ym TEXT PRIMARY KEY,
+                spent_usd REAL NOT NULL DEFAULT 0.0,
+                limit_usd REAL NOT NULL DEFAULT 50.0,
+                audio_seconds REAL NOT NULL DEFAULT 0.0,
+                input_tokens INTEGER NOT NULL DEFAULT 0,
+                output_tokens INTEGER NOT NULL DEFAULT 0,
+                embed_tokens INTEGER NOT NULL DEFAULT 0,
+                override_unlocked INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+
+            PRAGMA user_version = 3;
+            ",
+        )?;
+        tx.commit()?;
         Ok(())
     }
 

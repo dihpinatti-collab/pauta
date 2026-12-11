@@ -11,6 +11,7 @@ import type {
 } from "./api";
 
 export interface AppState {
+  view: "mail" | "meetings";
   appInfo: AppInfo | null;
   accounts: Account[];
   statuses: AccountSyncStatus[];
@@ -30,6 +31,7 @@ export interface AppState {
 }
 
 export const state: AppState = {
+  view: "mail",
   appInfo: null,
   accounts: [],
   statuses: [],

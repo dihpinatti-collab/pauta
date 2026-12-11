@@ -899,8 +899,16 @@
       "kind": "nav",
       "refersTo": "drawer-tab",
       "description": "Classic folder tabs in the glass agent drawer: 4px top corners, selected tab merges into the panel.",
-      "html": "<div class=\"ds-dr\"><div class=\"ds-tabs\" role=\"tablist\"><button role=\"tab\" aria-selected=\"true\">Reunião</button><button role=\"tab\" aria-selected=\"false\">Perguntar</button><button role=\"tab\" aria-selected=\"false\">Base legal</button></div><div class=\"ds-panel\">Transcrição ao vivo…</div></div>",
+      "html": "<div class=\"ds-dr\"><div class=\"ds-tabs\" role=\"tablist\"><button role=\"tab\" aria-selected=\"true\">Ao vivo</button><button role=\"tab\" aria-selected=\"false\">Perguntar</button><button role=\"tab\" aria-selected=\"false\">Base legal</button></div><div class=\"ds-panel\">Transcrição ao vivo…</div></div>",
       "css": ":host{--stamp:#5B7C99;--stamp-deep:#46647F;--stamp-tint:#E7EEF4;--stamp-soft:#DCE6EE;--urgent:#9C2B2B;--urgent-deep:#7A1F1F;--warn:#8A5A12;--done:#2E6A4E;--chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-hi:#FFFFFF;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;--paper:#FFFFFF;--paper-alt:#F5F8FA;--rule:#E1E7EC;--ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--r:10px;--glass-blur:saturate(1.5) blur(28px);--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1)}.ds-dr{width:368px;background:rgba(245,248,250,.82);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);font:13px/1.45 var(--sans);color:var(--ink)}.ds-tabs{display:flex;padding:8px 12px 0;border-bottom:1px solid var(--chrome-edge)}.ds-tabs button{border:1px solid var(--chrome-edge);border-bottom:0;background:rgba(220,228,235,.7);padding:4px 14px;margin-right:-1px;border-radius:4px 4px 0 0;cursor:default;position:relative;top:1px;font:inherit;color:inherit}.ds-tabs button[aria-selected=true]{background:#F6F9FB;font-weight:600;z-index:1}.ds-tabs button:focus-visible{outline:2px solid var(--stamp);outline-offset:2px}.ds-panel{padding:16px;background:#F6F9FB;color:var(--ink-2)}"
+    },
+    {
+      "name": "Recorded Stamp and Meeting Tabs",
+      "kind": "custom",
+      "refersTo": "recorded-stamp",
+      "description": "Meeting reading pane header: Gravada stamp (time 15px, date, platform, duration), platform shape marks (Meet, Teams, Zoom, WhatsApp, Presencial), Escopo/Perguntas/Transcrição/Ata tabs, and client e-mail links.",
+      "html": "<div class=\"ds-paper\"><div class=\"ds-stamp\">Gravada<b>14:00</b>11 dez 2026<br>Microsoft Teams<span class=\"ds-lido\">42 min</span></div></div>",
+      "css": ":host{--stamp:#5B7C99;--stamp-tint:#E7EEF4;--paper:#FFFFFF;--mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace}.ds-paper{background:var(--paper);padding:24px;display:flex;justify-content:flex-end}.ds-stamp{transform:rotate(-2deg);color:var(--stamp);border:1.5px solid currentColor;border-radius:4px;padding:6px 10px 5px;font-family:var(--mono);font-size:11px;line-height:1.35;letter-spacing:.04em;text-transform:uppercase;text-align:center;box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 2.5px rgba(91,124,153,.55);background:rgba(231,238,244,.55);mix-blend-mode:multiply}.ds-stamp b{display:block;font-size:15px;letter-spacing:.06em}.ds-lido{display:block;margin-top:3px;padding-top:3px;border-top:1px dashed currentColor}"
     }
   ],
   "narrative": {
