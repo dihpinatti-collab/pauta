@@ -3,6 +3,15 @@ import { setupShortcuts } from "./shortcuts";
 import { state } from "./state";
 import { setupAccountModal } from "./ui/accountModal";
 import { setupComposerModal } from "./ui/composerModal";
+import {
+  closeNoticeDialogAsCancel,
+  isNoticeDialogOpen,
+  openNoticeDialog,
+  showAlertDialog,
+  showBlockedAttachmentDialog,
+  showConfirmAttachmentDialog,
+  showSuspiciousLinkDialog,
+} from "./ui/noticeDialog";
 import { renderProtocolList, scrollSelectedRowIntoView } from "./ui/protocolList";
 import { isSpoofedLinkText, renderReader } from "./ui/reader";
 import { renderSidebar } from "./ui/sidebar";
@@ -154,9 +163,14 @@ async function selectAccountFilter(accountId: string | null): Promise<void> {
 }
 
 async function removeAccount(accountId: string, email: string): Promise<void> {
-  const confirmed = window.confirm(
-    `Remover "${email}" do Pauta?\n\nAs mensagens e credenciais locais serão removidas deste computador. Nada será alterado no servidor.`
-  );
+  const confirmed = await openNoticeDialog({
+    title: "Remover conta",
+    lead: "As mensagens e credenciais locais serão removidas deste computador. Nada será alterado no servidor.",
+    details: [{ label: "Conta", value: email }],
+    safeLabel: "Cancelar",
+    actionLabel: "Remover conta",
+    actionStyle: "danger",
+  });
   if (!confirmed) return;
   await api.removeAccount(accountId);
   await refreshAll();
@@ -245,7 +259,10 @@ async function moveSelected(target: "archive" | "trash"): Promise<void> {
     }
     showToast(target === "archive" ? "E-mail arquivado no servidor." : "E-mail movido para a Lixeira.");
   } catch (err) {
-    window.alert(typeof err === "string" ? err : String(err));
+    await showAlertDialog(
+      target === "archive" ? "Não foi possível arquivar" : "Não foi possível mover para a Lixeira",
+      typeof err === "string" ? err : String(err)
+    );
   }
 }
 
@@ -260,15 +277,13 @@ function handleShowImages(messageId: string): void {
 
 async function handleOpenLink(href: string, visibleText: string): Promise<void> {
   if (isSpoofedLinkText(visibleText, href)) {
-    const ok = window.confirm(
-      `O texto do link mostra "${visibleText.trim()}", mas aponta para:\n\n${href}\n\nDeseja abrir este endereço no navegador?`
-    );
+    const ok = await showSuspiciousLinkDialog(visibleText, href);
     if (!ok) return;
   }
   try {
     await api.openExternalLink(href);
   } catch (err) {
-    window.alert(typeof err === "string" ? err : String(err));
+    await showAlertDialog("Link bloqueado", typeof err === "string" ? err : String(err));
   }
 }
 
@@ -276,22 +291,23 @@ async function handleOpenAttachment(attachmentId: string): Promise<void> {
   try {
     const res = await api.openAttachment(attachmentId, false);
     if (res.kind === "blocked") {
-      const showInFolder = window.confirm(
-        `${res.message}\n\nArquivo: ${res.filename}\n\nClique em OK para "Mostrar na pasta" ou Cancelar para fechar.`
-      );
+      const showInFolder = await showBlockedAttachmentDialog(res.filename, res.message);
       if (showInFolder) {
         await api.revealAttachmentInFolder(res.saved_path);
       }
       return;
     }
     if (res.kind === "needs_confirmation") {
-      const proceed = window.confirm(res.message);
+      const proceed = await showConfirmAttachmentDialog(res.filename, res.extension, res.message);
       if (proceed) {
         await api.openAttachment(attachmentId, true);
       }
     }
   } catch (err) {
-    window.alert(`Não foi possível abrir o anexo: ${String(err)}`);
+    await showAlertDialog(
+      "Não foi possível abrir o anexo",
+      typeof err === "string" ? err : String(err)
+    );
   }
 }
 
@@ -558,7 +574,8 @@ async function bootstrap(): Promise<void> {
     },
     onFocusSearch: focusSearch,
     onEscape: () => {
-      if (composerModal.isOpen()) composerModal.close();
+      if (isNoticeDialogOpen()) closeNoticeDialogAsCancel();
+      else if (composerModal.isOpen()) composerModal.close();
       else if (accountModal.isOpen()) accountModal.close();
       else if (prefsDlg.open) closePrefs();
       else if (aboutDlg.open) closeAbout();

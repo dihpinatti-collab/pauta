@@ -355,6 +355,22 @@
   </div>
 </dialog>
 
+<!-- Diálogo v1: Avisos e confirmações no padrão visual do Pauta (DESIGN.md) -->
+<dialog id="noticeDlg" aria-labelledby="noticeTitle">
+  <div class="titlebar">
+    <button class="close" id="noticeClose" type="button" aria-label="Fechar"></button>
+    <h1 id="noticeTitle">Aviso</h1>
+  </div>
+  <div class="dbody">
+    <p id="noticeLead"></p>
+    <div id="noticeDetails" class="notice-details" hidden></div>
+  </div>
+  <div class="dfoot">
+    <button class="btn" id="noticeSafeBtn" type="button">Cancelar</button>
+    <button class="btn primary" id="noticeActionBtn" type="button" hidden>Confirmar</button>
+  </div>
+</dialog>
+
 <!-- Diálogo: Sobre o Pauta -->
 <dialog id="aboutDlg" aria-labelledby="aboutTitle">
   <div class="titlebar">
