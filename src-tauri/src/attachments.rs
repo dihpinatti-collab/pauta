@@ -44,10 +44,33 @@ const BLOCKED_EXTENSIONS: &[&str] = &[
     "inf",
     "application",
     "gadget",
+    "chm",
+    "xll",
+    "xlam",
+    "ppam",
+    "one",
+    "onepkg",
+    "wsc",
+    "ws",
+    "scf",
+    "settingcontent-ms",
+    "library-ms",
+    "search-ms",
+    "appref-ms",
+    "msp",
+    "mst",
+    "cab",
+    "ps1xml",
+    "psc1",
+    "vsto",
+    "xbap",
 ];
 
 /// Extensões que exigem confirmação explícita antes de abrir.
-const CONFIRM_EXTENSIONS: &[&str] = &["html", "htm", "svg", "xml", "docm", "xlsm", "pptm"];
+const CONFIRM_EXTENSIONS: &[&str] = &[
+    "html", "htm", "svg", "xml", "docm", "xlsm", "pptm", "dotm", "xltm", "potm", "ppsm", "sldm",
+    "mht", "mhtml", "xhtml",
+];
 
 const WINDOWS_RESERVED_NAMES: &[&str] = &[
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
@@ -167,6 +190,36 @@ mod tests {
         assert_eq!(classify_attachment("disco.vhdx").0, AttachmentPolicy::Block);
         assert_eq!(classify_attachment("macro.hta").0, AttachmentPolicy::Block);
         assert_eq!(classify_attachment("biblioteca.dll").0, AttachmentPolicy::Block);
+
+        for ext in [
+            "chm",
+            "xll",
+            "xlam",
+            "ppam",
+            "one",
+            "onepkg",
+            "wsc",
+            "ws",
+            "scf",
+            "settingcontent-ms",
+            "library-ms",
+            "search-ms",
+            "appref-ms",
+            "msp",
+            "mst",
+            "cab",
+            "ps1xml",
+            "psc1",
+            "vsto",
+            "xbap",
+        ] {
+            let name = format!("doc.pdf.{ext}..");
+            assert_eq!(
+                classify_attachment(&name).0,
+                AttachmentPolicy::Block,
+                "esperava Block para {name}"
+            );
+        }
     }
 
     #[test]
@@ -180,6 +233,14 @@ mod tests {
             "planilha.xlsm",
             "apresentacao.pptm",
             "relatorio.XLSM.. ",
+            "modelo.dotm",
+            "planilha.xltm",
+            "slides.potm",
+            "show.ppsm",
+            "slide.sldm",
+            "arquivo.mht",
+            "arquivo.mhtml",
+            "pagina.xhtml",
         ] {
             assert_eq!(
                 classify_attachment(name).0,
