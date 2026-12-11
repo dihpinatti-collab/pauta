@@ -783,13 +783,46 @@ where
     Ok(true)
 }
 
-/// Move mensagem no servidor para Arquivo ou Lixeira (nunca apaga definitivamente).
+pub const UNSAFE_MOVE_ERROR: &str =
+    "Este servidor não permite mover com segurança. Mova a mensagem pelo webmail.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveStrategy {
+    Move,
+    UidPlus,
+    Unsupported,
+}
+
+pub fn choose_move_strategy(has_move: bool, has_uidplus: bool) -> MoveStrategy {
+    if has_move {
+        MoveStrategy::Move
+    } else if has_uidplus {
+        MoveStrategy::UidPlus
+    } else {
+        MoveStrategy::Unsupported
+    }
+}
+
+/// Move mensagem no servidor para Arquivo ou Lixeira (nunca apaga definitivamente e nunca usa EXPUNGE sem UID).
 pub async fn move_message_on_server(
     account: &Account,
     auth: ImapAuth,
     from_folder: FolderKind,
     target_folder: FolderKind,
     uid: u32,
+) -> PautaResult<()> {
+    move_message_on_server_with_override(account, auth, from_folder, target_folder, uid, None).await
+}
+
+/// Variante interna/testável que permite exercitar explicitamente o caminho UIDPLUS
+/// em servidores que também anunciam MOVE (ex.: GreenMail 2.1.3).
+pub async fn move_message_on_server_with_override(
+    account: &Account,
+    auth: ImapAuth,
+    from_folder: FolderKind,
+    target_folder: FolderKind,
+    uid: u32,
+    strategy_override: Option<MoveStrategy>,
 ) -> PautaResult<()> {
     if !matches!(target_folder, FolderKind::Archive | FolderKind::Trash) {
         return Err(PautaError::Config(
@@ -802,7 +835,7 @@ pub async fn move_message_on_server(
             let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
             let tls_stream = wrap_tls(&account.imap_host, tcp, false).await?;
             let mut session = login_session(Client::new(tls_stream), &account.email, auth, true).await?;
-            let res = move_uid_session(&mut session, from_folder, target_folder, uid).await;
+            let res = move_uid_session(&mut session, from_folder, target_folder, uid, strategy_override).await;
             let _ = session.logout().await;
             res
         }
@@ -817,14 +850,14 @@ pub async fn move_message_on_server(
             let tcp_inner = client.into_inner();
             let tls_stream = wrap_tls(&account.imap_host, tcp_inner, false).await?;
             let mut session = login_session(Client::new(tls_stream), &account.email, auth, false).await?;
-            let res = move_uid_session(&mut session, from_folder, target_folder, uid).await;
+            let res = move_uid_session(&mut session, from_folder, target_folder, uid, strategy_override).await;
             let _ = session.logout().await;
             res
         }
         TlsMode::None => {
             let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
             let mut session = login_session(Client::new(tcp), &account.email, auth, true).await?;
-            let res = move_uid_session(&mut session, from_folder, target_folder, uid).await;
+            let res = move_uid_session(&mut session, from_folder, target_folder, uid, strategy_override).await;
             let _ = session.logout().await;
             res
         }
@@ -836,10 +869,24 @@ async fn move_uid_session<S>(
     from_folder: FolderKind,
     target_folder: FolderKind,
     uid: u32,
+    strategy_override: Option<MoveStrategy>,
 ) -> PautaResult<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Debug,
 {
+    // Lê CAPABILITY uma vez por sessão antes de qualquer operação de movimentação.
+    let caps = session
+        .capabilities()
+        .await
+        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+    let strategy = strategy_override.unwrap_or_else(|| {
+        choose_move_strategy(caps.has_str("MOVE"), caps.has_str("UIDPLUS"))
+    });
+
+    if strategy == MoveStrategy::Unsupported {
+        return Err(PautaError::Imap(UNSAFE_MOVE_ERROR.into()));
+    }
+
     let src_mbox = resolve_mailbox_name(session, from_folder, false).await?;
     let dst_mbox = resolve_mailbox_name(session, target_folder, true).await?;
     if src_mbox.eq_ignore_ascii_case(&dst_mbox) {
@@ -852,23 +899,35 @@ where
         .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
 
     let uid_str = uid.to_string();
-    // COPY + STORE \Deleted + EXPUNGE funciona em todos os servidores IMAP (inclusive sem RFC 6851 MOVE).
-    session
-        .uid_copy(&uid_str, &dst_mbox)
-        .await
-        .map_err(|e| PautaError::Imap(format!("Falha ao mover mensagem para {dst_mbox}: {e}")))?;
+    match strategy {
+        MoveStrategy::Move => {
+            // RFC 6851: UID MOVE move atomicamente apenas este UID sem tocar em outros \Deleted.
+            session
+                .uid_mv(&uid_str, &dst_mbox)
+                .await
+                .map_err(|e| PautaError::Imap(format!("Falha ao mover mensagem para {dst_mbox}: {e}")))?;
+        }
+        MoveStrategy::UidPlus => {
+            // RFC 4315: UID COPY + UID STORE \Deleted + UID EXPUNGE <uid> (nunca EXPUNGE global!).
+            session
+                .uid_copy(&uid_str, &dst_mbox)
+                .await
+                .map_err(|e| PautaError::Imap(format!("Falha ao mover mensagem para {dst_mbox}: {e}")))?;
 
-    let store_stream = session
-        .uid_store(&uid_str, "+FLAGS.SILENT (\\Deleted)")
-        .await
-        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
-    let _ = store_stream.try_collect::<Vec<_>>().await;
+            let store_stream = session
+                .uid_store(&uid_str, "+FLAGS.SILENT (\\Deleted)")
+                .await
+                .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+            let _ = store_stream.try_collect::<Vec<_>>().await;
 
-    let expunge_stream = session
-        .expunge()
-        .await
-        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
-    let _ = expunge_stream.try_collect::<Vec<_>>().await;
+            let expunge_stream = session
+                .uid_expunge(&uid_str)
+                .await
+                .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+            let _ = expunge_stream.try_collect::<Vec<_>>().await;
+        }
+        MoveStrategy::Unsupported => unreachable!(),
+    }
     Ok(())
 }
 
@@ -932,4 +991,47 @@ where
         .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
     let _ = store_stream.try_collect::<Vec<_>>().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn selects_move_then_uidplus_then_unsupported() {
+        assert_eq!(choose_move_strategy(true, true), MoveStrategy::Move);
+        assert_eq!(choose_move_strategy(true, false), MoveStrategy::Move);
+        assert_eq!(choose_move_strategy(false, true), MoveStrategy::UidPlus);
+        assert_eq!(choose_move_strategy(false, false), MoveStrategy::Unsupported);
+    }
+
+    #[test]
+    fn forbids_bare_expunge_anywhere_in_src_tree() {
+        fn scan_dir(dir: &Path, hits: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    scan_dir(&path, hits);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                    let content = std::fs::read_to_string(&path).unwrap();
+                    let forbidden = concat!(".expunge", "(");
+                    for (idx, line) in content.lines().enumerate() {
+                        if line.contains(forbidden) {
+                            hits.push(format!("{}:{}: {}", path.display(), idx + 1, line.trim()));
+                        }
+                    }
+                }
+            }
+        }
+
+        let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut hits = Vec::new();
+        scan_dir(&src_dir, &mut hits);
+        assert!(
+            hits.is_empty(),
+            "PROIBIDO: chamada a EXPUNGE sem UID encontrada em src-tauri/src:\n{}",
+            hits.join("\n")
+        );
+    }
 }

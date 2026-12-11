@@ -281,3 +281,223 @@ async fn v1_reply_threads_correctly_saves_once_in_sent_forwards_attachment_and_m
         .await
         .unwrap();
 }
+
+/// Marca uma mensagem específica na INBOX com `\Deleted` SEM chamar EXPUNGE
+/// (simula Thunderbird no modo "marcar como excluída").
+fn imap_mark_deleted_without_expunge(host: &str, port: u16, user: &str, pass: &str, subject_token: &str) {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let mut stream = TcpStream::connect((host, port)).expect("GreenMail IMAP não acessível");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut buf = [0u8; 4096];
+    let _ = stream.read(&mut buf).unwrap();
+
+    let mut cmd = |line: &str| -> String {
+        stream.write_all(line.as_bytes()).unwrap();
+        let mut collected = String::new();
+        loop {
+            let n = stream.read(&mut buf).unwrap();
+            collected.push_str(&String::from_utf8_lossy(&buf[..n]));
+            let tag = line.split_whitespace().next().unwrap_or("");
+            if collected.lines().any(|l| {
+                l.starts_with(&format!("{tag} OK"))
+                    || l.starts_with(&format!("{tag} NO"))
+                    || l.starts_with(&format!("{tag} BAD"))
+            }) {
+                break;
+            }
+        }
+        collected
+    };
+
+    assert!(cmd(&format!("m1 LOGIN \"{user}\" \"{pass}\"\r\n")).contains("m1 OK"));
+    assert!(cmd("m2 SELECT INBOX\r\n").contains("m2 OK"));
+    let search = cmd(&format!("m3 UID SEARCH SUBJECT \"{subject_token}\"\r\n"));
+    let uids: Vec<u32> = search
+        .lines()
+        .filter_map(|l| l.strip_prefix("* SEARCH"))
+        .flat_map(|rest| rest.split_whitespace())
+        .filter_map(|tok| tok.parse::<u32>().ok())
+        .collect();
+    assert_eq!(uids.len(), 1, "Esperava 1 UID para {subject_token}, achou: {search}");
+    let store = cmd(&format!("m4 UID STORE {} +FLAGS (\\Deleted)\r\n", uids[0]));
+    assert!(store.contains("m4 OK"), "STORE Deleted falhou: {store}");
+    // Propositalmente NÃO chama EXPUNGE!
+    let _ = cmd("m5 LOGOUT\r\n");
+}
+
+#[tokio::test]
+#[ignore = "Requer container Docker GreenMail ativo (docker/docker-compose.test.yml)"]
+async fn v1_archive_and_delete_preserve_other_deleted_flagged_messages() {
+    use pauta_lib::mail::imap::{
+        move_message_on_server_with_override, MoveStrategy, UNSAFE_MOVE_ERROR,
+    };
+
+    let host = std::env::var("GREENMAIL_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let imap_port: u16 = std::env::var("GREENMAIL_IMAP_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(13143);
+    let smtp_port: u16 = std::env::var("GREENMAIL_SMTP_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(13025);
+
+    let dir = tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pauta_safe_move.db")).unwrap();
+
+    let acc = Account {
+        id: "acc-safe-move".into(),
+        display_name: "Diretor".into(),
+        email: "diretor@pauta.local".into(),
+        provider: Provider::Imap,
+        imap_host: host.clone(),
+        imap_port,
+        imap_tls: TlsMode::None,
+        smtp_host: Some(host.clone()),
+        smtp_port: Some(smtp_port),
+        smtp_tls: Some(TlsMode::None),
+        created_at: Utc::now().to_rfc3339(),
+    };
+    let peer = Account {
+        id: "acc-peer".into(),
+        display_name: "Peer".into(),
+        email: "gmail@pauta.local".into(),
+        provider: Provider::Imap,
+        imap_host: host.clone(),
+        imap_port,
+        imap_tls: TlsMode::None,
+        smtp_host: Some(host.clone()),
+        smtp_port: Some(smtp_port),
+        smtp_tls: Some(TlsMode::None),
+        created_at: Utc::now().to_rfc3339(),
+    };
+    db.insert_account(&acc).unwrap();
+
+    // Verifica os dois caminhos seguros: MOVE (padrão no GreenMail 2.1.3) e UIDPLUS explícito,
+    // tanto para Arquivar (Archive) quanto para Excluir (Trash).
+    for (label, target_folder, override_strat) in [
+        ("move-archive", FolderKind::Archive, None),
+        ("move-trash", FolderKind::Trash, None),
+        ("uidplus-archive", FolderKind::Archive, Some(MoveStrategy::UidPlus)),
+        ("uidplus-trash", FolderKind::Trash, Some(MoveStrategy::UidPlus)),
+    ] {
+        let batch = format!("{label}-{}", uuid::Uuid::new_v4());
+        let subj_a = format!("MSG-A-{batch}");
+        let subj_b = format!("MSG-B-{batch}");
+        let subj_c = format!("MSG-C-{batch}");
+
+        for subj in [&subj_a, &subj_b, &subj_c] {
+            send_via_smtp(
+                &peer,
+                SmtpAuth::Password("senha123".into()),
+                &OutgoingEmail {
+                    from_name: "Cliente".into(),
+                    from_email: peer.email.clone(),
+                    to_addrs: vec![acc.email.clone()],
+                    subject: subj.clone(),
+                    body_text: format!("Corpo de {subj}"),
+                    in_reply_to: None,
+                    references: None,
+                    attachments: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        // Outra sessão IMAP (como Thunderbird) marca A com \Deleted sem expunge.
+        imap_mark_deleted_without_expunge(&host, imap_port, &acc.email, "senha123", &subj_a);
+
+        // Sincroniza no Pauta.
+        sync_account_readonly(&acc, ImapAuth::Password("senha123".into()), &db)
+            .await
+            .unwrap();
+
+        let inbox_before = db
+            .list_messages(&ListMessagesFilter {
+                folder: FolderKind::Inbox,
+                account_id: Some(acc.id.clone()),
+                search: Some(batch.clone()),
+                sort_by: "date".into(),
+                sort_dir: "desc".into(),
+            })
+            .unwrap();
+        assert_eq!(inbox_before.len(), 3, "[{label}] esperava 3 mensagens na INBOX");
+        let msg_b = inbox_before.iter().find(|m| m.subject == subj_b).unwrap();
+        let (_, b_folder, b_uid, _) = db.get_message_server_loc(&msg_b.id).unwrap().unwrap();
+
+        // Move B via Pauta para target_folder (Archive ou Trash).
+        move_message_on_server_with_override(
+            &acc,
+            ImapAuth::Password("senha123".into()),
+            b_folder,
+            target_folder,
+            b_uid,
+            override_strat,
+        )
+        .await
+        .unwrap();
+        db.move_message_folder_local(&msg_b.id, target_folder).unwrap();
+
+        // Re-sincroniza para conferir estado real do servidor!
+        sync_account_readonly(&acc, ImapAuth::Password("senha123".into()), &db)
+            .await
+            .unwrap();
+
+        let inbox_after = db
+            .list_messages(&ListMessagesFilter {
+                folder: FolderKind::Inbox,
+                account_id: Some(acc.id.clone()),
+                search: Some(batch.clone()),
+                sort_by: "date".into(),
+                sort_dir: "desc".into(),
+            })
+            .unwrap();
+        let inbox_subjects: Vec<&str> = inbox_after.iter().map(|m| m.subject.as_str()).collect();
+        assert!(
+            inbox_subjects.contains(&subj_a.as_str()),
+            "[{label}] VIOLAÇÃO: mensagem A (\\Deleted) foi destruída da INBOX! Restaram: {:?}",
+            inbox_subjects
+        );
+        assert!(
+            inbox_subjects.contains(&subj_c.as_str()),
+            "[{label}] mensagem C deveria permanecer na INBOX"
+        );
+        assert!(
+            !inbox_subjects.contains(&subj_b.as_str()),
+            "[{label}] mensagem B deveria ter saído da INBOX"
+        );
+
+        let target_after = db
+            .list_messages(&ListMessagesFilter {
+                folder: target_folder,
+                account_id: Some(acc.id.clone()),
+                search: Some(batch.clone()),
+                sort_by: "date".into(),
+                sort_dir: "desc".into(),
+            })
+            .unwrap();
+        assert_eq!(target_after.len(), 1, "[{label}] B deve estar na pasta destino");
+        assert_eq!(target_after[0].subject, subj_b);
+    }
+
+    // Sem MOVE e sem UIDPLUS: recusa com a mensagem exata e não altera servidor nem banco local.
+    let err = move_message_on_server_with_override(
+        &acc,
+        ImapAuth::Password("senha123".into()),
+        FolderKind::Inbox,
+        FolderKind::Archive,
+        1,
+        Some(MoveStrategy::Unsupported),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.to_string().contains(UNSAFE_MOVE_ERROR),
+        "Mensagem de recusa inesperada: {err}"
+    );
+}
