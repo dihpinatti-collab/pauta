@@ -309,3 +309,175 @@ async fn greenmail_sync_preserves_server_unseen_state_and_protocol_numbers() {
         "Esperava erro 'sem conexão', veio: {err}"
     );
 }
+
+/// Apaga no servidor IMAP a mensagem que casa com `subject_token` (simula exclusão no webmail).
+fn imap_delete_by_subject_raw(host: &str, port: u16, user: &str, pass: &str, subject_token: &str) {
+    let mut stream =
+        TcpStream::connect((host, port)).expect("GreenMail IMAP não acessível");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut buf = [0u8; 4096];
+    let _ = stream.read(&mut buf).unwrap();
+
+    let mut cmd = |line: &str| -> String {
+        stream.write_all(line.as_bytes()).unwrap();
+        let mut collected = String::new();
+        loop {
+            let n = stream.read(&mut buf).unwrap();
+            collected.push_str(&String::from_utf8_lossy(&buf[..n]));
+            let tag = line.split_whitespace().next().unwrap_or("");
+            if collected.lines().any(|l| {
+                l.starts_with(&format!("{tag} OK"))
+                    || l.starts_with(&format!("{tag} NO"))
+                    || l.starts_with(&format!("{tag} BAD"))
+            }) {
+                break;
+            }
+        }
+        collected
+    };
+
+    assert!(cmd(&format!("d1 LOGIN \"{user}\" \"{pass}\"\r\n")).contains("d1 OK"));
+    assert!(cmd("d2 SELECT INBOX\r\n").contains("d2 OK"));
+    let search = cmd(&format!("d3 UID SEARCH SUBJECT \"{subject_token}\"\r\n"));
+    let mut uids = Vec::new();
+    for line in search.lines() {
+        if let Some(rest) = line.strip_prefix("* SEARCH") {
+            for tok in rest.split_whitespace() {
+                if let Ok(u) = tok.parse::<u32>() {
+                    uids.push(u);
+                }
+            }
+        }
+    }
+    assert!(!uids.is_empty(), "Nenhum UID encontrado para apagar: {search}");
+    for u in uids {
+        let store = cmd(&format!("d4 UID STORE {u} +FLAGS (\\Deleted)\r\n"));
+        assert!(store.contains("d4 OK"), "STORE Deleted falhou: {store}");
+    }
+    assert!(cmd("d5 EXPUNGE\r\n").contains("d5 OK"));
+    let _ = cmd("d6 LOGOUT\r\n");
+}
+
+#[tokio::test]
+#[ignore = "Requer container Docker GreenMail ativo (docker/docker-compose.test.yml)"]
+async fn greenmail_deleted_message_disappears_without_reusing_protocol_number() {
+    let host = std::env::var("GREENMAIL_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let imap_port: u16 = std::env::var("GREENMAIL_IMAP_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(13143);
+    let smtp_port: u16 = std::env::var("GREENMAIL_SMTP_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(13025);
+
+    let batch = uuid::Uuid::new_v4().to_string();
+    let del_token = format!("DEL-{batch}");
+    let keep_token = format!("KEEP-{batch}");
+    let next_token = format!("NEXT-{batch}");
+
+    smtp_send_raw(
+        &host,
+        smtp_port,
+        "a@cliente.com.br",
+        "diretor@pauta.local",
+        &format!(
+            "From: A <a@cliente.com.br>\r\nTo: diretor@pauta.local\r\nSubject: {del_token}\r\nMessage-ID: <{del_token}@cliente.com.br>\r\nDate: Fri, 11 Dec 2026 12:00:00 -0300\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPrimeira mensagem para excluir no servidor."
+        ),
+    );
+    smtp_send_raw(
+        &host,
+        smtp_port,
+        "b@cliente.com.br",
+        "diretor@pauta.local",
+        &format!(
+            "From: B <b@cliente.com.br>\r\nTo: diretor@pauta.local\r\nSubject: {keep_token}\r\nMessage-ID: <{keep_token}@cliente.com.br>\r\nDate: Fri, 11 Dec 2026 12:05:00 -0300\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSegunda mensagem que fica."
+        ),
+    );
+
+    let dir = tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pauta_del.db")).unwrap();
+    let acc = Account {
+        id: "acc-del-test".into(),
+        display_name: "IMAP Teste".into(),
+        email: "diretor@pauta.local".into(),
+        provider: Provider::Imap,
+        imap_host: host.clone(),
+        imap_port,
+        imap_tls: TlsMode::None,
+        smtp_host: None,
+        smtp_port: None,
+        smtp_tls: None,
+        created_at: Utc::now().to_rfc3339(),
+    };
+    db.insert_account(&acc).unwrap();
+
+    sync_account_readonly(&acc, ImapAuth::Password("senha123".into()), &db)
+        .await
+        .unwrap();
+
+    let before = db
+        .list_messages(&ListMessagesFilter {
+            folder: FolderKind::Inbox,
+            account_id: Some(acc.id.clone()),
+            search: Some(batch.clone()),
+            sort_by: "protocol".into(),
+            sort_dir: "asc".into(),
+        })
+        .unwrap();
+    assert_eq!(before.len(), 2);
+    let del_proto = before.iter().find(|m| m.subject == del_token).unwrap().protocol_number;
+    let max_proto_before = before.iter().map(|m| m.protocol_number).max().unwrap();
+
+    // Apaga a primeira mensagem no servidor (webmail) e sincroniza novamente.
+    imap_delete_by_subject_raw(&host, imap_port, "diretor@pauta.local", "senha123", &del_token);
+    sync_account_readonly(&acc, ImapAuth::Password("senha123".into()), &db)
+        .await
+        .unwrap();
+
+    let after_del = db
+        .list_messages(&ListMessagesFilter {
+            folder: FolderKind::Inbox,
+            account_id: Some(acc.id.clone()),
+            search: Some(batch.clone()),
+            sort_by: "protocol".into(),
+            sort_dir: "asc".into(),
+        })
+        .unwrap();
+    assert_eq!(after_del.len(), 1, "Mensagem apagada no servidor deve sumir da lista");
+    assert_eq!(after_del[0].subject, keep_token);
+
+    // Envia uma 3ª mensagem e confirma que o número de protocolo antigo NUNCA é reutilizado.
+    smtp_send_raw(
+        &host,
+        smtp_port,
+        "c@cliente.com.br",
+        "diretor@pauta.local",
+        &format!(
+            "From: C <c@cliente.com.br>\r\nTo: diretor@pauta.local\r\nSubject: {next_token}\r\nMessage-ID: <{next_token}@cliente.com.br>\r\nDate: Fri, 11 Dec 2026 12:10:00 -0300\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nTerceira mensagem."
+        ),
+    );
+    sync_account_readonly(&acc, ImapAuth::Password("senha123".into()), &db)
+        .await
+        .unwrap();
+
+    let after_next = db
+        .list_messages(&ListMessagesFilter {
+            folder: FolderKind::Inbox,
+            account_id: Some(acc.id.clone()),
+            search: Some(batch.clone()),
+            sort_by: "protocol".into(),
+            sort_dir: "asc".into(),
+        })
+        .unwrap();
+    assert_eq!(after_next.len(), 2);
+    let next_proto = after_next.iter().find(|m| m.subject == next_token).unwrap().protocol_number;
+    assert_ne!(next_proto, del_proto, "Número de protocolo removido jamais pode ser reutilizado");
+    assert_eq!(next_proto, max_proto_before + 1);
+
+    // Confirma que nenhuma mensagem ficou \Seen no servidor.
+    let seen = imap_search_seen_raw(&host, imap_port, "diretor@pauta.local", "senha123");
+    assert!(seen.is_empty(), "Nenhuma mensagem pode ter sido marcada \\Seen: {:?}", seen);
+}

@@ -92,6 +92,7 @@ impl Database {
                 has_remote_images INTEGER NOT NULL DEFAULT 0,
                 is_read_local INTEGER NOT NULL DEFAULT 0,
                 read_at_local TEXT,
+                removed_at_server TEXT,
                 created_at TEXT NOT NULL
             );
 
@@ -123,6 +124,16 @@ impl Database {
             );
             ",
         )?;
+
+        // Migração aditiva segura para bancos SQLite criados antes desta revisão.
+        let has_removed_col: bool = conn
+            .prepare("PRAGMA table_info(messages)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .filter_map(Result::ok)
+            .any(|name| name == "removed_at_server");
+        if !has_removed_col {
+            conn.execute("ALTER TABLE messages ADD COLUMN removed_at_server TEXT", [])?;
+        }
         Ok(())
     }
 }

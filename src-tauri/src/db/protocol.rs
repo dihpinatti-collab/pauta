@@ -67,6 +67,14 @@ impl Database {
             .optional()?;
 
         if let Some((existing_id, existing_protocol)) = existing {
+            // Atualiza mapeamento de pasta/UID/UIDVALIDITY (ex.: mudança de UIDVALIDITY ou restauração)
+            // sem gerar número novo nem alterar o estado local de leitura.
+            tx.execute(
+                "UPDATE messages
+                 SET folder = ?1, uid = ?2, uidvalidity = ?3, removed_at_server = NULL
+                 WHERE id = ?4",
+                params![folder.as_str(), uid as i64, uidvalidity as i64, existing_id],
+            )?;
             tx.commit()?;
             return Ok(UpsertMessageOutcome {
                 message_id: existing_id,

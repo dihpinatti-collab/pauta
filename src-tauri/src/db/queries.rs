@@ -1,4 +1,6 @@
-use chrono::Local;
+use std::collections::HashSet;
+
+use chrono::{Local, Utc};
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::Database;
@@ -162,6 +164,7 @@ impl Database {
              FROM messages m
              JOIN accounts a ON a.id = m.account_id
              WHERE m.folder = ?1
+               AND m.removed_at_server IS NULL
                AND (?2 IS NULL OR m.account_id = ?2)
                AND (
                    ?3 IS NULL
@@ -320,15 +323,93 @@ impl Database {
     pub fn count_inbox_unread(&self) -> PautaResult<(i64, i64)> {
         let conn = self.lock()?;
         let total: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM messages WHERE folder = 'inbox'",
+            "SELECT COUNT(*) FROM messages WHERE folder = 'inbox' AND removed_at_server IS NULL",
             [],
             |r| r.get(0),
         )?;
         let unread: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM messages WHERE folder = 'inbox' AND is_read_local = 0",
+            "SELECT COUNT(*) FROM messages WHERE folder = 'inbox' AND removed_at_server IS NULL AND is_read_local = 0",
             [],
             |r| r.get(0),
         )?;
         Ok((total, unread))
+    }
+
+    /// Marca como `removed_at_server` (sem apagar a linha nem reusar o protocolo)
+    /// todas as mensagens ativas da pasta cujo UID não existe mais no servidor.
+    pub fn mark_missing_uids_removed(
+        &self,
+        account_id: &str,
+        folder: FolderKind,
+        uidvalidity: u32,
+        server_uids: &HashSet<u32>,
+    ) -> PautaResult<usize> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, uid FROM messages
+             WHERE account_id = ?1
+               AND folder = ?2
+               AND uidvalidity = ?3
+               AND removed_at_server IS NULL",
+        )?;
+
+        let local_rows: Vec<(String, u32)> = stmt
+            .query_map(
+                params![account_id, folder.as_str(), uidvalidity as i64],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32)),
+            )?
+            .filter_map(Result::ok)
+            .collect();
+        drop(stmt);
+
+        let now_iso = Utc::now().to_rfc3339();
+        let mut removed = 0usize;
+        for (msg_id, uid) in local_rows {
+            if !server_uids.contains(&uid) {
+                conn.execute(
+                    "UPDATE messages SET removed_at_server = ?1 WHERE id = ?2",
+                    params![now_iso, msg_id],
+                )?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Quando o UIDVALIDITY muda, após remarcar as mensagens conhecidas pelo dedup_key,
+    /// qualquer mensagem da pasta que ficou com UIDVALIDITY antigo é marcada como removida no servidor.
+    pub fn mark_stale_uidvalidity_removed(
+        &self,
+        account_id: &str,
+        folder: FolderKind,
+        current_uidvalidity: u32,
+    ) -> PautaResult<usize> {
+        let conn = self.lock()?;
+        let now_iso = Utc::now().to_rfc3339();
+        let count = conn.execute(
+            "UPDATE messages
+             SET removed_at_server = ?1
+             WHERE account_id = ?2
+               AND folder = ?3
+               AND uidvalidity != ?4
+               AND removed_at_server IS NULL",
+            params![now_iso, account_id, folder.as_str(), current_uidvalidity as i64],
+        )?;
+        Ok(count)
+    }
+
+    /// Marca todas as mensagens ativas da pasta como removidas quando a caixa está vazia no servidor.
+    pub fn mark_all_folder_removed(&self, account_id: &str, folder: FolderKind) -> PautaResult<usize> {
+        let conn = self.lock()?;
+        let now_iso = Utc::now().to_rfc3339();
+        let count = conn.execute(
+            "UPDATE messages
+             SET removed_at_server = ?1
+             WHERE account_id = ?2
+               AND folder = ?3
+               AND removed_at_server IS NULL",
+            params![now_iso, account_id, folder.as_str()],
+        )?;
+        Ok(count)
     }
 }

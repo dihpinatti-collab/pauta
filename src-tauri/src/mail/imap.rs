@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::time::Duration;
 
@@ -347,6 +348,7 @@ where
 
     let uidvalidity = mailbox.uid_validity.unwrap_or(0);
     if mailbox.exists == 0 {
+        let _ = db.mark_all_folder_removed(&account.id, folder_kind)?;
         return Ok(SyncFolderStats {
             folder: folder_kind,
             fetched: 0,
@@ -355,41 +357,35 @@ where
     }
 
     let prev_state = db.get_folder_sync_state(&account.id, folder_kind)?;
-    let last_uid = match prev_state {
-        Some((prev_uv, prev_uid)) if prev_uv == uidvalidity => prev_uid,
-        _ => 0,
+    let (uidvalidity_changed, last_uid) = match prev_state {
+        Some((prev_uv, prev_uid)) if prev_uv == uidvalidity => (false, prev_uid),
+        Some((_prev_uv, _)) => (true, 0),
+        None => (false, 0),
     };
 
-    // Descobre UIDs novos (sem alterar flags).
-    let uids_to_fetch: Vec<u32> = if last_uid > 0 {
-        let query = format!("UID {}:*", last_uid + 1);
-        let uid_set = session
-            .uid_search(query)
-            .await
-            .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
-        let mut list: Vec<u32> = uid_set.into_iter().filter(|&u| u > last_uid).collect();
-        list.sort_unstable();
-        list
+    // Sempre consulta UID SEARCH ALL (somente leitura) para reconciliar remoções/movimentações no servidor.
+    let all_server_uids: HashSet<u32> = session
+        .uid_search("ALL")
+        .await
+        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?
+        .into_iter()
+        .collect();
+
+    let mut uids_to_fetch: Vec<u32> = if !uidvalidity_changed && last_uid > 0 {
+        all_server_uids
+            .iter()
+            .copied()
+            .filter(|&u| u > last_uid)
+            .collect()
     } else {
-        let uid_set = session
-            .uid_search("ALL")
-            .await
-            .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
-        let mut list: Vec<u32> = uid_set.into_iter().collect();
-        list.sort_unstable();
-        if list.len() > INITIAL_FETCH_LIMIT {
-            list = list.split_off(list.len() - INITIAL_FETCH_LIMIT);
+        let mut all: Vec<u32> = all_server_uids.iter().copied().collect();
+        all.sort_unstable();
+        if all.len() > INITIAL_FETCH_LIMIT {
+            all = all.split_off(all.len() - INITIAL_FETCH_LIMIT);
         }
-        list
+        all
     };
-
-    if uids_to_fetch.is_empty() {
-        return Ok(SyncFolderStats {
-            folder: folder_kind,
-            fetched: 0,
-            inserted: 0,
-        });
-    }
+    uids_to_fetch.sort_unstable();
 
     let mut fetched_count = 0usize;
     let mut inserted_count = 0usize;
@@ -440,8 +436,22 @@ where
         }
     }
 
-    if max_uid > last_uid {
-        db.set_folder_sync_state(&account.id, folder_kind, uidvalidity, max_uid)?;
+    // Reconcilia mensagens apagadas/movidas no servidor sem apagar o registro nem reusar protocolo.
+    if uidvalidity_changed {
+        let _ = db.mark_stale_uidvalidity_removed(&account.id, folder_kind, uidvalidity)?;
+    } else {
+        let _ = db.mark_missing_uids_removed(
+            &account.id,
+            folder_kind,
+            uidvalidity,
+            &all_server_uids,
+        )?;
+    }
+
+    let highest_server_uid = all_server_uids.iter().copied().max().unwrap_or(0);
+    let final_last_uid = max_uid.max(highest_server_uid);
+    if final_last_uid > last_uid || uidvalidity_changed {
+        db.set_folder_sync_state(&account.id, folder_kind, uidvalidity, final_last_uid)?;
     }
 
     Ok(SyncFolderStats {
