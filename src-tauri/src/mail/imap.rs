@@ -803,6 +803,34 @@ pub fn choose_move_strategy(has_move: bool, has_uidplus: bool) -> MoveStrategy {
     }
 }
 
+/// Resolve a estratégia efetiva de movimentação respeitando sempre as capacidades anunciadas:
+/// o override pode apenas RESTRINGIR (ex.: forçar `UidPlus` quando o servidor anuncia `UIDPLUS`,
+/// ou forçar `Unsupported`), jamais ampliar capacidades que o servidor não anunciou.
+pub fn resolve_move_strategy(
+    has_move: bool,
+    has_uidplus: bool,
+    override_strategy: Option<MoveStrategy>,
+) -> MoveStrategy {
+    match override_strategy {
+        None => choose_move_strategy(has_move, has_uidplus),
+        Some(MoveStrategy::Move) => {
+            if has_move {
+                MoveStrategy::Move
+            } else {
+                MoveStrategy::Unsupported
+            }
+        }
+        Some(MoveStrategy::UidPlus) => {
+            if has_uidplus {
+                MoveStrategy::UidPlus
+            } else {
+                MoveStrategy::Unsupported
+            }
+        }
+        Some(MoveStrategy::Unsupported) => MoveStrategy::Unsupported,
+    }
+}
+
 /// Move mensagem no servidor para Arquivo ou Lixeira (nunca apaga definitivamente e nunca usa EXPUNGE sem UID).
 pub async fn move_message_on_server(
     account: &Account,
@@ -814,8 +842,10 @@ pub async fn move_message_on_server(
     move_message_on_server_with_override(account, auth, from_folder, target_folder, uid, None).await
 }
 
-/// Variante interna/testável que permite exercitar explicitamente o caminho UIDPLUS
-/// em servidores que também anunciam MOVE (ex.: GreenMail 2.1.3).
+/// Variante interna/testável que permite restringir a estratégia de movimentação
+/// (ex.: exercitar `UIDPLUS` em servidores que também anunciam `MOVE`, como o GreenMail 2.1.3).
+/// Nunca amplia capacidades: se o servidor não anunciou a capacidade pedida, devolve `UNSAFE_MOVE_ERROR`.
+#[doc(hidden)]
 pub async fn move_message_on_server_with_override(
     account: &Account,
     auth: ImapAuth,
@@ -879,9 +909,11 @@ where
         .capabilities()
         .await
         .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
-    let strategy = strategy_override.unwrap_or_else(|| {
-        choose_move_strategy(caps.has_str("MOVE"), caps.has_str("UIDPLUS"))
-    });
+    let strategy = resolve_move_strategy(
+        caps.has_str("MOVE"),
+        caps.has_str("UIDPLUS"),
+        strategy_override,
+    );
 
     if strategy == MoveStrategy::Unsupported {
         return Err(PautaError::Imap(UNSAFE_MOVE_ERROR.into()));
@@ -1004,6 +1036,52 @@ mod tests {
         assert_eq!(choose_move_strategy(true, false), MoveStrategy::Move);
         assert_eq!(choose_move_strategy(false, true), MoveStrategy::UidPlus);
         assert_eq!(choose_move_strategy(false, false), MoveStrategy::Unsupported);
+    }
+
+    #[test]
+    fn override_only_restricts_and_never_widens_move_capabilities() {
+        // Sem override segue a escolha padrão.
+        assert_eq!(resolve_move_strategy(true, true, None), MoveStrategy::Move);
+        assert_eq!(resolve_move_strategy(false, true, None), MoveStrategy::UidPlus);
+        assert_eq!(resolve_move_strategy(false, false, None), MoveStrategy::Unsupported);
+
+        // Restringir para UidPlus funciona só quando UIDPLUS é anunciado.
+        assert_eq!(
+            resolve_move_strategy(true, true, Some(MoveStrategy::UidPlus)),
+            MoveStrategy::UidPlus
+        );
+        assert_eq!(
+            resolve_move_strategy(false, true, Some(MoveStrategy::UidPlus)),
+            MoveStrategy::UidPlus
+        );
+        assert_eq!(
+            resolve_move_strategy(true, false, Some(MoveStrategy::UidPlus)),
+            MoveStrategy::Unsupported
+        );
+        assert_eq!(
+            resolve_move_strategy(false, false, Some(MoveStrategy::UidPlus)),
+            MoveStrategy::Unsupported
+        );
+
+        // Forçar Move funciona só quando MOVE é anunciado.
+        assert_eq!(
+            resolve_move_strategy(true, false, Some(MoveStrategy::Move)),
+            MoveStrategy::Move
+        );
+        assert_eq!(
+            resolve_move_strategy(false, true, Some(MoveStrategy::Move)),
+            MoveStrategy::Unsupported
+        );
+        assert_eq!(
+            resolve_move_strategy(false, false, Some(MoveStrategy::Move)),
+            MoveStrategy::Unsupported
+        );
+
+        // Unsupported sempre recusa.
+        assert_eq!(
+            resolve_move_strategy(true, true, Some(MoveStrategy::Unsupported)),
+            MoveStrategy::Unsupported
+        );
     }
 
     #[test]
