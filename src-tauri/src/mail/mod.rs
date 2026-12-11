@@ -3,6 +3,7 @@ pub mod imap;
 pub mod oauth;
 pub mod parser;
 pub mod sanitize;
+pub mod smtp;
 pub mod sync;
 
 use serde::{Deserialize, Serialize};
@@ -98,6 +99,7 @@ pub enum FolderKind {
     Inbox,
     Sent,
     Archive,
+    Trash,
 }
 
 impl FolderKind {
@@ -106,6 +108,7 @@ impl FolderKind {
             FolderKind::Inbox => "inbox",
             FolderKind::Sent => "sent",
             FolderKind::Archive => "archive",
+            FolderKind::Trash => "trash",
         }
     }
 
@@ -113,6 +116,7 @@ impl FolderKind {
         match s.to_ascii_lowercase().as_str() {
             "sent" => FolderKind::Sent,
             "archive" => FolderKind::Archive,
+            "trash" => FolderKind::Trash,
             _ => FolderKind::Inbox,
         }
     }
@@ -168,6 +172,7 @@ pub struct MessageSummary {
     pub date_ts: i64,
     pub is_read_local: bool,
     pub read_at_local: Option<String>,
+    pub replied_at_local: Option<String>,
     pub attachments_count: i64,
 }
 
@@ -196,5 +201,6 @@ pub struct MessageDetail {
     pub has_remote_images: bool,
     pub is_read_local: bool,
     pub read_at_local: Option<String>,
+    pub replied_at_local: Option<String>,
     pub attachments: Vec<AttachmentMeta>,
 }

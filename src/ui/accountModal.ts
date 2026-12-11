@@ -26,6 +26,9 @@ export function setupAccountModal(onAccountAdded: () => Promise<void>): {
   const srvInput = document.getElementById("srv") as HTMLInputElement;
   const prtInput = document.getElementById("prt") as HTMLInputElement;
   const tlsSelect = document.getElementById("imapTls") as HTMLSelectElement;
+  const smtpSrvInput = document.getElementById("smtpSrv") as HTMLInputElement;
+  const smtpPrtInput = document.getElementById("smtpPrt") as HTMLInputElement;
+  const smtpTlsSelect = document.getElementById("smtpTls") as HTMLSelectElement;
   const formErr = document.getElementById("formErr") as HTMLElement;
 
   let currentProvider: Provider = "hotmail";
@@ -61,6 +64,9 @@ export function setupAccountModal(onAccountAdded: () => Promise<void>): {
 
   tlsSelect.addEventListener("change", () => {
     prtInput.value = tlsSelect.value === "starttls" ? "143" : "993";
+  });
+  smtpTlsSelect.addEventListener("change", () => {
+    smtpPrtInput.value = smtpTlsSelect.value === "tls" ? "465" : "587";
   });
 
   function open(): void {
@@ -119,6 +125,9 @@ export function setupAccountModal(onAccountAdded: () => Promise<void>): {
         const host = srvInput.value.trim();
         const port = Number.parseInt(prtInput.value, 10) || 993;
         const tls = tlsSelect.value as TlsMode;
+        const smtpHost = smtpSrvInput.value.trim() || undefined;
+        const smtpPort = Number.parseInt(smtpPrtInput.value, 10) || 587;
+        const smtpTls = smtpTlsSelect.value as TlsMode;
         const password = imapPass.value;
         if (!host) throw new Error("Informe o servidor IMAP.");
         if (!password) throw new Error("Informe a senha da conta IMAP.");
@@ -130,6 +139,9 @@ export function setupAccountModal(onAccountAdded: () => Promise<void>): {
           imap_host: host,
           imap_port: port,
           imap_tls: tls,
+          smtp_host: smtpHost,
+          smtp_port: smtpPort,
+          smtp_tls: smtpTls,
         });
       }
 

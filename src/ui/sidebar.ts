@@ -85,13 +85,20 @@ export function renderSidebar(callbacks: {
     btn.onclick = () => callbacks.onSelectFolder(f);
   });
 
+  const archBadge = document.getElementById("archCount");
+  if (archBadge) {
+    archBadge.textContent = String(state.counts.archived);
+  }
+
   // Atualiza título da janela no padrão do mockup: "Entrada — todas as contas"
   const titleEl = document.getElementById("winTitle");
   if (titleEl) {
     if (state.folder === "sent") {
-      titleEl.textContent = "Enviados — somente leitura";
+      titleEl.textContent = "Enviados";
     } else if (state.folder === "archive") {
-      titleEl.textContent = "Arquivados — somente leitura";
+      titleEl.textContent = "Arquivados";
+    } else if (state.folder === "trash") {
+      titleEl.textContent = "Lixeira";
     } else if (state.accountFilter) {
       const acc = state.accounts.find((a) => a.id === state.accountFilter);
       titleEl.textContent = `Entrada — ${acc ? acc.display_name || providerLabel(acc.provider) : "conta"}`;

@@ -62,13 +62,26 @@ fn extract_first_sender(addr: Option<&Address<'_>>) -> (String, String) {
 }
 
 fn header_value_to_ids(val: &HeaderValue<'_>) -> Option<String> {
+    let wrap = |s: &str| {
+        if s.starts_with('<') && s.ends_with('>') {
+            s.to_string()
+        } else {
+            format!("<{s}>")
+        }
+    };
     match val {
         HeaderValue::Text(s) => {
-            let t = s.trim();
-            if t.is_empty() {
+            let joined = s
+                .split_whitespace()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(wrap)
+                .collect::<Vec<_>>()
+                .join(" ");
+            if joined.is_empty() {
                 None
             } else {
-                Some(t.to_string())
+                Some(joined)
             }
         }
         HeaderValue::TextList(list) => {
@@ -76,13 +89,7 @@ fn header_value_to_ids(val: &HeaderValue<'_>) -> Option<String> {
                 .iter()
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
-                .map(|s| {
-                    if s.starts_with('<') && s.ends_with('>') {
-                        s.to_string()
-                    } else {
-                        format!("<{s}>")
-                    }
-                })
+                .map(wrap)
                 .collect::<Vec<_>>()
                 .join(" ");
             if joined.is_empty() {

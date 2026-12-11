@@ -92,6 +92,7 @@ impl Database {
                 has_remote_images INTEGER NOT NULL DEFAULT 0,
                 is_read_local INTEGER NOT NULL DEFAULT 0,
                 read_at_local TEXT,
+                replied_at_local TEXT,
                 removed_at_server TEXT,
                 is_partial INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
@@ -123,6 +124,11 @@ impl Database {
                 last_uid INTEGER NOT NULL,
                 PRIMARY KEY (account_id, folder)
             );
+
+            CREATE TABLE IF NOT EXISTS app_preferences (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             ",
         )?;
 
@@ -137,6 +143,9 @@ impl Database {
         }
         if !existing_cols.iter().any(|name| name == "is_partial") {
             conn.execute("ALTER TABLE messages ADD COLUMN is_partial INTEGER NOT NULL DEFAULT 0", [])?;
+        }
+        if !existing_cols.iter().any(|name| name == "replied_at_local") {
+            conn.execute("ALTER TABLE messages ADD COLUMN replied_at_local TEXT", [])?;
         }
         Ok(())
     }

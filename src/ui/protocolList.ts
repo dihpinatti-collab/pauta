@@ -84,6 +84,10 @@ export function renderProtocolList(callbacks: {
     const cleanSubj = isUrgent ? m.subject.replace(/^urgente\s*[—:-]\s*/i, "") : m.subject;
     const previewSuffix = m.preview ? ` — ${escapeHtml(m.preview)}` : "";
 
+    const repliedIcon = m.replied_at_local
+      ? `<svg class="i rep" role="img" aria-label="Respondido ${escapeHtml(m.replied_at_local)}"><title>Respondido ${escapeHtml(m.replied_at_local)}</title><use href="#i-reply"/></svg>`
+      : "";
+
     parts.push(`
       <div
         class="row${m.is_read_local ? "" : " unread"}"
@@ -95,7 +99,7 @@ export function renderProtocolList(callbacks: {
         ${renderAccountMark(m.provider)}
         <span class="from" title="${escapeHtml(m.from_email)}">${escapeHtml(m.from_name)}</span>
         <span class="subj">${isUrgent ? '<span class="flag">Urgente · </span>' : ""}<b>${escapeHtml(cleanSubj)}</b>${previewSuffix}</span>
-        <span class="time" title="${providerLabel(m.provider)}">${escapeHtml(formatTimeHm(m.date_iso))}</span>
+        <span class="time" title="${providerLabel(m.provider)}">${repliedIcon}${escapeHtml(formatTimeHm(m.date_iso))}</span>
       </div>
     `);
   }

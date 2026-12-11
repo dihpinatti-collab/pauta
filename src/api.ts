@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export type Provider = "hotmail" | "gmail" | "imap";
 export type TlsMode = "tls" | "starttls" | "none";
-export type FolderKind = "inbox" | "sent" | "archive";
+export type FolderKind = "inbox" | "sent" | "archive" | "trash";
 export type SortBy = "date" | "protocol" | "sender";
 export type SortDir = "asc" | "desc";
 
@@ -51,6 +51,7 @@ export interface MessageSummary {
   date_ts: number;
   is_read_local: boolean;
   read_at_local: string | null;
+  replied_at_local: string | null;
   attachments_count: number;
 }
 
@@ -78,12 +79,24 @@ export interface MessageDetail {
   has_remote_images: boolean;
   is_read_local: boolean;
   read_at_local: string | null;
+  replied_at_local: string | null;
   attachments: AttachmentMeta[];
 }
 
 export interface InboxCounts {
   total: number;
   unread: number;
+  archived: number;
+}
+
+export interface AppPreferences {
+  mark_read_on_server: boolean;
+}
+
+export interface SendOutcome {
+  account_label: string;
+  account_email: string;
+  replied_at: string | null;
 }
 
 export interface AppInfo {
@@ -100,6 +113,9 @@ export interface AddPasswordAccountPayload {
   imap_host?: string;
   imap_port?: number;
   imap_tls?: TlsMode;
+  smtp_host?: string;
+  smtp_port?: number;
+  smtp_tls?: TlsMode;
 }
 
 export type OpenAttachmentResponse =
@@ -176,6 +192,7 @@ function createPreviewMock() {
       has_remote_images: false,
       is_read_local: true,
       read_at_local: "14:32",
+      replied_at_local: null,
       attachments: [
         { id: "att-418-1", message_id: "m-418", filename: "minuta_v3.pdf", mime_type: "application/pdf", size_bytes: 194560 },
       ],
@@ -204,6 +221,7 @@ function createPreviewMock() {
       has_remote_images: false,
       is_read_local: false,
       read_at_local: null,
+      replied_at_local: null,
       attachments: [],
     },
     {
@@ -230,6 +248,7 @@ function createPreviewMock() {
       has_remote_images: false,
       is_read_local: false,
       read_at_local: null,
+      replied_at_local: null,
       attachments: [],
     },
     {
@@ -256,6 +275,7 @@ function createPreviewMock() {
       has_remote_images: false,
       is_read_local: false,
       read_at_local: null,
+      replied_at_local: null,
       attachments: [],
     },
     {
@@ -282,6 +302,7 @@ function createPreviewMock() {
       has_remote_images: false,
       is_read_local: true,
       read_at_local: "11:25",
+      replied_at_local: "11:42",
       attachments: [],
     },
     {
@@ -308,6 +329,7 @@ function createPreviewMock() {
       has_remote_images: false,
       is_read_local: true,
       read_at_local: "10:12",
+      replied_at_local: null,
       attachments: [
         { id: "att-413-1", message_id: "m-413", filename: "creditos_nov.xlsx", mime_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size_bytes: 86016 },
       ],
@@ -336,6 +358,7 @@ function createPreviewMock() {
       has_remote_images: false,
       is_read_local: true,
       read_at_local: "18:50",
+      replied_at_local: null,
       attachments: [],
     },
     {
@@ -362,6 +385,7 @@ function createPreviewMock() {
       has_remote_images: false,
       is_read_local: true,
       read_at_local: "17:20",
+      replied_at_local: "17:25",
       attachments: [
         { id: "att-410-1", message_id: "m-410", filename: "horas_nov.pdf", mime_type: "application/pdf", size_bytes: 122880 },
       ],
@@ -390,6 +414,7 @@ function createPreviewMock() {
       has_remote_images: false,
       is_read_local: true,
       read_at_local: "15:40",
+      replied_at_local: null,
       attachments: [],
     },
   ];
@@ -455,6 +480,7 @@ function createPreviewMock() {
         date_ts: m.date_ts,
         is_read_local: m.is_read_local,
         read_at_local: m.read_at_local,
+        replied_at_local: m.replied_at_local,
         attachments_count: m.attachments.length,
       }));
     },
@@ -470,7 +496,35 @@ function createPreviewMock() {
     getInboxCounts: async (): Promise<InboxCounts> => ({
       total: details.filter((m) => m.folder === "inbox").length,
       unread: details.filter((m) => m.folder === "inbox" && !m.is_read_local).length,
+      archived: details.filter((m) => m.folder === "archive").length,
     }),
+    getPreferences: async (): Promise<AppPreferences> => ({ mark_read_on_server: false }),
+    setMarkReadOnServer: async (enabled: boolean): Promise<AppPreferences> => ({
+      mark_read_on_server: enabled,
+    }),
+    sendReply: async (input: { message_id: string; to: string; subject: string; body_text: string }): Promise<SendOutcome> => {
+      const m = details.find((x) => x.id === input.message_id);
+      if (!m) throw new Error("Mensagem não encontrada.");
+      const hm = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      m.replied_at_local = hm;
+      return { account_label: m.provider, account_email: m.account_email, replied_at: hm };
+    },
+    sendForward: async (input: { message_id: string; to: string; subject: string; body_text: string }): Promise<SendOutcome> => {
+      const m = details.find((x) => x.id === input.message_id);
+      return { account_label: m?.provider || "IMAP", account_email: m?.account_email || "", replied_at: null };
+    },
+    sendNewEmail: async (input: { account_id: string; to: string; subject: string; body_text: string }): Promise<SendOutcome> => {
+      const a = accounts.find((x) => x.id === input.account_id);
+      return { account_label: a?.display_name || "IMAP", account_email: a?.email || "", replied_at: null };
+    },
+    archiveMessage: async (messageId: string) => {
+      const m = details.find((x) => x.id === messageId);
+      if (m) m.folder = "archive";
+    },
+    deleteMessage: async (messageId: string) => {
+      const m = details.find((x) => x.id === messageId);
+      if (m) m.folder = "trash";
+    },
     openAttachment: async (): Promise<OpenAttachmentResponse> => ({ kind: "opened", path: "preview" }),
     revealAttachmentInFolder: async () => {},
     openExternalLink: async () => {},
@@ -509,6 +563,17 @@ export const api = mockApi ?? {
   getMessage: (messageId: string) =>
     invoke<MessageDetail>("get_message", { messageId }),
   getInboxCounts: () => invoke<InboxCounts>("get_inbox_counts"),
+  getPreferences: () => invoke<AppPreferences>("get_preferences"),
+  setMarkReadOnServer: (enabled: boolean) =>
+    invoke<AppPreferences>("set_mark_read_on_server", { enabled }),
+  sendReply: (input: { message_id: string; to: string; subject: string; body_text: string }) =>
+    invoke<SendOutcome>("send_reply", { input }),
+  sendForward: (input: { message_id: string; to: string; subject: string; body_text: string }) =>
+    invoke<SendOutcome>("send_forward", { input }),
+  sendNewEmail: (input: { account_id: string; to: string; subject: string; body_text: string }) =>
+    invoke<SendOutcome>("send_new_email", { input }),
+  archiveMessage: (messageId: string) => invoke<void>("archive_message", { messageId }),
+  deleteMessage: (messageId: string) => invoke<void>("delete_message", { messageId }),
   openAttachment: (attachmentId: string, confirmed = false) =>
     invoke<OpenAttachmentResponse>("open_attachment", { attachmentId, confirmed }),
   revealAttachmentInFolder: (savedPath: string) =>

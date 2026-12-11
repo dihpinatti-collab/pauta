@@ -2,7 +2,8 @@
 
 O **Pauta** reúne em um único livro de protocolo desktop os e-mails de três contas (Hotmail/Outlook pessoal, Gmail e IMAP corporativo/próprio), mostrando cada mensagem exatamente como chegou — sem IA, sem resumo automático, sem telemetria e sem servidor próprio.
 
-- **Versão atual nesta branch (`fix/v0-revisao`):** `v0` (somente leitura — nenhuma alteração no servidor, com todas as 8 correções da revisão aplicadas).
+- **Versão atual nesta branch (`feat/v1-envio`):** `v1` (`0.2.0` — leitura, resposta, encaminhamento com anexos, novo e-mail, arquivar, excluir em 2 cliques para Lixeira e preferência opcional para marcar lido no servidor).
+- **Branch `fix/v0-revisao`:** preserva a entrega `v0` estritamente somente leitura com todas as 8 correções da revisão (sem código de envio).
 
 ---
 
@@ -86,6 +87,7 @@ Se o Windows 11 local estiver com o Controle de Aplicativos Inteligente (*Smart 
 - **Stack:** Tauri 2 (Rust) + HTML, CSS e TypeScript puros (zero framework de UI).
 - **Crates principais (100% gratuitas e open-source):**
   - `async-imap` (`0.10`, `runtime-tokio`) + `tokio-native-tls` (Windows SChannel nativo)
+  - `lettre` (`0.11`, `tokio1-native-tls`) — envio SMTP (XOAUTH2 para Hotmail, STARTTLS/TLS para Gmail e IMAP) com `In-Reply-To`, `References` e anexos originais no encaminhamento
   - `mail-parser` (`0.9`) — `text/plain` preferido sobre HTML real
   - `ammonia` (`4.0`) — sanitização HTML + bloqueio de imagens remotas por padrão
   - `oauth2` (`4.4`) + loopback `127.0.0.1:<porta>` resiliente a preconnect e `/favicon.ico`
@@ -108,36 +110,37 @@ Se o Windows 11 local estiver com o Controle de Aplicativos Inteligente (*Smart 
 cd src-tauri
 cargo test --lib
 
-# Teste de integração IMAP contra GreenMail local (Docker)
+# Testes de integração v0 + v1 contra GreenMail local (Docker)
 docker compose -f docker/docker-compose.test.yml up -d
 cd src-tauri
 cargo test --test imap_greenmail -- --ignored --test-threads=1
+cargo test --test v1_send_and_actions -- --ignored --test-threads=1
 docker compose -f docker/docker-compose.test.yml down
 ```
 
 ---
 
-## 7. Status Honesto da Entrega v0 (pós-revisão `fix/v0-revisao`)
+## 7. Status Honesto (v0 revisada + v1)
 
-### O que cada item da revisão resolveu
-1. **Tokens Microsoft (DPAPI + cache em memória):** apenas `refresh_token` é persistido, cifrado via DPAPI em `%APPDATA%\Pauta\secrets\<account_id>.bin`; `access_token` vive só em memória com lock por conta (`tokio::sync::Mutex`) e grava rotação de `refresh_token`.
-2. **Anexos seguros + `Zone.Identifier`:** bloqueio de 37 extensões (incluindo dupla extensão e pontos/espaços no fim), confirmação para 7 extensões ativas, higienização de nomes reservados do Windows (`CON`, `NUL`, `COM1` etc.) e gravação de `<arquivo>:Zone.Identifier` (`ZoneId=3`).
-3. **Links externos + CSP + `on_navigation`:** interceptação delegada em `.email-html-body` com detecção de link mascarado, comando Rust restrito a `http`/`https`/`mailto`, `on_navigation` travado à origem do app e `http:` removido de `img-src`.
-4. **Interface fiel ao mockup aprovado + `window-vibrancy`:** `mockup/index.html`, `DESIGN.md`, `PRODUCT.md` e `.impeccable/design.json` oficiais incorporados; layout, tokens, carimbo com animação apenas na primeira abertura, marcas por forma (quadrado, anel, losango vazado) e Mica/Acrylic com fallback `--chrome-solid`. Comparado em 1440×900 contra o mockup — únicas diferenças são as previstas na v0 (botão `Sincronizar`, ações v1 desativadas com dica `"Disponível na v1"`, aba `Agente · Ctrl+J` desativada com `"Em breve"`, tamanho dos anexos no chip e ausência do rótulo `"Mockup · dados de exemplo"`).
-5. **Remoções/movimentações no servidor:** reconciliação por `UID SEARCH ALL` marcando `removed_at_server` sem apagar a linha nem reusar protocolo; remapeamento por `dedup_key` em mudança de `UIDVALIDITY`.
-6. **Remoção de "Sem TLS":** opção removida de `index.html` e recusada no backend em release (salvo `PAUTA_ALLOW_INSECURE_IMAP=1` para testes).
-7. **Loopback OAuth resiliente:** laço de aceitação responde `404` a `/favicon.ico`, ignora preconnect vazio e usa `http://127.0.0.1:<porta>`.
-8. **Carga preguiçosa > 5 MB:** consulta prévia de `RFC822.SIZE` e `BODYSTRUCTURE`, download parcial inicial e hidratação sob demanda sempre com `BODY.PEEK`.
+### Recursos entregues na v1 (`feat/v1-envio`)
+- **Responder:** abre diálogo com `De` fixo na conta de origem, `Para`, `Assunto "Re: …"`, corpo vazio, botão `Enviar` desativado com corpo vazio e aviso explícito. Nenhum atalho (nem `Ctrl+Enter`), nem envio agendado ou automático dispara envio — **apenas o clique em Enviar**. Envia com `In-Reply-To`, `References` e citação abaixo do texto; marca ícone verde de respondido e exibe toast somente após confirmação SMTP (em erro, rascunho permanece aberto com mensagem em português).
+- **Cópia única em Enviados:** Hotmail e Gmail gravam sozinhos pelo SMTP (sem `APPEND` duplicado); IMAP genérico consulta `HEADER Message-ID` antes de fazer `APPEND` em `Sent`.
+- **Encaminhar:** envia pela conta de origem levando os anexos originais (hidratando mensagens > 5 MB sob demanda).
+- **Novo e-mail:** escolha da conta de origem no diálogo.
+- **Arquivar e Excluir:** Arquivar (`Arquivar` ou `e`) move para `Archive` no servidor; Excluir (botão isolado) exige 2º clique armado por 3 segundos e move para `Trash` (nunca apaga definitivamente).
+- **Preferências (`Arquivo → Preferências…`):** opção **"Marcar e-mails como lidos no servidor ao abrir"** desligada por padrão.
 
 ### O que foi testado em Docker (Linux `pauta-rust-test` + GreenMail)
 - `npm run build` (`tsc && vite build`): **OK** (0 erros).
-- **26/26 testes unitários Rust:** protocolo sequencial/persistente, extração de prévia sem saudação, preferência `text/plain` vs HTML-only, `ammonia` + bloqueio de imagens remotas, cabeçalhos de resposta, JSON do `refresh_token` sem `access_token`, expiração do `TokenCache`, classificação/higienização de anexos, validação de links externos e `on_navigation`, recusa de IMAP sem TLS em release e loopback OAuth com preconnect + `/favicon.ico`.
-- **2/2 testes de integração no GreenMail:** sincronização mista das 3 contas com `SEARCH SEEN` vazio (nada alterado no servidor), persistência de protocolo ao reabrir SQLite, modo offline, e exclusão no servidor sumindo da lista sem reusar número de protocolo.
+- **28/28 testes unitários Rust:** protocolo, prévia, sanitização HTML, cabeçalhos de resposta/encaminhamento, `lettre` MIME + anexos + recusa de corpo vazio, DPAPI payload sem `access_token`, `TokenCache`, classificação/higienização de anexos, links externos/`on_navigation`, recusa de IMAP sem TLS em release e loopback OAuth resiliente.
+- **2/2 testes GreenMail v0 (`imap_greenmail`):** mistura das 3 contas, `SEARCH SEEN` vazio, persistência de protocolo, offline e reconciliação de exclusões sem reusar protocolo.
+- **1/1 teste GreenMail v1 (`v1_send_and_actions`):** resposta com `In-Reply-To`/`References` corretos na caixa do destinatário, cópia única em `Sent` (sem duplicata), encaminhamento com anexo original, mover para `Archive` e `Trash` no servidor, e preferência `mark_read_on_server` desligada por padrão.
 
 ### O que só o workflow do Windows (`windows-latest`) testa
 - `secrets::tests::dpapi_roundtrip_handles_4000_char_token` (`#[cfg(windows)]`).
 - `attachments::tests::writes_ntfs_zone_identifier_mark_of_the_web` (`#[cfg(windows)]`).
-- Compilação desktop completa com `tauri` + `window-vibrancy` (Mica/Acrylic) e empacotamento dos instaladores `.msi` e `.exe`.
+- Compilação desktop completa (`tauri` + `window-vibrancy` Mica/Acrylic) e empacotamento `.msi` / `.exe`.
 
 ### O que continua sem teste com conta real
-- Login ao vivo no Hotmail pessoal (requer seu `microsoft_client_id` no Entra ID) e no Gmail (requer senha de app de conta de teste), respeitando a regra de nunca tocar nas contas reais do diretor sem autorização.
+- Envio/leitura ao vivo em Hotmail pessoal (OAuth2 Entra ID + `smtp-mail.outlook.com:587`) e Gmail (`smtp.gmail.com:587` com senha de app), aguardando suas contas de teste e `microsoft_client_id`.
+

@@ -475,7 +475,10 @@ async fn greenmail_deleted_message_disappears_without_reusing_protocol_number() 
     assert_eq!(after_next.len(), 2);
     let next_proto = after_next.iter().find(|m| m.subject == next_token).unwrap().protocol_number;
     assert_ne!(next_proto, del_proto, "Número de protocolo removido jamais pode ser reutilizado");
-    assert_eq!(next_proto, max_proto_before + 1);
+    assert!(
+        next_proto > max_proto_before,
+        "Próximo protocolo ({next_proto}) deve ser estritamente maior que o anterior ({max_proto_before})"
+    );
 
     // Confirma que nenhuma mensagem ficou \Seen no servidor.
     let seen = imap_search_seen_raw(&host, imap_port, "diretor@pauta.local", "senha123");

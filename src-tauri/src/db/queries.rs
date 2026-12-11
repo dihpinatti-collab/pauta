@@ -159,7 +159,7 @@ impl Database {
             "SELECT
                 m.id, m.protocol_number, m.account_id, a.email, a.provider, m.folder,
                 m.from_name, m.from_email, m.subject, m.preview, m.date_iso, m.date_ts,
-                m.is_read_local, m.read_at_local,
+                m.is_read_local, m.read_at_local, m.replied_at_local,
                 (SELECT COUNT(*) FROM attachments att WHERE att.message_id = m.id) AS att_count
              FROM messages m
              JOIN accounts a ON a.id = m.account_id
@@ -200,7 +200,8 @@ impl Database {
                     date_ts: row.get(11)?,
                     is_read_local: row.get::<_, i64>(12)? != 0,
                     read_at_local: row.get(13)?,
-                    attachments_count: row.get(14)?,
+                    replied_at_local: row.get(14)?,
+                    attachments_count: row.get(15)?,
                 })
             },
         )?;
@@ -242,7 +243,7 @@ impl Database {
                 m.message_id_header, m.in_reply_to, m.references_header,
                 m.subject, m.preview, m.date_iso, m.date_ts,
                 m.body_text, m.body_html_blocked, m.body_html_images, m.has_remote_images,
-                m.is_read_local, m.read_at_local
+                m.is_read_local, m.read_at_local, m.replied_at_local
              FROM messages m
              JOIN accounts a ON a.id = m.account_id
              WHERE m.id = ?1",
@@ -274,6 +275,7 @@ impl Database {
                     has_remote_images: row.get::<_, i64>(20)? != 0,
                     is_read_local: row.get::<_, i64>(21)? != 0,
                     read_at_local: row.get(22)?,
+                    replied_at_local: row.get(23)?,
                     attachments: Vec::new(),
                 })
             },
@@ -466,6 +468,103 @@ impl Database {
             )?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    pub fn count_archive_messages(&self) -> PautaResult<i64> {
+        let conn = self.lock()?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE folder = 'archive' AND removed_at_server IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(count)
+    }
+
+    pub fn list_message_attachments_with_bytes(
+        &self,
+        message_id: &str,
+    ) -> PautaResult<Vec<crate::mail::smtp::OutgoingAttachment>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT filename, mime_type, content FROM attachments WHERE message_id = ?1 ORDER BY filename ASC",
+        )?;
+        let rows = stmt.query_map(params![message_id], |r| {
+            Ok(crate::mail::smtp::OutgoingAttachment {
+                filename: r.get(0)?,
+                mime_type: r.get(1)?,
+                content: r.get(2)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn mark_message_replied_local(&self, message_id: &str) -> PautaResult<String> {
+        let stamp = Local::now().format("%H:%M").to_string();
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE messages SET replied_at_local = ?1 WHERE id = ?2",
+            params![stamp, message_id],
+        )?;
+        Ok(stamp)
+    }
+
+    pub fn move_message_folder_local(&self, message_id: &str, target: FolderKind) -> PautaResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE messages SET folder = ?1 WHERE id = ?2",
+            params![target.as_str(), message_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_message_server_loc(
+        &self,
+        message_id: &str,
+    ) -> PautaResult<Option<(String, FolderKind, u32, bool)>> {
+        let conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT account_id, folder, uid, is_read_local FROM messages WHERE id = ?1",
+                params![message_id],
+                |r| {
+                    let f: String = r.get(1)?;
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        FolderKind::from_str(&f),
+                        r.get::<_, i64>(2)? as u32,
+                        r.get::<_, i64>(3)? != 0,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Preferência v1: marcar como lido no servidor (desligada por padrão).
+    pub fn get_mark_read_on_server(&self) -> PautaResult<bool> {
+        let conn = self.lock()?;
+        let val: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_preferences WHERE key = 'mark_read_on_server'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(val.as_deref() == Some("true"))
+    }
+
+    pub fn set_mark_read_on_server(&self, enabled: bool) -> PautaResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO app_preferences (key, value) VALUES ('mark_read_on_server', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![if enabled { "true" } else { "false" }],
+        )?;
         Ok(())
     }
 

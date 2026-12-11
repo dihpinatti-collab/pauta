@@ -14,8 +14,15 @@ use crate::links::validate_external_url;
 use crate::db::queries::ListMessagesFilter;
 use crate::db::Database;
 use crate::error::{PautaError, PautaResult};
-use crate::mail::imap::{fetch_full_message_readonly, test_imap_readonly, ImapAuth};
+use crate::mail::headers::{
+    build_forward_subject, build_reply_headers, format_forward_body, format_reply_body,
+};
+use crate::mail::imap::{
+    append_sent_if_missing, fetch_full_message_readonly, mark_seen_on_server,
+    move_message_on_server, test_imap_readonly, ImapAuth,
+};
 use crate::mail::oauth::{authorize_microsoft_pkce, get_or_refresh_microsoft_access_token};
+use crate::mail::smtp::{send_via_smtp, OutgoingEmail, SmtpAuth};
 use crate::mail::sync::{snapshot_statuses, sync_all_accounts, sync_one_account, StatusMap};
 use crate::mail::{Account, AccountSyncStatus, FolderKind, MessageDetail, MessageSummary, Provider, TlsMode};
 use crate::secrets::{self, TokenCache};
@@ -53,6 +60,43 @@ pub struct ListMessagesInput {
 pub struct InboxCounts {
     pub total: i64,
     pub unread: i64,
+    pub archived: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AppPreferences {
+    pub mark_read_on_server: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SendReplyInput {
+    pub message_id: String,
+    pub to: String,
+    pub subject: String,
+    pub body_text: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SendForwardInput {
+    pub message_id: String,
+    pub to: String,
+    pub subject: String,
+    pub body_text: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SendNewEmailInput {
+    pub account_id: String,
+    pub to: String,
+    pub subject: String,
+    pub body_text: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SendOutcome {
+    pub account_label: String,
+    pub account_email: String,
+    pub replied_at: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -76,7 +120,7 @@ pub fn get_app_info() -> PautaResult<AppInfo> {
     let dir = data_dir()?;
     let cfg = load_config();
     Ok(AppInfo {
-        version: "0.1.0 (v0 — somente leitura)".into(),
+        version: "0.2.0 (v1 — leitura, resposta e envio)".into(),
         data_dir: dir.to_string_lossy().to_string(),
         microsoft_configured: cfg.microsoft_client_id.is_some(),
     })
@@ -326,26 +370,12 @@ pub async fn get_message(
     state: State<'_, AppState>,
     message_id: String,
 ) -> PautaResult<MessageDetail> {
-    // Se a mensagem > 5 MB foi baixada parcialmente, tenta hidratar sob demanda via EXAMINE + BODY.PEEK[].
-    // Se estiver offline, exibe o conteúdo parcial já em cache sem travar.
+    let server_loc = state.db.get_message_server_loc(&message_id)?;
+    let was_unread = server_loc.as_ref().map(|(_, _, _, read)| !*read).unwrap_or(false);
+
     if let Some((account_id, folder, uid, true)) = state.db.get_message_partial_meta(&message_id)? {
         if let Ok(Some(account)) = state.db.get_account(&account_id) {
-            let auth_opt = match account.provider {
-                Provider::Hotmail => {
-                    if let Some(cid) = load_config().microsoft_client_id {
-                        get_or_refresh_microsoft_access_token(&account.id, &cid, &state.token_cache)
-                            .await
-                            .ok()
-                            .map(|access_token| ImapAuth::XOAuth2 { access_token })
-                    } else {
-                        None
-                    }
-                }
-                Provider::Gmail | Provider::Imap => {
-                    secrets::get_password(&account.id).ok().map(ImapAuth::Password)
-                }
-            };
-            if let Some(auth) = auth_opt {
+            if let Ok(auth) = resolve_imap_auth(&account, &state.token_cache).await {
                 if let Ok(full_parsed) = fetch_full_message_readonly(&account, auth, folder, uid).await {
                     let _ = state.db.hydrate_partial_message(&message_id, &full_parsed);
                 }
@@ -353,13 +383,313 @@ pub async fn get_message(
         }
     }
 
-    state.db.get_message_and_mark_read_local(&message_id)
+    let detail = state.db.get_message_and_mark_read_local(&message_id)?;
+
+    // Na v1, só marca como lido no servidor se o diretor ativou a opção em Preferências (desligada por padrão).
+    if was_unread && state.db.get_mark_read_on_server()? {
+        if let Some((account_id, folder, uid, _)) = server_loc {
+            if let Ok(Some(account)) = state.db.get_account(&account_id) {
+                let token_cache = Arc::clone(&state.token_cache);
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(auth) = resolve_imap_auth(&account, &token_cache).await {
+                        let _ = mark_seen_on_server(&account, auth, folder, uid).await;
+                    }
+                });
+            }
+        }
+    }
+
+    Ok(detail)
 }
 
 #[tauri::command]
 pub fn get_inbox_counts(state: State<'_, AppState>) -> PautaResult<InboxCounts> {
     let (total, unread) = state.db.count_inbox_unread()?;
-    Ok(InboxCounts { total, unread })
+    let archived = state.db.count_archive_messages()?;
+    Ok(InboxCounts {
+        total,
+        unread,
+        archived,
+    })
+}
+
+#[tauri::command]
+pub fn get_preferences(state: State<'_, AppState>) -> PautaResult<AppPreferences> {
+    Ok(AppPreferences {
+        mark_read_on_server: state.db.get_mark_read_on_server()?,
+    })
+}
+
+#[tauri::command]
+pub fn set_mark_read_on_server(state: State<'_, AppState>, enabled: bool) -> PautaResult<AppPreferences> {
+    state.db.set_mark_read_on_server(enabled)?;
+    Ok(AppPreferences {
+        mark_read_on_server: enabled,
+    })
+}
+
+async fn resolve_imap_auth(account: &Account, token_cache: &TokenCache) -> PautaResult<ImapAuth> {
+    match account.provider {
+        Provider::Hotmail => {
+            let client_id = load_config().microsoft_client_id.ok_or_else(|| {
+                PautaError::Config("ID do cliente Microsoft Entra não configurado.".into())
+            })?;
+            let access_token =
+                get_or_refresh_microsoft_access_token(&account.id, &client_id, token_cache).await?;
+            Ok(ImapAuth::XOAuth2 { access_token })
+        }
+        Provider::Gmail | Provider::Imap => {
+            let pass = secrets::get_password(&account.id)?;
+            Ok(ImapAuth::Password(pass))
+        }
+    }
+}
+
+async fn resolve_smtp_auth(account: &Account, token_cache: &TokenCache) -> PautaResult<SmtpAuth> {
+    match account.provider {
+        Provider::Hotmail => {
+            let client_id = load_config().microsoft_client_id.ok_or_else(|| {
+                PautaError::Config("ID do cliente Microsoft Entra não configurado.".into())
+            })?;
+            let access_token =
+                get_or_refresh_microsoft_access_token(&account.id, &client_id, token_cache).await?;
+            Ok(SmtpAuth::XOAuth2 { access_token })
+        }
+        Provider::Gmail | Provider::Imap => {
+            let pass = secrets::get_password(&account.id)?;
+            Ok(SmtpAuth::Password(pass))
+        }
+    }
+}
+
+fn parse_recipient_list(raw: &str) -> PautaResult<Vec<String>> {
+    let list: Vec<String> = raw
+        .split([',', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if list.is_empty() {
+        return Err(PautaError::Config("Informe ao menos um destinatário em Para.".into()));
+    }
+    Ok(list)
+}
+
+#[tauri::command]
+pub async fn send_reply(
+    state: State<'_, AppState>,
+    input: SendReplyInput,
+) -> PautaResult<SendOutcome> {
+    if input.body_text.trim().is_empty() {
+        return Err(PautaError::Config(
+            "Escreva sua resposta antes de clicar em Enviar.".into(),
+        ));
+    }
+
+    let orig = state.db.get_message_and_mark_read_local(&input.message_id)?;
+    let account = state
+        .db
+        .get_account(&orig.account_id)?
+        .ok_or_else(|| PautaError::NotFound("Conta de origem não encontrada.".into()))?;
+
+    let reply_headers = build_reply_headers(
+        &orig.subject,
+        orig.message_id_header.as_deref(),
+        orig.references_header.as_deref(),
+    );
+    let subject = if input.subject.trim().is_empty() {
+        reply_headers.subject
+    } else {
+        input.subject.trim().to_string()
+    };
+
+    let orig_body = orig.body_text.as_deref().unwrap_or(&orig.preview);
+    let orig_from = if orig.from_email.is_empty() {
+        orig.from_name.clone()
+    } else {
+        format!("{} <{}>", orig.from_name, orig.from_email)
+    };
+    let full_body = format_reply_body(&input.body_text, &orig.date_iso, &orig_from, orig_body);
+
+    let outgoing = OutgoingEmail {
+        from_name: account.display_name.clone(),
+        from_email: account.email.clone(),
+        to_addrs: parse_recipient_list(&input.to)?,
+        subject,
+        body_text: full_body,
+        in_reply_to: reply_headers.in_reply_to,
+        references: reply_headers.references,
+        attachments: Vec::new(),
+    };
+
+    let smtp_auth = resolve_smtp_auth(&account, &state.token_cache).await?;
+    let built = send_via_smtp(&account, smtp_auth, &outgoing).await?;
+
+    if let Ok(imap_auth) = resolve_imap_auth(&account, &state.token_cache).await {
+        let _ = append_sent_if_missing(&account, imap_auth, &built.message_id, &built.raw_rfc822).await;
+    }
+
+    let replied_at = state.db.mark_message_replied_local(&input.message_id)?;
+
+    Ok(SendOutcome {
+        account_label: account.provider.short_label().to_string(),
+        account_email: account.email,
+        replied_at: Some(replied_at),
+    })
+}
+
+#[tauri::command]
+pub async fn send_forward(
+    state: State<'_, AppState>,
+    input: SendForwardInput,
+) -> PautaResult<SendOutcome> {
+    if input.body_text.trim().is_empty() {
+        return Err(PautaError::Config(
+            "Escreva uma mensagem antes de clicar em Enviar.".into(),
+        ));
+    }
+
+    if let Some((account_id, folder, uid, true)) = state.db.get_message_partial_meta(&input.message_id)? {
+        if let Ok(Some(acc)) = state.db.get_account(&account_id) {
+            if let Ok(auth) = resolve_imap_auth(&acc, &state.token_cache).await {
+                if let Ok(full_parsed) = fetch_full_message_readonly(&acc, auth, folder, uid).await {
+                    let _ = state.db.hydrate_partial_message(&input.message_id, &full_parsed);
+                }
+            }
+        }
+    }
+
+    let orig = state.db.get_message_and_mark_read_local(&input.message_id)?;
+    let account = state
+        .db
+        .get_account(&orig.account_id)?
+        .ok_or_else(|| PautaError::NotFound("Conta de origem não encontrada.".into()))?;
+
+    let attachments = state.db.list_message_attachments_with_bytes(&input.message_id)?;
+    let subject = if input.subject.trim().is_empty() {
+        build_forward_subject(&orig.subject)
+    } else {
+        input.subject.trim().to_string()
+    };
+
+    let orig_body = orig.body_text.as_deref().unwrap_or(&orig.preview);
+    let orig_from = if orig.from_email.is_empty() {
+        orig.from_name.clone()
+    } else {
+        format!("{} <{}>", orig.from_name, orig.from_email)
+    };
+    let full_body = format_forward_body(
+        &input.body_text,
+        &orig_from,
+        &orig.date_iso,
+        &orig.subject,
+        &orig.to_addrs,
+        orig_body,
+    );
+
+    let outgoing = OutgoingEmail {
+        from_name: account.display_name.clone(),
+        from_email: account.email.clone(),
+        to_addrs: parse_recipient_list(&input.to)?,
+        subject,
+        body_text: full_body,
+        in_reply_to: None,
+        references: None,
+        attachments,
+    };
+
+    let smtp_auth = resolve_smtp_auth(&account, &state.token_cache).await?;
+    let built = send_via_smtp(&account, smtp_auth, &outgoing).await?;
+
+    if let Ok(imap_auth) = resolve_imap_auth(&account, &state.token_cache).await {
+        let _ = append_sent_if_missing(&account, imap_auth, &built.message_id, &built.raw_rfc822).await;
+    }
+
+    Ok(SendOutcome {
+        account_label: account.provider.short_label().to_string(),
+        account_email: account.email,
+        replied_at: None,
+    })
+}
+
+#[tauri::command]
+pub async fn send_new_email(
+    state: State<'_, AppState>,
+    input: SendNewEmailInput,
+) -> PautaResult<SendOutcome> {
+    if input.body_text.trim().is_empty() {
+        return Err(PautaError::Config(
+            "Escreva o corpo do e-mail antes de clicar em Enviar.".into(),
+        ));
+    }
+
+    let account = state
+        .db
+        .get_account(&input.account_id)?
+        .ok_or_else(|| PautaError::NotFound("Conta selecionada não encontrada.".into()))?;
+
+    let outgoing = OutgoingEmail {
+        from_name: account.display_name.clone(),
+        from_email: account.email.clone(),
+        to_addrs: parse_recipient_list(&input.to)?,
+        subject: input.subject.trim().to_string(),
+        body_text: input.body_text,
+        in_reply_to: None,
+        references: None,
+        attachments: Vec::new(),
+    };
+
+    let smtp_auth = resolve_smtp_auth(&account, &state.token_cache).await?;
+    let built = send_via_smtp(&account, smtp_auth, &outgoing).await?;
+
+    if let Ok(imap_auth) = resolve_imap_auth(&account, &state.token_cache).await {
+        let _ = append_sent_if_missing(&account, imap_auth, &built.message_id, &built.raw_rfc822).await;
+    }
+
+    Ok(SendOutcome {
+        account_label: account.provider.short_label().to_string(),
+        account_email: account.email,
+        replied_at: None,
+    })
+}
+
+#[tauri::command]
+pub async fn archive_message(state: State<'_, AppState>, message_id: String) -> PautaResult<()> {
+    let (account_id, folder, uid, _) = state
+        .db
+        .get_message_server_loc(&message_id)?
+        .ok_or_else(|| PautaError::NotFound("Mensagem não encontrada.".into()))?;
+    let account = state
+        .db
+        .get_account(&account_id)?
+        .ok_or_else(|| PautaError::NotFound("Conta da mensagem não encontrada.".into()))?;
+
+    let imap_auth = resolve_imap_auth(&account, &state.token_cache).await?;
+    move_message_on_server(&account, imap_auth, folder, FolderKind::Archive, uid).await?;
+    state
+        .db
+        .move_message_folder_local(&message_id, FolderKind::Archive)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_message(state: State<'_, AppState>, message_id: String) -> PautaResult<()> {
+    let (account_id, folder, uid, _) = state
+        .db
+        .get_message_server_loc(&message_id)?
+        .ok_or_else(|| PautaError::NotFound("Mensagem não encontrada.".into()))?;
+    let account = state
+        .db
+        .get_account(&account_id)?
+        .ok_or_else(|| PautaError::NotFound("Conta da mensagem não encontrada.".into()))?;
+
+    // Nunca apaga definitivamente: move sempre para a Lixeira do servidor.
+    let imap_auth = resolve_imap_auth(&account, &state.token_cache).await?;
+    move_message_on_server(&account, imap_auth, folder, FolderKind::Trash, uid).await?;
+    state
+        .db
+        .move_message_folder_local(&message_id, FolderKind::Trash)?;
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]

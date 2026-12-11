@@ -93,6 +93,41 @@ pub fn format_reply_body(reply_text: &str, original_date: &str, original_from: &
     )
 }
 
+/// Garante prefixo único "Fwd: " sem duplicar "Fwd: Fwd:" ou "ENC: ".
+pub fn build_forward_subject(original_subject: &str) -> String {
+    let trimmed = original_subject.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("fwd:") || lower.starts_with("enc:") {
+        let rest = trimmed[4..].trim();
+        return format!("Fwd: {rest}");
+    }
+    if trimmed.is_empty() {
+        "Fwd:".to_string()
+    } else {
+        format!("Fwd: {trimmed}")
+    }
+}
+
+/// Formata corpo de encaminhamento preservando a mensagem original abaixo da nota.
+pub fn format_forward_body(
+    note_text: &str,
+    original_from: &str,
+    original_date: &str,
+    original_subject: &str,
+    original_to: &str,
+    original_body: &str,
+) -> String {
+    format!(
+        "{}\n\n---------- Mensagem encaminhada ----------\nDe: {}\nData: {}\nAssunto: {}\nPara: {}\n\n{}",
+        note_text.trim_end(),
+        original_from,
+        original_date,
+        original_subject,
+        original_to,
+        original_body
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

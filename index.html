@@ -35,8 +35,11 @@
   <div class="menu-wrap">
     <button class="m" role="menuitem" type="button" data-menu="arquivo">Arquivo</button>
     <div class="menu-pop" data-dropdown="arquivo" hidden>
+      <button type="button" data-action="new-email">Novo e-mail…</button>
       <button type="button" data-action="add-account">Adicionar conta…</button>
       <button type="button" data-action="sync-now">Sincronizar agora</button>
+      <hr />
+      <button type="button" data-action="open-prefs">Preferências…</button>
       <hr />
       <button type="button" data-action="quit">Sair</button>
     </div>
@@ -94,12 +97,13 @@
 
     <div class="toolbar" role="toolbar" aria-label="Ações do e-mail">
       <button class="btn back" id="back" type="button"><svg class="i"><use href="#i-back"/></svg>Lista</button>
-      <button class="btn primary" id="reply" type="button" disabled title="Disponível na v1"><svg class="i"><use href="#i-reply"/></svg>Responder</button>
-      <button class="btn hide-s" id="fwd" type="button" disabled title="Disponível na v1"><svg class="i"><use href="#i-fwd"/></svg>Encaminhar</button>
-      <button class="btn" id="archive" type="button" disabled title="Disponível na v1"><svg class="i"><use href="#i-archive"/></svg><span class="hide-s">Arquivar</span></button>
-      <button class="btn" id="syncBtn" type="button" title="Sincronizar contas (somente leitura)"><svg class="i"><use href="#i-sync"/></svg><span class="hide-s" id="syncLabel">Sincronizar</span></button>
+      <button class="btn primary" id="reply" type="button" disabled><svg class="i"><use href="#i-reply"/></svg>Responder</button>
+      <button class="btn hide-s" id="fwd" type="button" disabled><svg class="i"><use href="#i-fwd"/></svg>Encaminhar</button>
+      <button class="btn" id="archive" type="button" disabled title="Arquivar (E)"><svg class="i"><use href="#i-archive"/></svg><span class="hide-s">Arquivar</span></button>
+      <button class="btn hide-s" id="newEmail" type="button" title="Novo e-mail"><svg class="i"><use href="#i-plus"/></svg>Novo</button>
+      <button class="btn" id="syncBtn" type="button" title="Sincronizar contas"><svg class="i"><use href="#i-sync"/></svg><span class="hide-s" id="syncLabel">Sincronizar</span></button>
       <span class="sep hide-s" aria-hidden="true"></span>
-      <button class="btn danger hide-s" id="del" type="button" disabled title="Disponível na v1"><svg class="i"><use href="#i-trash"/></svg><span id="delLabel">Excluir</span></button>
+      <button class="btn danger hide-s" id="del" type="button" disabled title="Clique duas vezes para mover para a Lixeira"><svg class="i"><use href="#i-trash"/></svg><span id="delLabel">Excluir</span></button>
       <label class="search">
         <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
         <input id="q" type="search" size="1" placeholder="Buscar nas contas" aria-label="Buscar e-mails" autocomplete="off" />
@@ -124,10 +128,11 @@
             <button type="button" data-folder="archive">
               <svg class="i"><use href="#i-box"/></svg>
               <span class="label">Arquivados</span>
+              <span class="count" id="archCount">0</span>
             </button>
           </li>
           <li>
-            <button type="button" disabled title="Disponível na v1">
+            <button type="button" data-folder="trash">
               <svg class="i"><use href="#i-trash"/></svg>
               <span class="label">Lixeira</span>
             </button>
@@ -260,6 +265,21 @@
             <option value="starttls">STARTTLS (143)</option>
           </select>
         </div>
+        <div class="field">
+          <label for="smtpSrv">SMTP envio</label>
+          <input id="smtpSrv" placeholder="smtp.dominio.com.br" />
+        </div>
+        <div class="field">
+          <label for="smtpPrt">Porta SMTP</label>
+          <input id="smtpPrt" class="num" value="587" />
+        </div>
+        <div class="field">
+          <label for="smtpTls">TLS SMTP</label>
+          <select id="smtpTls">
+            <option value="starttls" selected>STARTTLS (587)</option>
+            <option value="tls">TLS (465)</option>
+          </select>
+        </div>
       </div>
 
       <div class="form-err" id="formErr" hidden></div>
@@ -272,6 +292,69 @@
   </form>
 </dialog>
 
+<!-- Diálogo v1: Responder / Encaminhar / Novo e-mail (sem nenhum envio por atalho ou submit implícito) -->
+<dialog id="compose" aria-labelledby="cTitle">
+  <div class="titlebar">
+    <button class="close" id="cClose" type="button" aria-label="Fechar"></button>
+    <h1 id="cTitle">Responder</h1>
+  </div>
+  <div>
+    <div class="dbody">
+      <div class="field" id="cFromFixedRow">
+        <span>De</span>
+        <span id="cFrom" style="color:var(--ink-2)"></span>
+      </div>
+      <div class="field" id="cFromSelectRow" hidden>
+        <label for="cFromSelect">De</label>
+        <select id="cFromSelect"></select>
+      </div>
+      <div class="field">
+        <label for="cTo">Para</label>
+        <input id="cTo" type="text" autocomplete="off" placeholder="destinatario@dominio.com.br" />
+      </div>
+      <div class="field">
+        <label for="cSubj">Assunto</label>
+        <input id="cSubj" type="text" autocomplete="off" />
+      </div>
+      <div id="cAttInfo" class="note-box" hidden></div>
+      <textarea
+        id="cBody"
+        aria-label="Mensagem"
+        rows="8"
+        style="width:100%;margin-top:8px;padding:8px;border:1px solid var(--chrome-edge);border-radius:6px;box-shadow:inset 0 1px 2px rgba(52,78,104,.08);background:#fff;font:inherit;font-size:14px;resize:vertical"
+      ></textarea>
+      <p id="cNote" style="margin:8px 0 0;font-size:12px;color:var(--ink-2)">
+        Sai pela mesma conta em que o e-mail chegou. Nada é enviado sem o seu clique em Enviar.
+      </p>
+      <div class="form-err" id="cErr" hidden></div>
+    </div>
+    <div class="dfoot">
+      <button class="btn" id="cCancel" type="button">Cancelar</button>
+      <button class="btn primary" id="cSend" type="button" disabled>Enviar</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Diálogo v1: Preferências -->
+<dialog id="prefsDlg" aria-labelledby="prefsTitle">
+  <div class="titlebar">
+    <button class="close" id="prefsClose" type="button" aria-label="Fechar"></button>
+    <h1 id="prefsTitle">Preferências</h1>
+  </div>
+  <div class="dbody">
+    <label class="pref-check">
+      <input type="checkbox" id="prefMarkReadServer" />
+      <span>
+        <b>Marcar e-mails como lidos no servidor ao abrir</b>
+        <small>Desligado por padrão. Quando desligado, o estado "Lido" fica apenas neste computador.</small>
+      </span>
+    </label>
+  </div>
+  <div class="dfoot">
+    <button class="btn primary" id="prefsOk" type="button">Fechar</button>
+  </div>
+</dialog>
+
 <!-- Diálogo: Sobre o Pauta -->
 <dialog id="aboutDlg" aria-labelledby="aboutTitle">
   <div class="titlebar">
@@ -282,7 +365,7 @@
     <p><strong>Pauta</strong> — caixa de entrada consolidada em livro de protocolo.</p>
     <p id="aboutVer"></p>
     <p>Dados locais: <code id="aboutDir"></code></p>
-    <p>v0 opera exclusivamente em modo somente leitura (<code>EXAMINE</code> + <code>BODY.PEEK[]</code>).</p>
+    <p>Nada é enviado sem o seu clique em Enviar.</p>
   </div>
   <div class="dfoot">
     <button class="btn primary" id="aboutOk" type="button">Fechar</button>

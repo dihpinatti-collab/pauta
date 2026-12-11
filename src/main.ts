@@ -2,12 +2,14 @@ import { api, type FolderKind, type SortBy } from "./api";
 import { setupShortcuts } from "./shortcuts";
 import { state } from "./state";
 import { setupAccountModal } from "./ui/accountModal";
+import { setupComposerModal } from "./ui/composerModal";
 import { renderProtocolList, scrollSelectedRowIntoView } from "./ui/protocolList";
 import { isSpoofedLinkText, renderReader } from "./ui/reader";
 import { renderSidebar } from "./ui/sidebar";
 import { renderStatusBar } from "./ui/statusBar";
 
 let searchDebounce: number | null = null;
+let delArmTimer: number | null = null;
 let openAddAccountFn: () => void = () => {};
 
 function showToast(text: string): void {
@@ -26,6 +28,31 @@ function showToast(text: string): void {
   el._t = window.setTimeout(() => {
     if (el) el.hidden = true;
   }, 2600);
+}
+
+function disarmDelete(): void {
+  if (delArmTimer !== null) {
+    window.clearTimeout(delArmTimer);
+    delArmTimer = null;
+  }
+  const delBtn = document.getElementById("del");
+  const delLabel = document.getElementById("delLabel");
+  delBtn?.classList.remove("armed");
+  if (delLabel) delLabel.textContent = "Excluir";
+}
+
+function updateToolbarButtons(): void {
+  const hasMsg = Boolean(state.selectedDetail);
+  const canArchive = hasMsg && state.folder !== "archive" && state.folder !== "trash";
+  const canDelete = hasMsg && state.folder !== "trash";
+
+  (document.getElementById("reply") as HTMLButtonElement | null)!.disabled = !hasMsg;
+  (document.getElementById("fwd") as HTMLButtonElement | null)!.disabled = !hasMsg;
+  (document.getElementById("archive") as HTMLButtonElement | null)!.disabled = !canArchive;
+  (document.getElementById("del") as HTMLButtonElement | null)!.disabled = !canDelete;
+
+  const newBtn = document.getElementById("newEmail") as HTMLButtonElement | null;
+  if (newBtn) newBtn.disabled = state.accounts.length === 0;
 }
 
 async function refreshAccountsAndStatus(): Promise<void> {
@@ -63,6 +90,7 @@ async function refreshAccountsAndStatus(): Promise<void> {
     onRemoveAccount: (accId, email) => void removeAccount(accId, email),
   });
   renderStatusBar();
+  updateToolbarButtons();
 }
 
 async function refreshMessages(): Promise<void> {
@@ -92,6 +120,7 @@ async function refreshMessages(): Promise<void> {
     onOpenAttachment: (attId) => void handleOpenAttachment(attId),
     onOpenLink: (href, text) => void handleOpenLink(href, text),
   });
+  updateToolbarButtons();
 }
 
 async function refreshAll(): Promise<void> {
@@ -100,6 +129,7 @@ async function refreshAll(): Promise<void> {
 }
 
 async function selectFolder(folder: FolderKind): Promise<void> {
+  disarmDelete();
   state.folder = folder;
   state.selectedMessageId = null;
   state.selectedDetail = null;
@@ -112,6 +142,7 @@ async function selectFolder(folder: FolderKind): Promise<void> {
 }
 
 async function selectAccountFilter(accountId: string | null): Promise<void> {
+  disarmDelete();
   state.folder = "inbox";
   state.accountFilter = accountId;
   renderSidebar({
@@ -133,6 +164,7 @@ async function removeAccount(accountId: string, email: string): Promise<void> {
 }
 
 async function selectMessage(messageId: string): Promise<void> {
+  disarmDelete();
   const summary = state.messages.find((m) => m.id === messageId);
   const wasUnread = summary ? !summary.is_read_local : false;
 
@@ -178,9 +210,42 @@ async function selectMessage(messageId: string): Promise<void> {
       onRemoveAccount: (accId, email) => void removeAccount(accId, email),
     });
     renderStatusBar();
+    updateToolbarButtons();
     scrollSelectedRowIntoView();
   } catch (err) {
     console.error("Erro ao abrir mensagem:", err);
+  }
+}
+
+async function moveSelected(target: "archive" | "trash"): Promise<void> {
+  const id = state.selectedMessageId;
+  if (!id) return;
+
+  const idx = state.messages.findIndex((m) => m.id === id);
+  const nextId = state.messages[idx + 1]?.id || state.messages[idx - 1]?.id || null;
+  const row = document.querySelector<HTMLElement>(`.row[data-id="${CSS.escape(id)}"]`);
+
+  try {
+    if (target === "archive") {
+      await api.archiveMessage(id);
+    } else {
+      await api.deleteMessage(id);
+    }
+
+    if (row) {
+      row.classList.add("gone");
+      await new Promise((r) => window.setTimeout(r, 200));
+    }
+
+    state.selectedMessageId = nextId;
+    state.selectedDetail = null;
+    await refreshAll();
+    if (nextId && state.messages.some((m) => m.id === nextId)) {
+      await selectMessage(nextId);
+    }
+    showToast(target === "archive" ? "E-mail arquivado no servidor." : "E-mail movido para a Lixeira.");
+  } catch (err) {
+    window.alert(typeof err === "string" ? err : String(err));
   }
 }
 
@@ -286,7 +351,9 @@ function clearSearchNow(): void {
 }
 
 function setupMenus(actions: {
+  openNewEmail: () => void;
   openAddAccount: () => void;
+  openPrefs: () => void;
   openAbout: () => void;
   focusSearch: () => void;
 }): void {
@@ -316,8 +383,14 @@ function setupMenus(actions: {
       const action = btn.dataset.action;
       closeMenus();
       switch (action) {
+        case "new-email":
+          actions.openNewEmail();
+          break;
         case "add-account":
           actions.openAddAccount();
+          break;
+        case "open-prefs":
+          actions.openPrefs();
           break;
         case "sync-now":
           void triggerSync();
@@ -358,11 +431,9 @@ function setupMenus(actions: {
 }
 
 async function bootstrap(): Promise<void> {
-  // Quadradinhos clássico-modernos da barra de título ligados aos comandos da janela
   document.getElementById("win-close")?.addEventListener("click", () => void api.window.close());
   document.getElementById("win-max")?.addEventListener("click", () => void api.window.toggleMaximize());
 
-  // Botão Voltar à lista em telas estreitas
   document.getElementById("back")?.addEventListener("click", () => {
     document.getElementById("body")?.classList.remove("reading");
     const backBtn = document.getElementById("back");
@@ -375,6 +446,40 @@ async function bootstrap(): Promise<void> {
   });
   openAddAccountFn = () => accountModal.open();
 
+  const composerModal = setupComposerModal(async (toastText) => {
+    await refreshAll();
+    showToast(toastText);
+  });
+
+  const openNewEmail = () => {
+    if (state.accounts.length === 0) {
+      accountModal.open();
+      return;
+    }
+    composerModal.open({ kind: "new", accounts: state.accounts });
+  };
+
+  // Preferências (marcar como lido no servidor — desligada por padrão)
+  const prefsDlg = document.getElementById("prefsDlg") as HTMLDialogElement;
+  const prefCheckbox = document.getElementById("prefMarkReadServer") as HTMLInputElement;
+  const closePrefs = () => {
+    if (prefsDlg.open) prefsDlg.close();
+  };
+  const openPrefs = async () => {
+    try {
+      const prefs = await api.getPreferences();
+      prefCheckbox.checked = prefs.mark_read_on_server;
+    } catch {
+      prefCheckbox.checked = false;
+    }
+    if (!prefsDlg.open) prefsDlg.showModal();
+  };
+  prefCheckbox.addEventListener("change", () => {
+    void api.setMarkReadOnServer(prefCheckbox.checked);
+  });
+  document.getElementById("prefsClose")?.addEventListener("click", closePrefs);
+  document.getElementById("prefsOk")?.addEventListener("click", closePrefs);
+
   // Diálogo Sobre
   const aboutDlg = document.getElementById("aboutDlg") as HTMLDialogElement;
   const closeAbout = () => {
@@ -383,15 +488,38 @@ async function bootstrap(): Promise<void> {
   const openAbout = () => {
     const v = document.getElementById("aboutVer");
     const d = document.getElementById("aboutDir");
-    if (v) v.textContent = state.appInfo?.version || "0.1.0 (v0)";
+    if (v) v.textContent = state.appInfo?.version || "0.2.0 (v1)";
     if (d) d.textContent = state.appInfo?.data_dir || "%APPDATA%\\Pauta";
     if (!aboutDlg.open) aboutDlg.showModal();
   };
   document.getElementById("aboutClose")?.addEventListener("click", closeAbout);
   document.getElementById("aboutOk")?.addEventListener("click", closeAbout);
 
+  // Ações da barra de ferramentas (v1)
+  document.getElementById("reply")?.addEventListener("click", () => {
+    if (state.selectedDetail) composerModal.open({ kind: "reply", message: state.selectedDetail });
+  });
+  document.getElementById("fwd")?.addEventListener("click", () => {
+    if (state.selectedDetail) composerModal.open({ kind: "forward", message: state.selectedDetail });
+  });
+  document.getElementById("archive")?.addEventListener("click", () => void moveSelected("archive"));
+  document.getElementById("newEmail")?.addEventListener("click", openNewEmail);
   document.getElementById("syncBtn")?.addEventListener("click", () => void triggerSync());
   document.getElementById("addAcct")?.addEventListener("click", () => accountModal.open());
+
+  // Excluir exige 2º clique (armado por 3 segundos) e move para Lixeira
+  document.getElementById("del")?.addEventListener("click", () => {
+    if (!state.selectedMessageId) return;
+    if (delArmTimer === null) {
+      document.getElementById("del")?.classList.add("armed");
+      const lbl = document.getElementById("delLabel");
+      if (lbl) lbl.textContent = "Confirmar exclusão";
+      delArmTimer = window.setTimeout(disarmDelete, 3000);
+      return;
+    }
+    disarmDelete();
+    void moveSelected("trash");
+  });
 
   document.querySelectorAll<HTMLButtonElement>(".list-head [data-sort]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -413,7 +541,9 @@ async function bootstrap(): Promise<void> {
   });
 
   setupMenus({
+    openNewEmail,
     openAddAccount: () => accountModal.open(),
+    openPrefs: () => void openPrefs(),
     openAbout,
     focusSearch,
   });
@@ -421,21 +551,29 @@ async function bootstrap(): Promise<void> {
   setupShortcuts({
     onNext: () => moveSelection(1),
     onPrev: () => moveSelection(-1),
+    onArchive: () => {
+      if (state.selectedMessageId && state.folder !== "archive" && state.folder !== "trash") {
+        void moveSelected("archive");
+      }
+    },
     onFocusSearch: focusSearch,
     onEscape: () => {
-      if (accountModal.isOpen()) accountModal.close();
+      if (composerModal.isOpen()) composerModal.close();
+      else if (accountModal.isOpen()) accountModal.close();
+      else if (prefsDlg.open) closePrefs();
       else if (aboutDlg.open) closeAbout();
-      else clearSearchNow();
+      else {
+        disarmDelete();
+        clearSearchNow();
+      }
     },
   });
 
-  // Atualiza relógio da barra de menus a cada 30s
   window.setInterval(() => renderStatusBar(), 30_000);
 
   try {
     state.appInfo = await api.getAppInfo();
     await refreshAll();
-    // Em modo prévia de navegador (sem Tauri), seleciona a primeira mensagem para comparar com o mockup.
     if (!("__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>)) && state.messages.length > 0) {
       await selectMessage(state.messages[0].id);
     }

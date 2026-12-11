@@ -275,35 +275,38 @@ where
     }
 }
 
-async fn discover_special_folders<S>(
-    session: &mut Session<S>,
-) -> (Option<String>, Option<String>)
+#[derive(Debug, Clone, Default)]
+pub struct SpecialFolders {
+    pub sent: Option<String>,
+    pub archive: Option<String>,
+    pub trash: Option<String>,
+}
+
+async fn discover_special_folders<S>(session: &mut Session<S>) -> SpecialFolders
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Debug,
 {
-    let mut sent_name: Option<String> = None;
-    let mut archive_name: Option<String> = None;
+    let mut found = SpecialFolders::default();
 
     let Ok(list_stream) = session.list(Some(""), Some("*")).await else {
-        return (None, None);
+        return found;
     };
     let Ok(names) = list_stream.try_collect::<Vec<_>>().await else {
-        return (None, None);
+        return found;
     };
 
     for mbox in &names {
         let name = mbox.name();
         let attrs = mbox.attributes();
 
-        if sent_name.is_none()
-            && attrs.iter().any(|a| matches!(a, NameAttribute::Sent))
-        {
-            sent_name = Some(name.to_string());
+        if found.sent.is_none() && attrs.iter().any(|a| matches!(a, NameAttribute::Sent)) {
+            found.sent = Some(name.to_string());
         }
-        if archive_name.is_none()
-            && attrs.iter().any(|a| matches!(a, NameAttribute::Archive))
-        {
-            archive_name = Some(name.to_string());
+        if found.archive.is_none() && attrs.iter().any(|a| matches!(a, NameAttribute::Archive)) {
+            found.archive = Some(name.to_string());
+        }
+        if found.trash.is_none() && attrs.iter().any(|a| matches!(a, NameAttribute::Trash)) {
+            found.trash = Some(name.to_string());
         }
     }
 
@@ -311,7 +314,7 @@ where
     for mbox in &names {
         let name = mbox.name();
         let lower = name.to_ascii_lowercase();
-        if sent_name.is_none()
+        if found.sent.is_none()
             && (lower == "sent"
                 || lower == "sent items"
                 || lower == "sent messages"
@@ -320,19 +323,30 @@ where
                 || lower.ends_with("/sent mail")
                 || lower.ends_with("/e-mails enviados"))
         {
-            sent_name = Some(name.to_string());
+            found.sent = Some(name.to_string());
         }
-        if archive_name.is_none()
+        if found.archive.is_none()
             && (lower == "archive"
                 || lower == "arquivo"
                 || lower == "arquivados"
                 || lower.ends_with("/archive"))
         {
-            archive_name = Some(name.to_string());
+            found.archive = Some(name.to_string());
+        }
+        if found.trash.is_none()
+            && (lower == "trash"
+                || lower == "deleted"
+                || lower == "deleted items"
+                || lower == "lixeira"
+                || lower == "itens excluídos"
+                || lower.ends_with("/trash")
+                || lower.ends_with("/lixeira"))
+        {
+            found.trash = Some(name.to_string());
         }
     }
 
-    (sent_name, archive_name)
+    found
 }
 
 async fn sync_folders_with_session<S>(
@@ -344,14 +358,17 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + Debug,
 {
     let mut stats = Vec::new();
-    let (sent_folder, archive_folder) = discover_special_folders(session).await;
+    let special = discover_special_folders(session).await;
 
     let mut targets: Vec<(FolderKind, String)> = vec![(FolderKind::Inbox, "INBOX".to_string())];
-    if let Some(s) = sent_folder {
+    if let Some(s) = special.sent {
         targets.push((FolderKind::Sent, s));
     }
-    if let Some(a) = archive_folder {
+    if let Some(a) = special.archive {
         targets.push((FolderKind::Archive, a));
+    }
+    if let Some(t) = special.trash {
+        targets.push((FolderKind::Trash, t));
     }
 
     for (folder_kind, mailbox_name) in targets {
@@ -622,6 +639,43 @@ pub async fn fetch_full_message_readonly(
     }
 }
 
+async fn resolve_mailbox_name<S>(
+    session: &mut Session<S>,
+    folder: FolderKind,
+    create_if_missing: bool,
+) -> PautaResult<String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + Debug,
+{
+    if folder == FolderKind::Inbox {
+        return Ok("INBOX".to_string());
+    }
+    let special = discover_special_folders(session).await;
+    let existing = match folder {
+        FolderKind::Inbox => Some("INBOX".to_string()),
+        FolderKind::Sent => special.sent,
+        FolderKind::Archive => special.archive,
+        FolderKind::Trash => special.trash,
+    };
+    if let Some(name) = existing {
+        return Ok(name);
+    }
+    if !create_if_missing {
+        return Err(PautaError::NotFound(format!(
+            "Pasta {:?} não localizada no servidor.",
+            folder
+        )));
+    }
+    let default_name = match folder {
+        FolderKind::Sent => "Sent",
+        FolderKind::Archive => "Archive",
+        FolderKind::Trash => "Trash",
+        FolderKind::Inbox => "INBOX",
+    };
+    let _ = session.create(default_name).await;
+    Ok(default_name.to_string())
+}
+
 async fn fetch_single_uid_examine<S>(
     session: &mut Session<S>,
     folder: FolderKind,
@@ -630,17 +684,7 @@ async fn fetch_single_uid_examine<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Debug,
 {
-    let mailbox_name = match folder {
-        FolderKind::Inbox => "INBOX".to_string(),
-        FolderKind::Sent => discover_special_folders(session)
-            .await
-            .0
-            .ok_or_else(|| PautaError::NotFound("Pasta Enviados não localizada no servidor.".into()))?,
-        FolderKind::Archive => discover_special_folders(session)
-            .await
-            .1
-            .ok_or_else(|| PautaError::NotFound("Pasta Arquivados não localizada no servidor.".into()))?,
-    };
+    let mailbox_name = resolve_mailbox_name(session, folder, false).await?;
 
     session
         .examine(&mailbox_name)
@@ -662,4 +706,230 @@ where
         .ok_or_else(|| PautaError::NotFound("Mensagem não encontrada no servidor.".into()))?;
 
     Ok(parse_raw_email(&raw))
+}
+
+/// Garante cópia única em Enviados após envio SMTP confirmado.
+/// Hotmail e Gmail gravam sozinhos pelo SMTP (não fazemos APPEND para evitar duplicata).
+/// Em IMAP genérico, confere se o Message-ID já existe em Sent e só então faz APPEND.
+pub async fn append_sent_if_missing(
+    account: &Account,
+    auth: ImapAuth,
+    message_id: &str,
+    raw_rfc822: &[u8],
+) -> PautaResult<bool> {
+    if matches!(account.provider, crate::mail::Provider::Hotmail | crate::mail::Provider::Gmail) {
+        return Ok(false);
+    }
+
+    match account.imap_tls {
+        TlsMode::Tls => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let tls_stream = wrap_tls(&account.imap_host, tcp, false).await?;
+            let mut session = login_session(Client::new(tls_stream), &account.email, auth, true).await?;
+            let res = append_sent_session(&mut session, message_id, raw_rfc822).await;
+            let _ = session.logout().await;
+            res
+        }
+        TlsMode::StartTls => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let mut client = Client::new(tcp);
+            read_greeting(&mut client).await?;
+            client
+                .run_command_and_check_ok("STARTTLS", None)
+                .await
+                .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+            let tcp_inner = client.into_inner();
+            let tls_stream = wrap_tls(&account.imap_host, tcp_inner, false).await?;
+            let mut session = login_session(Client::new(tls_stream), &account.email, auth, false).await?;
+            let res = append_sent_session(&mut session, message_id, raw_rfc822).await;
+            let _ = session.logout().await;
+            res
+        }
+        TlsMode::None => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let mut session = login_session(Client::new(tcp), &account.email, auth, true).await?;
+            let res = append_sent_session(&mut session, message_id, raw_rfc822).await;
+            let _ = session.logout().await;
+            res
+        }
+    }
+}
+
+async fn append_sent_session<S>(
+    session: &mut Session<S>,
+    message_id: &str,
+    raw_rfc822: &[u8],
+) -> PautaResult<bool>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + Debug,
+{
+    let sent_mbox = resolve_mailbox_name(session, FolderKind::Sent, true).await?;
+
+    // Confere antes (somente leitura) se o servidor já salvou a cópia automaticamente.
+    if session.examine(&sent_mbox).await.is_ok() {
+        let escaped = message_id.replace('"', "");
+        let query = format!("HEADER Message-ID \"{escaped}\"");
+        if let Ok(found) = session.uid_search(query).await {
+            if !found.is_empty() {
+                return Ok(false);
+            }
+        }
+    }
+
+    session
+        .append(&sent_mbox, Some("(\\Seen)"), None, raw_rfc822)
+        .await
+        .map_err(|e| PautaError::Imap(format!("Falha ao gravar cópia em Enviados: {e}")))?;
+    Ok(true)
+}
+
+/// Move mensagem no servidor para Arquivo ou Lixeira (nunca apaga definitivamente).
+pub async fn move_message_on_server(
+    account: &Account,
+    auth: ImapAuth,
+    from_folder: FolderKind,
+    target_folder: FolderKind,
+    uid: u32,
+) -> PautaResult<()> {
+    if !matches!(target_folder, FolderKind::Archive | FolderKind::Trash) {
+        return Err(PautaError::Config(
+            "Destino inválido: apenas Arquivo ou Lixeira são permitidos.".into(),
+        ));
+    }
+
+    match account.imap_tls {
+        TlsMode::Tls => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let tls_stream = wrap_tls(&account.imap_host, tcp, false).await?;
+            let mut session = login_session(Client::new(tls_stream), &account.email, auth, true).await?;
+            let res = move_uid_session(&mut session, from_folder, target_folder, uid).await;
+            let _ = session.logout().await;
+            res
+        }
+        TlsMode::StartTls => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let mut client = Client::new(tcp);
+            read_greeting(&mut client).await?;
+            client
+                .run_command_and_check_ok("STARTTLS", None)
+                .await
+                .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+            let tcp_inner = client.into_inner();
+            let tls_stream = wrap_tls(&account.imap_host, tcp_inner, false).await?;
+            let mut session = login_session(Client::new(tls_stream), &account.email, auth, false).await?;
+            let res = move_uid_session(&mut session, from_folder, target_folder, uid).await;
+            let _ = session.logout().await;
+            res
+        }
+        TlsMode::None => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let mut session = login_session(Client::new(tcp), &account.email, auth, true).await?;
+            let res = move_uid_session(&mut session, from_folder, target_folder, uid).await;
+            let _ = session.logout().await;
+            res
+        }
+    }
+}
+
+async fn move_uid_session<S>(
+    session: &mut Session<S>,
+    from_folder: FolderKind,
+    target_folder: FolderKind,
+    uid: u32,
+) -> PautaResult<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + Debug,
+{
+    let src_mbox = resolve_mailbox_name(session, from_folder, false).await?;
+    let dst_mbox = resolve_mailbox_name(session, target_folder, true).await?;
+    if src_mbox.eq_ignore_ascii_case(&dst_mbox) {
+        return Ok(());
+    }
+
+    session
+        .select(&src_mbox)
+        .await
+        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+
+    let uid_str = uid.to_string();
+    // COPY + STORE \Deleted + EXPUNGE funciona em todos os servidores IMAP (inclusive sem RFC 6851 MOVE).
+    session
+        .uid_copy(&uid_str, &dst_mbox)
+        .await
+        .map_err(|e| PautaError::Imap(format!("Falha ao mover mensagem para {dst_mbox}: {e}")))?;
+
+    let store_stream = session
+        .uid_store(&uid_str, "+FLAGS.SILENT (\\Deleted)")
+        .await
+        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+    let _ = store_stream.try_collect::<Vec<_>>().await;
+
+    let expunge_stream = session
+        .expunge()
+        .await
+        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+    let _ = expunge_stream.try_collect::<Vec<_>>().await;
+    Ok(())
+}
+
+/// Marca uma mensagem como `\Seen` no servidor (v1 — somente quando ativado em Preferências).
+pub async fn mark_seen_on_server(
+    account: &Account,
+    auth: ImapAuth,
+    folder: FolderKind,
+    uid: u32,
+) -> PautaResult<()> {
+    match account.imap_tls {
+        TlsMode::Tls => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let tls_stream = wrap_tls(&account.imap_host, tcp, false).await?;
+            let mut session = login_session(Client::new(tls_stream), &account.email, auth, true).await?;
+            let res = mark_seen_session(&mut session, folder, uid).await;
+            let _ = session.logout().await;
+            res
+        }
+        TlsMode::StartTls => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let mut client = Client::new(tcp);
+            read_greeting(&mut client).await?;
+            client
+                .run_command_and_check_ok("STARTTLS", None)
+                .await
+                .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+            let tcp_inner = client.into_inner();
+            let tls_stream = wrap_tls(&account.imap_host, tcp_inner, false).await?;
+            let mut session = login_session(Client::new(tls_stream), &account.email, auth, false).await?;
+            let res = mark_seen_session(&mut session, folder, uid).await;
+            let _ = session.logout().await;
+            res
+        }
+        TlsMode::None => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let mut session = login_session(Client::new(tcp), &account.email, auth, true).await?;
+            let res = mark_seen_session(&mut session, folder, uid).await;
+            let _ = session.logout().await;
+            res
+        }
+    }
+}
+
+async fn mark_seen_session<S>(
+    session: &mut Session<S>,
+    folder: FolderKind,
+    uid: u32,
+) -> PautaResult<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + Debug,
+{
+    let mbox = resolve_mailbox_name(session, folder, false).await?;
+    session
+        .select(&mbox)
+        .await
+        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+    let store_stream = session
+        .uid_store(uid.to_string(), "+FLAGS.SILENT (\\Seen)")
+        .await
+        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+    let _ = store_stream.try_collect::<Vec<_>>().await;
+    Ok(())
 }

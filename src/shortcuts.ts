@@ -1,6 +1,7 @@
 export function setupShortcuts(handlers: {
   onNext: () => void;
   onPrev: () => void;
+  onArchive: () => void;
   onFocusSearch: () => void;
   onEscape: () => void;
 }): void {
@@ -18,7 +19,7 @@ export function setupShortcuts(handlers: {
       return;
     }
 
-    // Ctrl+J pertence à aba desativada "Agente · Em breve" (nenhuma ação na v0).
+    // Ctrl+J pertence à aba desativada "Agente · Em breve".
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
       e.preventDefault();
       return;
@@ -29,6 +30,12 @@ export function setupShortcuts(handlers: {
     if (e.key === "/") {
       e.preventDefault();
       handlers.onFocusSearch();
+      return;
+    }
+
+    if (e.key === "e") {
+      e.preventDefault();
+      handlers.onArchive();
       return;
     }
 

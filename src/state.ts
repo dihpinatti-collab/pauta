@@ -33,7 +33,7 @@ export const state: AppState = {
   appInfo: null,
   accounts: [],
   statuses: [],
-  counts: { total: 0, unread: 0 },
+  counts: { total: 0, unread: 0, archived: 0 },
   unreadByAccount: {},
   folder: "inbox",
   accountFilter: null,
