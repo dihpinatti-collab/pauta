@@ -1,3 +1,4 @@
+pub mod minutes;
 pub mod signals;
 
 use chrono::{DateTime, Duration, Utc};
