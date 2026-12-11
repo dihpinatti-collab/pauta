@@ -22,6 +22,8 @@ use crate::config::db_path;
 use crate::db::Database;
 #[cfg(feature = "desktop")]
 use crate::mail::sync::{new_status_map, sync_all_accounts};
+#[cfg(feature = "desktop")]
+use crate::secrets::TokenCache;
 
 #[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -29,10 +31,12 @@ pub fn run() {
     let path = db_path().expect("Não foi possível preparar %APPDATA%\\Pauta");
     let database = Arc::new(Database::open(&path).expect("Falha ao abrir banco SQLite do Pauta"));
     let statuses = new_status_map();
+    let token_cache = TokenCache::new();
 
     let state = AppState {
         db: Arc::clone(&database),
         statuses: Arc::clone(&statuses),
+        token_cache: Arc::clone(&token_cache),
     };
 
     tauri::Builder::default()
@@ -42,11 +46,17 @@ pub fn run() {
             let handle = app.handle().clone();
             let db_bg = Arc::clone(&database);
             let statuses_bg = Arc::clone(&statuses);
+            let token_cache_bg = Arc::clone(&token_cache);
 
             // Sincronização automática na abertura e a cada 2 minutos.
             tauri::async_runtime::spawn(async move {
                 loop {
-                    let _ = sync_all_accounts(Arc::clone(&db_bg), Arc::clone(&statuses_bg)).await;
+                    let _ = sync_all_accounts(
+                        Arc::clone(&db_bg),
+                        Arc::clone(&statuses_bg),
+                        Arc::clone(&token_cache_bg),
+                    )
+                    .await;
                     let _ = handle.emit("pauta://sync-updated", ());
                     tokio::time::sleep(Duration::from_secs(120)).await;
                 }

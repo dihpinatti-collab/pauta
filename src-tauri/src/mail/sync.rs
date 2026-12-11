@@ -7,9 +7,9 @@ use futures::future::join_all;
 use crate::config::load_config;
 use crate::db::Database;
 use crate::mail::imap::{sync_account_readonly, ImapAuth};
-use crate::mail::oauth::ensure_fresh_microsoft_token;
+use crate::mail::oauth::get_or_refresh_microsoft_access_token;
 use crate::mail::{Account, AccountSyncStatus, Provider};
-use crate::secrets;
+use crate::secrets::{self, TokenCache};
 
 pub type StatusMap = Arc<RwLock<HashMap<String, AccountSyncStatus>>>;
 
@@ -46,7 +46,12 @@ pub fn snapshot_statuses(map: &StatusMap, accounts: &[Account]) -> Vec<AccountSy
 }
 
 /// Sincroniza uma única conta isoladamente. Erros ficam restritos ao status dela.
-pub async fn sync_one_account(account: Account, db: Arc<Database>, statuses: StatusMap) {
+pub async fn sync_one_account(
+    account: Account,
+    db: Arc<Database>,
+    statuses: StatusMap,
+    token_cache: Arc<TokenCache>,
+) {
     let label = account.provider.short_label().to_string();
 
     update_status(
@@ -64,20 +69,16 @@ pub async fn sync_one_account(account: Account, db: Arc<Database>, statuses: Sta
     let auth_result = match account.provider {
         Provider::Hotmail => {
             let cfg = load_config();
-            match (cfg.microsoft_client_id, secrets::get_oauth_tokens(&account.id)) {
-                (Some(client_id), Ok(tokens)) => {
-                    match ensure_fresh_microsoft_token(&client_id, &tokens).await {
-                        Ok(fresh) => {
-                            let _ = secrets::save_oauth_tokens(&account.id, &fresh);
-                            Ok(ImapAuth::XOAuth2 {
-                                access_token: fresh.access_token,
-                            })
-                        }
+            match cfg.microsoft_client_id {
+                Some(client_id) => {
+                    match get_or_refresh_microsoft_access_token(&account.id, &client_id, &token_cache)
+                        .await
+                    {
+                        Ok(access_token) => Ok(ImapAuth::XOAuth2 { access_token }),
                         Err(e) => Err(e.to_string()),
                     }
                 }
-                (None, _) => Err("Client ID Microsoft não configurado".into()),
-                (_, Err(_)) => Err("login Microsoft ausente no keyring".into()),
+                None => Err("Client ID Microsoft não configurado".into()),
             }
         }
         Provider::Gmail | Provider::Imap => match secrets::get_password(&account.id) {
@@ -144,16 +145,24 @@ pub async fn sync_one_account(account: Account, db: Arc<Database>, statuses: Sta
 }
 
 /// Sincroniza todas as contas em paralelo, isolando falhas por conta.
-pub async fn sync_all_accounts(db: Arc<Database>, statuses: StatusMap) -> Vec<AccountSyncStatus> {
+pub async fn sync_all_accounts(
+    db: Arc<Database>,
+    statuses: StatusMap,
+    token_cache: Arc<TokenCache>,
+) -> Vec<AccountSyncStatus> {
     let accounts = match db.list_accounts() {
         Ok(list) => list,
         Err(_) => return Vec::new(),
     };
 
-    let tasks = accounts
-        .iter()
-        .cloned()
-        .map(|acc| sync_one_account(acc, Arc::clone(&db), Arc::clone(&statuses)));
+    let tasks = accounts.iter().cloned().map(|acc| {
+        sync_one_account(
+            acc,
+            Arc::clone(&db),
+            Arc::clone(&statuses),
+            Arc::clone(&token_cache),
+        )
+    });
 
     join_all(tasks).await;
     snapshot_statuses(&statuses, &accounts)

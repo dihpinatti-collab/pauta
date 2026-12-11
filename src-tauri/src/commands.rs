@@ -16,11 +16,12 @@ use crate::mail::imap::{test_imap_readonly, ImapAuth};
 use crate::mail::oauth::authorize_microsoft_pkce;
 use crate::mail::sync::{snapshot_statuses, sync_all_accounts, sync_one_account, StatusMap};
 use crate::mail::{Account, AccountSyncStatus, FolderKind, MessageDetail, MessageSummary, Provider, TlsMode};
-use crate::secrets;
+use crate::secrets::{self, TokenCache};
 
 pub struct AppState {
     pub db: Arc<Database>,
     pub statuses: StatusMap,
+    pub token_cache: Arc<TokenCache>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,10 +196,11 @@ pub async fn add_password_account(
 
     let db_clone = Arc::clone(&state.db);
     let statuses_clone = Arc::clone(&state.statuses);
+    let token_cache_clone = Arc::clone(&state.token_cache);
     let acc_clone = account.clone();
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
-        sync_one_account(acc_clone, db_clone, statuses_clone).await;
+        sync_one_account(acc_clone, db_clone, statuses_clone, token_cache_clone).await;
         let _ = app_clone.emit("pauta://sync-updated", ());
     });
 
@@ -260,18 +262,29 @@ pub async fn start_microsoft_oauth(
         created_at: Utc::now().to_rfc3339(),
     };
 
-    secrets::save_oauth_tokens(&account.id, &tokens)?;
+    let refresh_token = tokens.refresh_token.ok_or_else(|| {
+        PautaError::Auth(
+            "A Microsoft não devolveu refresh_token (verifique o escopo offline_access).".into(),
+        )
+    })?;
+
+    // Persiste somente o refresh_token cifrado com DPAPI; access_token fica só em memória.
+    secrets::save_refresh_token(&account.id, &refresh_token)?;
     if let Err(e) = state.db.insert_account(&account) {
         secrets::delete_account_secrets(&account.id);
         return Err(e);
     }
+    state
+        .token_cache
+        .put(&account.id, tokens.access_token, tokens.expires_at_unix);
 
     let db_clone = Arc::clone(&state.db);
     let statuses_clone = Arc::clone(&state.statuses);
+    let token_cache_clone = Arc::clone(&state.token_cache);
     let acc_clone = account.clone();
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
-        sync_one_account(acc_clone, db_clone, statuses_clone).await;
+        sync_one_account(acc_clone, db_clone, statuses_clone, token_cache_clone).await;
         let _ = app_clone.emit("pauta://sync-updated", ());
     });
 
@@ -280,6 +293,7 @@ pub async fn start_microsoft_oauth(
 
 #[tauri::command]
 pub fn remove_account(state: State<'_, AppState>, account_id: String) -> PautaResult<()> {
+    state.token_cache.remove(&account_id);
     secrets::delete_account_secrets(&account_id);
     if let Ok(mut guard) = state.statuses.write() {
         guard.remove(&account_id);
@@ -292,7 +306,12 @@ pub async fn sync_now(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> PautaResult<Vec<AccountSyncStatus>> {
-    let statuses = sync_all_accounts(Arc::clone(&state.db), Arc::clone(&state.statuses)).await;
+    let statuses = sync_all_accounts(
+        Arc::clone(&state.db),
+        Arc::clone(&state.statuses),
+        Arc::clone(&state.token_cache),
+    )
+    .await;
     let _ = app.emit("pauta://sync-updated", ());
     Ok(statuses)
 }

@@ -159,23 +159,15 @@ where
     })
 }
 
-/// Renova o access_token Microsoft usando refresh_token quando próximo de vencer.
-pub async fn ensure_fresh_microsoft_token(
+/// Renova o access_token Microsoft a partir do refresh_token armazenado.
+/// Devolve o novo par (access_token + eventual novo refresh_token rotacionado).
+pub async fn refresh_microsoft_access_token(
     client_id: &str,
-    current: &OAuthTokens,
+    refresh_token: &str,
 ) -> PautaResult<OAuthTokens> {
-    let now = Utc::now().timestamp();
-    if current.expires_at_unix > now + 120 {
-        return Ok(current.clone());
-    }
-
-    let refresh = current.refresh_token.as_deref().ok_or_else(|| {
-        PautaError::Auth("Sessão Microsoft expirada sem refresh token. Refaça o login.".into())
-    })?;
-
     let client = build_microsoft_client(client_id, None)?;
     let token_res = client
-        .exchange_refresh_token(&RefreshToken::new(refresh.to_string()))
+        .exchange_refresh_token(&RefreshToken::new(refresh_token.to_string()))
         .add_scope(Scope::new(SCOPE_OFFLINE.to_string()))
         .add_scope(Scope::new(SCOPE_IMAP.to_string()))
         .add_scope(Scope::new(SCOPE_SMTP.to_string()))
@@ -192,10 +184,41 @@ pub async fn ensure_fresh_microsoft_token(
 
     Ok(OAuthTokens {
         access_token: token_res.access_token().secret().to_string(),
-        refresh_token: token_res
-            .refresh_token()
-            .map(|t| t.secret().to_string())
-            .or_else(|| current.refresh_token.clone()),
+        refresh_token: token_res.refresh_token().map(|t| t.secret().to_string()),
         expires_at_unix: Utc::now().timestamp() + expires_in,
     })
+}
+
+/// Obtém um access_token válido para a conta Microsoft:
+/// 1) usa cache em memória se ainda válido;
+/// 2) serializa renovação por conta com `tokio::sync::Mutex`;
+/// 3) renova a partir do `refresh_token` (DPAPI no Windows) e persiste se a Microsoft rotacionar.
+pub async fn get_or_refresh_microsoft_access_token(
+    account_id: &str,
+    client_id: &str,
+    token_cache: &crate::secrets::TokenCache,
+) -> PautaResult<String> {
+    if let Some(cached) = token_cache.get_valid(account_id) {
+        return Ok(cached);
+    }
+
+    let lock = token_cache.account_lock(account_id);
+    let _guard = lock.lock().await;
+
+    // Double-check dentro do lock para evitar duas renovações simultâneas da mesma conta.
+    if let Some(cached) = token_cache.get_valid(account_id) {
+        return Ok(cached);
+    }
+
+    let stored_refresh = crate::secrets::get_refresh_token(account_id)?;
+    let fresh = refresh_microsoft_access_token(client_id, &stored_refresh).await?;
+
+    if let Some(ref rotated_rt) = fresh.refresh_token {
+        if !rotated_rt.trim().is_empty() && rotated_rt != &stored_refresh {
+            crate::secrets::save_refresh_token(account_id, rotated_rt)?;
+        }
+    }
+
+    token_cache.put(account_id, fresh.access_token.clone(), fresh.expires_at_unix);
+    Ok(fresh.access_token)
 }
