@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fmt::Debug;
 use std::time::Duration;
 
+use async_imap::imap_proto::types::BodyStructure;
 use async_imap::types::NameAttribute;
 use async_imap::{Authenticator, Client, Session};
 use futures::TryStreamExt;
@@ -15,6 +16,45 @@ use crate::mail::{Account, FolderKind, TlsMode};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const INITIAL_FETCH_LIMIT: usize = 150;
+/// Acima de 5 MB, a sincronização inicial baixa apenas cabeçalho + parte de texto (BODY.PEEK)
+/// e carrega o corpo completo/anexos sob demanda quando o diretor abre a mensagem.
+pub const LARGE_MESSAGE_THRESHOLD_BYTES: u32 = 5 * 1024 * 1024;
+
+/// Localiza o número da seção MIME (ex.: "1" ou "1.1") da primeira parte `text/plain`
+/// (ou, na ausência dela, `text/html`) a partir do `BODYSTRUCTURE` IMAP.
+pub fn find_preferred_text_section(bs: &BodyStructure<'_>) -> Option<String> {
+    fn walk(bs: &BodyStructure<'_>, prefix: &str, want_subtype: &str) -> Option<String> {
+        match bs {
+            BodyStructure::Text { common, .. } => {
+                if common.ty.subtype.eq_ignore_ascii_case(want_subtype) {
+                    Some(if prefix.is_empty() {
+                        "1".to_string()
+                    } else {
+                        prefix.to_string()
+                    })
+                } else {
+                    None
+                }
+            }
+            BodyStructure::Multipart { bodies, .. } => {
+                for (i, child) in bodies.iter().enumerate() {
+                    let part_num = if prefix.is_empty() {
+                        format!("{}", i + 1)
+                    } else {
+                        format!("{prefix}.{}", i + 1)
+                    };
+                    if let Some(found) = walk(child, &part_num, want_subtype) {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    walk(bs, "", "plain").or_else(|| walk(bs, "", "html"))
+}
 
 pub enum ImapAuth {
     Password(String),
@@ -391,7 +431,8 @@ where
     let mut inserted_count = 0usize;
     let mut max_uid = last_uid;
 
-    // Busca em lotes de 25 UIDs usando BODY.PEEK[] (nunca marca \Seen no servidor).
+    // Busca em lotes de 25 UIDs: primeiro consulta RFC822.SIZE e BODYSTRUCTURE.
+    // Mensagens <= 5 MB descem completas (BODY.PEEK[]); > 5 MB descem só cabeçalho + texto (BODY.PEEK).
     for chunk in uids_to_fetch.chunks(25) {
         let uid_list = chunk
             .iter()
@@ -399,39 +440,117 @@ where
             .collect::<Vec<_>>()
             .join(",");
 
-        let fetches_stream = session
-            .uid_fetch(uid_list, "(UID BODY.PEEK[])")
+        let meta_stream = session
+            .uid_fetch(&uid_list, "(UID RFC822.SIZE BODYSTRUCTURE)")
             .await
             .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
 
-        let fetches = fetches_stream
+        let meta_fetches = meta_stream
             .try_collect::<Vec<_>>()
             .await
             .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
 
-        for fetch in fetches {
-            let Some(uid) = fetch.uid else {
+        let mut small_uids: Vec<u32> = Vec::new();
+        let mut large_items: Vec<(u32, Option<String>)> = Vec::new();
+
+        for mf in meta_fetches {
+            let Some(uid) = mf.uid else {
                 continue;
             };
-            let Some(raw_body) = fetch.body() else {
-                continue;
-            };
-
-            let parsed = parse_raw_email(raw_body);
-            let outcome = db.upsert_message_with_protocol(
-                &account.id,
-                folder_kind,
-                uid,
-                uidvalidity,
-                &parsed,
-            )?;
-
-            fetched_count += 1;
-            if outcome.is_new {
-                inserted_count += 1;
+            let size = mf.size.unwrap_or(0);
+            if size > LARGE_MESSAGE_THRESHOLD_BYTES {
+                let text_sec = mf.bodystructure().and_then(find_preferred_text_section);
+                large_items.push((uid, text_sec));
+            } else {
+                small_uids.push(uid);
             }
-            if uid > max_uid {
-                max_uid = uid;
+        }
+
+        if !small_uids.is_empty() {
+            let small_list = small_uids
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+
+            let fetches_stream = session
+                .uid_fetch(small_list, "(UID BODY.PEEK[])")
+                .await
+                .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+
+            let fetches = fetches_stream
+                .try_collect::<Vec<_>>()
+                .await
+                .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+
+            for fetch in fetches {
+                let Some(uid) = fetch.uid else {
+                    continue;
+                };
+                let Some(raw_body) = fetch.body() else {
+                    continue;
+                };
+
+                let parsed = parse_raw_email(raw_body);
+                let outcome = db.upsert_message_with_protocol_ex(
+                    &account.id,
+                    folder_kind,
+                    uid,
+                    uidvalidity,
+                    &parsed,
+                    false,
+                )?;
+
+                fetched_count += 1;
+                if outcome.is_new {
+                    inserted_count += 1;
+                }
+                if uid > max_uid {
+                    max_uid = uid;
+                }
+            }
+        }
+
+        // Mensagens acima de 5 MB: baixa apenas cabeçalho + parte de texto (sempre BODY.PEEK).
+        for (uid, text_sec) in large_items {
+            let query = match &text_sec {
+                Some(sec) => format!("(UID BODY.PEEK[HEADER] BODY.PEEK[{sec}])"),
+                None => "(UID BODY.PEEK[HEADER])".to_string(),
+            };
+            let fetches_stream = session
+                .uid_fetch(uid.to_string(), query)
+                .await
+                .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+            let fetches = fetches_stream
+                .try_collect::<Vec<_>>()
+                .await
+                .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+
+            if let Some(fetch) = fetches.into_iter().next() {
+                let mut combined = Vec::new();
+                if let Some(hdr) = fetch.header() {
+                    combined.extend_from_slice(hdr);
+                }
+                if let Some(sec_bytes) = fetch.text() {
+                    combined.extend_from_slice(b"\r\n");
+                    combined.extend_from_slice(sec_bytes);
+                }
+                let parsed = parse_raw_email(&combined);
+                let outcome = db.upsert_message_with_protocol_ex(
+                    &account.id,
+                    folder_kind,
+                    uid,
+                    uidvalidity,
+                    &parsed,
+                    true,
+                )?;
+                fetched_count += 1;
+                if outcome.is_new {
+                    inserted_count += 1;
+                }
+                if uid > max_uid {
+                    max_uid = uid;
+                }
             }
         }
     }
@@ -459,4 +578,88 @@ where
         fetched: fetched_count,
         inserted: inserted_count,
     })
+}
+
+/// Baixa sob demanda o corpo completo + anexos de uma única mensagem (> 5 MB)
+/// usando exclusivamente `EXAMINE` e `BODY.PEEK[]`.
+pub async fn fetch_full_message_readonly(
+    account: &Account,
+    auth: ImapAuth,
+    folder: FolderKind,
+    uid: u32,
+) -> PautaResult<crate::mail::parser::ParsedMessage> {
+    match account.imap_tls {
+        TlsMode::Tls => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let tls_stream = wrap_tls(&account.imap_host, tcp, false).await?;
+            let mut session = login_session(Client::new(tls_stream), &account.email, auth, true).await?;
+            let res = fetch_single_uid_examine(&mut session, folder, uid).await;
+            let _ = session.logout().await;
+            res
+        }
+        TlsMode::StartTls => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let mut client = Client::new(tcp);
+            read_greeting(&mut client).await?;
+            client
+                .run_command_and_check_ok("STARTTLS", None)
+                .await
+                .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+            let tcp_inner = client.into_inner();
+            let tls_stream = wrap_tls(&account.imap_host, tcp_inner, false).await?;
+            let mut session = login_session(Client::new(tls_stream), &account.email, auth, false).await?;
+            let res = fetch_single_uid_examine(&mut session, folder, uid).await;
+            let _ = session.logout().await;
+            res
+        }
+        TlsMode::None => {
+            let tcp = connect_tcp(&account.imap_host, account.imap_port).await?;
+            let mut session = login_session(Client::new(tcp), &account.email, auth, true).await?;
+            let res = fetch_single_uid_examine(&mut session, folder, uid).await;
+            let _ = session.logout().await;
+            res
+        }
+    }
+}
+
+async fn fetch_single_uid_examine<S>(
+    session: &mut Session<S>,
+    folder: FolderKind,
+    uid: u32,
+) -> PautaResult<crate::mail::parser::ParsedMessage>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + Debug,
+{
+    let mailbox_name = match folder {
+        FolderKind::Inbox => "INBOX".to_string(),
+        FolderKind::Sent => discover_special_folders(session)
+            .await
+            .0
+            .ok_or_else(|| PautaError::NotFound("Pasta Enviados não localizada no servidor.".into()))?,
+        FolderKind::Archive => discover_special_folders(session)
+            .await
+            .1
+            .ok_or_else(|| PautaError::NotFound("Pasta Arquivados não localizada no servidor.".into()))?,
+    };
+
+    session
+        .examine(&mailbox_name)
+        .await
+        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+
+    let stream = session
+        .uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")
+        .await
+        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+    let fetches = stream
+        .try_collect::<Vec<_>>()
+        .await
+        .map_err(|e| PautaError::Imap(friendly_imap_error(&e.to_string())))?;
+
+    let raw = fetches
+        .into_iter()
+        .find_map(|f| f.body().map(|b| b.to_vec()))
+        .ok_or_else(|| PautaError::NotFound("Mensagem não encontrada no servidor.".into()))?;
+
+    Ok(parse_raw_email(&raw))
 }

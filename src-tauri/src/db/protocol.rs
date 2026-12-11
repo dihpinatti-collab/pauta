@@ -37,8 +37,6 @@ pub fn build_dedup_key(
 }
 
 impl Database {
-    /// Insere mensagem nova atribuindo o próximo número de protocolo sequencial
-    /// (nunca reutilizado), ou devolve o número já existente caso a mensagem já tenha entrado.
     pub fn upsert_message_with_protocol(
         &self,
         account_id: &str,
@@ -46,6 +44,21 @@ impl Database {
         uid: u32,
         uidvalidity: u32,
         parsed: &ParsedMessage,
+    ) -> PautaResult<UpsertMessageOutcome> {
+        self.upsert_message_with_protocol_ex(account_id, folder, uid, uidvalidity, parsed, false)
+    }
+
+    /// Insere mensagem nova atribuindo o próximo número de protocolo sequencial
+    /// (nunca reutilizado), ou devolve o número já existente caso a mensagem já tenha entrado.
+    /// `is_partial = true` indica mensagem > 5 MB baixada inicialmente só com cabeçalho + texto.
+    pub fn upsert_message_with_protocol_ex(
+        &self,
+        account_id: &str,
+        folder: FolderKind,
+        uid: u32,
+        uidvalidity: u32,
+        parsed: &ParsedMessage,
+        is_partial: bool,
     ) -> PautaResult<UpsertMessageOutcome> {
         let dedup_key = build_dedup_key(
             account_id,
@@ -104,14 +117,14 @@ impl Database {
                 from_name, from_email, to_addrs, cc_addrs,
                 subject, preview, date_iso, date_ts,
                 body_text, body_html_blocked, body_html_images, has_remote_images,
-                is_read_local, read_at_local, created_at
+                is_read_local, read_at_local, is_partial, created_at
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5,
                 ?6, ?7, ?8, ?9, ?10,
                 ?11, ?12, ?13, ?14,
                 ?15, ?16, ?17, ?18,
                 ?19, ?20, ?21, ?22,
-                0, NULL, ?23
+                0, NULL, ?23, ?24
             )",
             params![
                 new_id,
@@ -136,6 +149,7 @@ impl Database {
                 parsed.body_html_blocked,
                 parsed.body_html_images,
                 if parsed.has_remote_images { 1 } else { 0 },
+                if is_partial { 1 } else { 0 },
                 now_iso,
             ],
         )?;

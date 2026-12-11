@@ -93,6 +93,7 @@ impl Database {
                 is_read_local INTEGER NOT NULL DEFAULT 0,
                 read_at_local TEXT,
                 removed_at_server TEXT,
+                is_partial INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
 
@@ -126,13 +127,16 @@ impl Database {
         )?;
 
         // Migração aditiva segura para bancos SQLite criados antes desta revisão.
-        let has_removed_col: bool = conn
+        let existing_cols: Vec<String> = conn
             .prepare("PRAGMA table_info(messages)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .filter_map(Result::ok)
-            .any(|name| name == "removed_at_server");
-        if !has_removed_col {
+            .collect();
+        if !existing_cols.iter().any(|name| name == "removed_at_server") {
             conn.execute("ALTER TABLE messages ADD COLUMN removed_at_server TEXT", [])?;
+        }
+        if !existing_cols.iter().any(|name| name == "is_partial") {
+            conn.execute("ALTER TABLE messages ADD COLUMN is_partial INTEGER NOT NULL DEFAULT 0", [])?;
         }
         Ok(())
     }

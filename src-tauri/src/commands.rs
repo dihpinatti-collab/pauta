@@ -14,8 +14,8 @@ use crate::links::validate_external_url;
 use crate::db::queries::ListMessagesFilter;
 use crate::db::Database;
 use crate::error::{PautaError, PautaResult};
-use crate::mail::imap::{test_imap_readonly, ImapAuth};
-use crate::mail::oauth::authorize_microsoft_pkce;
+use crate::mail::imap::{fetch_full_message_readonly, test_imap_readonly, ImapAuth};
+use crate::mail::oauth::{authorize_microsoft_pkce, get_or_refresh_microsoft_access_token};
 use crate::mail::sync::{snapshot_statuses, sync_all_accounts, sync_one_account, StatusMap};
 use crate::mail::{Account, AccountSyncStatus, FolderKind, MessageDetail, MessageSummary, Provider, TlsMode};
 use crate::secrets::{self, TokenCache};
@@ -322,7 +322,37 @@ pub fn list_messages(
 }
 
 #[tauri::command]
-pub fn get_message(state: State<'_, AppState>, message_id: String) -> PautaResult<MessageDetail> {
+pub async fn get_message(
+    state: State<'_, AppState>,
+    message_id: String,
+) -> PautaResult<MessageDetail> {
+    // Se a mensagem > 5 MB foi baixada parcialmente, tenta hidratar sob demanda via EXAMINE + BODY.PEEK[].
+    // Se estiver offline, exibe o conteúdo parcial já em cache sem travar.
+    if let Some((account_id, folder, uid, true)) = state.db.get_message_partial_meta(&message_id)? {
+        if let Ok(Some(account)) = state.db.get_account(&account_id) {
+            let auth_opt = match account.provider {
+                Provider::Hotmail => {
+                    if let Some(cid) = load_config().microsoft_client_id {
+                        get_or_refresh_microsoft_access_token(&account.id, &cid, &state.token_cache)
+                            .await
+                            .ok()
+                            .map(|access_token| ImapAuth::XOAuth2 { access_token })
+                    } else {
+                        None
+                    }
+                }
+                Provider::Gmail | Provider::Imap => {
+                    secrets::get_password(&account.id).ok().map(ImapAuth::Password)
+                }
+            };
+            if let Some(auth) = auth_opt {
+                if let Ok(full_parsed) = fetch_full_message_readonly(&account, auth, folder, uid).await {
+                    let _ = state.db.hydrate_partial_message(&message_id, &full_parsed);
+                }
+            }
+        }
+    }
+
     state.db.get_message_and_mark_read_local(&message_id)
 }
 

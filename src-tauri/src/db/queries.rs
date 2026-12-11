@@ -398,6 +398,77 @@ impl Database {
         Ok(count)
     }
 
+    /// Retorna metadados de busca sob demanda para mensagens parciais (> 5 MB).
+    pub fn get_message_partial_meta(
+        &self,
+        message_id: &str,
+    ) -> PautaResult<Option<(String, FolderKind, u32, bool)>> {
+        let conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT account_id, folder, uid, is_partial FROM messages WHERE id = ?1",
+                params![message_id],
+                |r| {
+                    let folder_s: String = r.get(1)?;
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        FolderKind::from_str(&folder_s),
+                        r.get::<_, i64>(2)? as u32,
+                        r.get::<_, i64>(3)? != 0,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Hidrata o corpo completo e os anexos de uma mensagem anteriormente baixada parcialmente (> 5 MB),
+    /// preservando o mesmo número de protocolo e o estado local de leitura.
+    pub fn hydrate_partial_message(
+        &self,
+        message_id: &str,
+        parsed: &crate::mail::parser::ParsedMessage,
+    ) -> PautaResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE messages
+             SET body_text = ?1,
+                 body_html_blocked = ?2,
+                 body_html_images = ?3,
+                 has_remote_images = ?4,
+                 preview = ?5,
+                 is_partial = 0
+             WHERE id = ?6",
+            params![
+                parsed.body_text,
+                parsed.body_html_blocked,
+                parsed.body_html_images,
+                if parsed.has_remote_images { 1 } else { 0 },
+                parsed.preview,
+                message_id,
+            ],
+        )?;
+        tx.execute("DELETE FROM attachments WHERE message_id = ?1", params![message_id])?;
+        for att in &parsed.attachments {
+            let att_id = uuid::Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO attachments (id, message_id, filename, mime_type, size_bytes, content)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    att_id,
+                    message_id,
+                    att.filename,
+                    att.mime_type,
+                    att.content.len() as i64,
+                    att.content,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Marca todas as mensagens ativas da pasta como removidas quando a caixa está vazia no servidor.
     pub fn mark_all_folder_removed(&self, account_id: &str, folder: FolderKind) -> PautaResult<usize> {
         let conn = self.lock()?;
