@@ -26,6 +26,12 @@ pub enum PautaError {
 
     #[error("Erro interno: {0}")]
     Internal(String),
+
+    #[error("Erro na API da OpenAI: {0}")]
+    Api(String),
+
+    #[error("{0}")]
+    BudgetBlocked(String),
 }
 
 impl Serialize for PautaError {

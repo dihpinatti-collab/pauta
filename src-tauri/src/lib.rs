@@ -8,6 +8,7 @@ pub mod links;
 pub mod mail;
 pub mod meetings;
 pub mod norms;
+pub mod openai;
 pub mod secrets;
 
 #[cfg(feature = "desktop")]
