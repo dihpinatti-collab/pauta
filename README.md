@@ -1,40 +1,33 @@
 # Pauta — Caixa de Entrada Consolidada (Windows 11)
 
-O **Pauta** reúne em um único livro de protocolo desktop os e-mails de três contas (Hotmail/Outlook pessoal, Gmail e IMAP corporativo/próprio), mostrando cada mensagem exatamente como chegou — sem IA, sem resumo automático, sem telemetria e sem servidor próprio.
+O **Pauta** reúne em uma única caixa de entrada desktop os e-mails de três contas (Hotmail/Outlook pessoal, Gmail e IMAP corporativo/próprio), mostrando cada mensagem exatamente como chegou — sem IA no conteúdo, sem resumo automático, sem telemetria e sem servidor próprio.
 
-- **Versão atual nesta branch (`fix/v1-revisao`):** `v1` (`0.2.0`) revisada com todas as 5 correções pós-revisão de 11/12/2026 (movimentação segura `MOVE`/`UIDPLUS` sem `EXPUNGE` global, bloqueio de `auxclick`/`target`/`on_new_window`, listas ampliadas de anexos, diálogos nativos do app sem `window.confirm`/`window.alert` e conferência completa das garantias de envio).
-- **Branch `feat/v1-envio`:** implementação inicial da v1 antes desta revisão.
-- **Branch `fix/v0-revisao`:** entrega `v0` estritamente somente leitura com todas as 8 correções da revisão da v0.
+- **Versão atual (`main`):** `v1` (`0.2.0`) consolidada — leitura somente-leitura na sincronização (`EXAMINE` + `BODY.PEEK`), envio explícito via SMTP (`Responder`, `Encaminhar` com anexos e `Novo e-mail`), `Arquivar`/`Excluir` seguros (`UID MOVE` / `UIDPLUS` sem `EXPUNGE` global), diálogos nativos do app, caixa de entrada com indicador de não lido e carimbo de recebimento (data, hora e conta), sem numeração sequencial inventada.
+- **Histórico de branches:** `main` → `fix/v0-revisao` → `feat/v1-envio` → `fix/v1-revisao` → avanço em `main` via fast-forward.
 
 ---
 
-## 1. Instalação, Build e Geração do Instalador via GitHub Actions
+## 1. Passo que só você pode dar (GitHub + Instalador Windows)
 
-### Pré-requisitos de build local no Windows 11
-- **Node.js** 20+
-- **Rust** (`rustup`, target `x86_64-pc-windows-msvc`)
-- **Microsoft Visual Studio 2022 Build Tools** com **"Desenvolvimento para desktop com C++"**
-- **WebView2 Runtime** (nativo no Windows 11)
+Este repositório local ainda **não tem remoto** e o Smart App Control do Windows 11 bloqueia a execução local de binários Rust não assinados — **não o desligue** (ele só volta reinstalando o Windows). Para gerar e baixar o instalador `.msi`/`.exe`:
 
+1. **Crie o repositório no GitHub:** acesse [https://github.com/new](https://github.com/new), crie um repositório privado (ex.: `pauta`) **sem** README, `.gitignore` ou licença.
+2. **Envie o código:** na pasta do projeto, execute:
+   ```powershell
+   git remote add origin https://github.com/<seu-usuario>/pauta.git
+   git push -u origin main
+   ```
+3. **Baixe o instalador do workflow:** no GitHub, abra a aba **Actions** → **Build Windows Installer** → aguarde a execução automática (ou clique em **Run workflow**).
+4. Ao concluir, baixe o artefato **`pauta-windows-installers`** com os instaladores `.msi` (WiX) e `.exe` (NSIS). O mesmo workflow executa `cargo test --lib` em `windows-latest`, cobrindo os testes `#[cfg(windows)]` de DPAPI e `Zone.Identifier`.
+
+### Build local (em Windows 11 sem bloqueio de binários locais)
+- **Pré-requisitos:** Node.js 20+, Rust (`x86_64-pc-windows-msvc`), Visual Studio 2022 Build Tools (C++) e WebView2 Runtime (nativo no Windows 11).
 ```powershell
 npm install
 npm run build              # compila frontend HTML/CSS/TS
 npm run tauri dev          # abre o app em modo desenvolvimento
 npm run tauri build        # gera .msi e .exe em src-tauri\target\release\bundle\
 ```
-
-### Como gerar o instalador `.msi`/`.exe` pelo GitHub Actions (sem mexer no Smart App Control)
-Se o Windows 11 local estiver com o Controle de Aplicativos Inteligente (*Smart App Control*) ativo, **não o desligue** (ele só pode ser reativado reinstalando o Windows). Use o workflow gratuito `.github/workflows/build-windows.yml` em `windows-latest`:
-
-1. Crie um repositório privado no GitHub (ex.: `pauta`) em [https://github.com/new](https://github.com/new) **sem** README/gitignore inicial.
-2. Na pasta do projeto, conecte o remoto e envie a branch desejada:
-   ```powershell
-   git remote add origin https://github.com/<seu-usuario>/pauta.git
-   git push -u origin main
-   git push -u origin fix/v0-revisao
-   ```
-3. No GitHub, abra a aba **Actions** → **Build Windows Installer (v0)** → clique em **Run workflow** (ou aguarde a execução automática do push).
-4. Ao concluir, baixe o artefato **`pauta-windows-installers`** contendo o instalador `.msi` (WiX) e o instalador `.exe` (NSIS). Esse mesmo workflow executa `cargo test --lib` em `windows-latest`, validando inclusive os testes `#[cfg(windows)]` de DPAPI e `Zone.Identifier`.
 
 ---
 
@@ -74,7 +67,7 @@ Se o Windows 11 local estiver com o Controle de Aplicativos Inteligente (*Smart 
 
 | Dado | Localização | Proteção |
 |---|---|---|
-| Banco SQLite (cache + livro de protocolo) | `%APPDATA%\Pauta\pauta.db` | Números de protocolo sequenciais nunca reutilizados |
+| Banco SQLite (cache local de mensagens e anexos) | `%APPDATA%\Pauta\pauta.db` | Schema versionado (`PRAGMA user_version = 2`); exclusões no servidor limpam o cache local correspondente em transação |
 | Refresh token Microsoft (OAuth2) | `%APPDATA%\Pauta\secrets\<account_id>.bin` | Cifrado com **DPAPI do Windows** (`CryptProtectData`, escopo do usuário; sem limite de 2560 bytes). **Nunca** grava `access_token` em disco |
 | Access token Microsoft | Apenas em memória (`TokenCache`) | Renovado automaticamente na abertura e serializado por conta (`tokio::sync::Mutex`) |
 | Senhas Gmail e IMAP | **Gerenciador de Credenciais do Windows** (`PautaDesktopMail`) | Via crate `keyring` (`windows-native`) |
@@ -90,29 +83,34 @@ Se o Windows 11 local estiver com o Controle de Aplicativos Inteligente (*Smart 
   - `async-imap` (`0.10`, `runtime-tokio`) + `tokio-native-tls` (Windows SChannel nativo)
   - `lettre` (`0.11`, `tokio1-native-tls`) — envio SMTP (XOAUTH2 para Hotmail, STARTTLS/TLS para Gmail e IMAP) com `In-Reply-To`, `References` e anexos originais no encaminhamento
   - `mail-parser` (`0.9`) — `text/plain` preferido sobre HTML real
-  - `ammonia` (`4.0`) — sanitização HTML + bloqueio de imagens remotas por padrão
+  - `ammonia` (`4.0`) — sanitização HTML, remoção de `target` em links e bloqueio de imagens remotas por padrão
   - `oauth2` (`4.4`) + loopback `127.0.0.1:<porta>` resiliente a preconnect e `/favicon.ico`
   - `windows-sys` (`0.59`, MIT/Apache) — DPAPI (`CryptProtectData` / `CryptUnprotectData`) para `refresh_token` Microsoft
   - `keyring` (`3.6`, `windows-native`) — senhas curtas (Gmail/IMAP) e fallback fora do Windows
-  - `rusqlite` (`0.32`, `bundled`) — cache local e livro de protocolo
+  - `rusqlite` (`0.32`, `bundled`) — cache local e migrações via `PRAGMA user_version`
   - `window-vibrancy` (`0.6`, MIT/Apache) — efeito Mica/Acrylic do Windows 11 somente na moldura (fallback `--chrome-solid`)
 - **Decisões registradas:**
-  - **Modo somente leitura estrito na v0:** toda caixa abre com `EXAMINE` e baixa com `BODY.PEEK[]` / `BODY.PEEK[HEADER]`.
-  - **Carga preguiçosa > 5 MB:** a sincronização consulta `RFC822.SIZE` e `BODYSTRUCTURE`; mensagens acima de 5 MB baixam inicialmente apenas cabeçalho + parte de texto e hidratam o corpo/anexos sob demanda na abertura (ainda com `EXAMINE` + `BODY.PEEK[]`).
+  - **Sincronização estritamente somente leitura:** toda caixa abre com `EXAMINE` e baixa com `BODY.PEEK[]` / `BODY.PEEK[HEADER]`. E-mails apagados ou movidos no servidor (ou com `UIDVALIDITY` antigo) são removidos do cache local junto com seus anexos em transação, sem tocar no servidor.
+  - **Ordenação da caixa:** `date_ts` decrescente (mais recente primeiro) com `id` como desempate; ordenação alternativa por Remetente.
+  - **Carga preguiçosa > 5 MB:** a sincronização consulta `RFC822.SIZE` e `BODYSTRUCTURE`; mensagens acima de 5 MB baixam inicialmente apenas cabeçalho + parte de texto e hidratam corpo/anexos sob demanda na abertura (ainda com `EXAMINE` + `BODY.PEEK[]`).
   - **IMAP sem TLS:** opção oculta na interface e recusada em builds de release (liberada apenas em debug ou com `PAUTA_ALLOW_INSECURE_IMAP=1` para testes locais).
-  - **Anexos e links:** 57 extensões executáveis/perigosas são bloqueadas com opção apenas de "Mostrar na pasta"; 15 extensões ativas (`html`, `htm`, `svg`, `xml`, `docm`, `xlsm`, `pptm`, `dotm`, `xltm`, `potm`, `ppsm`, `sldm`, `mht`, `mhtml`, `xhtml`) pedem confirmação explícita em diálogo próprio do app; links em HTML têm `target` removido pelo `ammonia`, interceptam `click` e `auxclick`, são abertos apenas se `http`/`https`/`mailto` (com diálogo próprio exibindo texto visível e destino real em mono se divergirem); `on_navigation` bloqueia navegação externa e `on_new_window` recusa qualquer janela nova (`NewWindowResponse::Deny`); CSP `img-src` permite apenas `'self' data: https:`.
-  - **Movimentação segura (Arquivar e Excluir):** lê `CAPABILITY` da sessão; usa `UID MOVE` (RFC 6851) quando disponível, cai para `UID COPY` + `UID STORE \Deleted` + `UID EXPUNGE <uid>` (RFC 4315) quando só há `UIDPLUS`, e recusa sem alterar servidor/banco se o servidor não suportar nenhum dos dois. `session.expunge()` sem UID é proibido em todo `src-tauri/src` (garantido por teste unitário).
+  - **Anexos e links:** 57 extensões executáveis/perigosas são bloqueadas com opção apenas de "Mostrar na pasta"; 15 extensões ativas (`html`, `htm`, `svg`, `xml`, `docm`, `xlsm`, `pptm`, `dotm`, `xltm`, `potm`, `ppsm`, `sldm`, `mht`, `mhtml`, `xhtml`) pedem confirmação explícita em diálogo próprio do app; links em HTML têm `target` removido pelo `ammonia`, interceptam `click` e `auxclick`, abrem apenas `http`/`https`/`mailto` (com diálogo próprio se texto visível e destino divergirem); `on_navigation` bloqueia navegação externa e `on_new_window` recusa janelas novas (`NewWindowResponse::Deny`); CSP `img-src` permite apenas `'self' data: https:`.
+  - **Movimentação segura (Arquivar e Excluir):** lê `CAPABILITY` da sessão; usa `UID MOVE` (RFC 6851) quando disponível, cai para `UID COPY` + `UID STORE \Deleted` + `UID EXPUNGE <uid>` (RFC 4315) quando só há `UIDPLUS`, e recusa sem alterar servidor/banco se o servidor não suportar nenhum dos dois. `move_message_on_server_with_override` (`#[doc(hidden)]`) apenas restringe a estratégia às capacidades anunciadas pelo servidor, jamais amplia. `session.expunge()` sem UID é proibido em todo `src-tauri/src`.
+  - **Envio explícito:** nenhum caminho envia e-mail sem o clique do diretor em **Enviar** (sem envio por atalho, sincronização ou retry automático). `mark_read_on_server` vem desligada por padrão.
 
 ---
 
 ## 6. Testes Automatizados
 
 ```powershell
+# Build frontend
+npm run build
+
 # Testes unitários (Windows nativo ou GitHub Actions windows-latest)
 cd src-tauri
 cargo test --lib
 
-# Testes de integração v0 + v1 contra GreenMail local (Docker)
+# Testes de integração IMAP + SMTP contra GreenMail local (Docker)
 docker compose -f docker/docker-compose.test.yml up -d
 cd src-tauri
 cargo test --test imap_greenmail -- --ignored --test-threads=1
@@ -122,30 +120,33 @@ docker compose -f docker/docker-compose.test.yml down
 
 ---
 
-## 7. Status Honesto (v0 revisada + v1 revisada em `fix/v1-revisao`)
-
-### Cobertura dos caminhos IMAP de movimentação nos testes (GreenMail 2.1.3)
-O **GreenMail 2.1.3** anuncia `CAPABILITY IMAP4rev1 LITERAL+ UIDPLUS SORT IDLE MOVE QUOTA` (suporta **ambos** `MOVE` e `UIDPLUS`). Os testes cobrem todos os três caminhos:
-- **Caminho `MOVE` (RFC 6851, `uid_mv`):** testado ao vivo contra GreenMail em `v1_archive_and_delete_preserve_other_deleted_flagged_messages` (cenários `move-archive` e `move-trash`) e em `v1_reply_threads_correctly_saves_once_in_sent_forwards_attachment_and_moves`.
-- **Caminho `UIDPLUS` (RFC 4315, `uid_copy` + `uid_store \Deleted` + `uid_expunge`):** testado ao vivo contra GreenMail na mesma suíte (`uidplus-archive` e `uidplus-trash`), comprovando que outra mensagem marcada com `\Deleted` sem expunge permanece intacta na `INBOX`.
-- **Caminho sem `MOVE` nem `UIDPLUS`:** testado em `selects_move_then_uidplus_then_unsupported` (unitário) e em `v1_archive_and_delete_preserve_other_deleted_flagged_messages` (integração), confirmando recusa com `"Este servidor não permite mover com segurança. Mova a mensagem pelo webmail."` sem alterar servidor nem banco local.
-- **Proibição de `EXPUNGE` sem UID:** garantida por `forbids_bare_expunge_anywhere_in_src_tree` varrendo todo `src-tauri/src/`.
+## 7. Status Honesto
 
 ### O que foi testado em Docker (Linux `pauta-rust-test` + GreenMail 2.1.3)
-- `npm run build` (`tsc && vite build`): **OK** (0 erros) e `0` ocorrências de `window.confirm`/`window.alert` em `src/`.
-- **33/33 testes unitários Rust:** protocolo, prévia, sanitização HTML (incluindo remoção de `target="_blank"`), cabeçalhos de resposta/encaminhamento, `lettre` MIME + anexos + recusa de corpo vazio ou destinatário inválido, isolamento de `sync.rs` sem SMTP, seleção `MOVE`/`UIDPLUS`/`Unsupported`, proibição de `EXPUNGE` sem UID, DPAPI payload sem `access_token`, `TokenCache`, classificação/higienização de todas as 57 extensões bloqueadas e 15 de confirmação, links externos/`on_navigation`, recusa de IMAP sem TLS em release e loopback OAuth resiliente.
-- **2/2 testes GreenMail v0 (`imap_greenmail`):** mistura das 3 contas, `SEARCH SEEN` vazio, persistência de protocolo, offline e reconciliação de exclusões sem reusar protocolo.
-- **3/3 testes GreenMail v1 (`v1_send_and_actions`):**
-  1. `v1_reply_threads_correctly_saves_once_in_sent_forwards_attachment_and_moves` (thread `In-Reply-To`/`References`, cópia única em `Sent`, encaminhamento com anexo original, mover para `Archive` e `Trash`, `mark_read_on_server` default `false`).
-  2. `v1_archive_and_delete_preserve_other_deleted_flagged_messages` (preservação de mensagem `\Deleted` não-expunged ao arquivar e ao excluir, cobrindo `MOVE`, `UIDPLUS` e recusa em servidor sem suporte).
-  3. `v1_smtp_failure_does_not_mark_message_replied` (falha SMTP não marca a mensagem como respondida).
+- **`npm run build` (`tsc && vite build`):** **OK** (0 erros) e `0` ocorrências de `window.confirm`/`window.alert` em `src/`.
+- **33/33 testes unitários Rust (`cargo test --no-default-features --lib`):**
+  - Migração versionada SQLite (`PRAGMA user_version` → 2) preservando mensagens ativas, estado de leitura/resposta e anexos ao remover o esquema legado;
+  - Extração de prévia e preferência por `text/plain`;
+  - Sanitização HTML (`ammonia`), remoção de `target="_blank"` e bloqueio de imagens remotas;
+  - Cabeçalhos de resposta/encaminhamento (`In-Reply-To`, `References`, citação);
+  - `lettre` MIME + anexos + recusa de corpo vazio ou destinatário inválido + isolamento de `sync.rs` sem SMTP;
+  - Seleção de movimentação `MOVE`/`UIDPLUS`/`Unsupported`, restrição estrita em `resolve_move_strategy` (nunca amplia capacidades) e proibição de `EXPUNGE` sem UID em `src-tauri/src/`;
+  - Payload DPAPI sem `access_token`, `TokenCache`, classificação/higienização de 57 extensões bloqueadas e 15 de confirmação, links externos/`on_navigation`, recusa de IMAP sem TLS em release e loopback OAuth resiliente.
+- **2/2 testes de integração GreenMail (`imap_greenmail`):**
+  1. `greenmail_sync_preserves_server_unseen_state_and_dedup` — mistura das 3 contas ordenadas por hora, `SEARCH SEEN` vazio no servidor, reabertura sem duplicação e tratamento de conta offline.
+  2. `greenmail_deleted_message_and_attachments_disappear_on_next_sync` — exclusão no servidor remove mensagem e anexos do cache local na sincronização seguinte preservando as demais e mantendo `SEARCH SEEN` vazio.
+- **3/3 testes de integração GreenMail (`v1_send_and_actions`):**
+  1. `v1_reply_threads_correctly_saves_once_in_sent_forwards_attachment_and_moves` — thread `In-Reply-To`/`References`, cópia única em `Sent`, encaminhamento com anexo original, mover para `Archive` e `Trash`, `mark_read_on_server` desligado por padrão.
+  2. `v1_archive_and_delete_preserve_other_deleted_flagged_messages` — cobre `MOVE` (RFC 6851), `UIDPLUS` (RFC 4315) e recusa em servidor sem suporte, provando que outra mensagem marcada com `\Deleted` sem expunge permanece intacta na `INBOX`.
+  3. `v1_smtp_failure_does_not_mark_message_replied` — falha SMTP mantém a mensagem não marcada como respondida.
+- **Conferência visual (`docs/capturas/`):** capturas lado a lado do modo navegador (`npm run dev`, dados de demonstração) e de `_originais/mockup-index.html` a `1440×900` e `390×844` (`app-1440x900.png`, `mockup-1440x900.png`, `app-390x844.png`, `mockup-390x844.png`).
 
-### O que só o workflow do Windows (`windows-latest`) testa
+### O que só o workflow do GitHub Actions (`windows-latest`) testa
 - `secrets::tests::dpapi_roundtrip_handles_4000_char_token` (`#[cfg(windows)]`).
 - `attachments::tests::writes_ntfs_zone_identifier_mark_of_the_web` (`#[cfg(windows)]`).
 - Compilação desktop completa (`tauri` 2.13 com `on_new_window(NewWindowResponse::Deny)` + `window-vibrancy` Mica/Acrylic) e geração dos instaladores `.msi` / `.exe`.
 
-### O que continua sem teste com conta real
-- Leitura, movimentação (`MOVE`) e envio ao vivo em Hotmail pessoal (OAuth2 Entra ID + `outlook.office365.com:993` / `smtp-mail.outlook.com:587`) e Gmail (`imap.gmail.com:993` / `smtp.gmail.com:587` com senha de app), aguardando contas de teste e `microsoft_client_id`.
-- Conferência manual visual dos novos diálogos nativos (`noticeDlg`) dentro da janela Tauri compilada no Windows 11.
-
+### O que ficou sem testar
+- Leitura, movimentação (`MOVE`) e envio ao vivo com contas reais de teste em Hotmail pessoal (OAuth2 Entra ID + `outlook.office365.com:993` / `smtp-mail.outlook.com:587`) e Gmail (`imap.gmail.com:993` / `smtp.gmail.com:587` com senha de app).
+- Conferência manual interativa dos diálogos nativos e do efeito Mica/Acrylic dentro da janela Tauri instalada no Windows 11.
+- Recursos explicitamente fora de escopo: reuniões, respostas de IA e agenda (a aba `Agente · Ctrl+J` permanece visível e desativada com `"Em breve"`).
