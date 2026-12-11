@@ -36,6 +36,7 @@ fn platform_label(p: MeetingPlatform) -> &'static str {
         MeetingPlatform::Zoom => "Zoom",
         MeetingPlatform::Whatsapp => "WhatsApp",
         MeetingPlatform::Presencial => "Presencial",
+        MeetingPlatform::Outra => "Outra plataforma",
     }
 }
 

@@ -1,3 +1,4 @@
+pub mod context;
 pub mod links;
 pub mod minutes;
 pub mod signals;
@@ -24,6 +25,8 @@ pub enum MeetingPlatform {
     Zoom,
     Whatsapp,
     Presencial,
+    /// Chamada em app não detectado (ex.: Meet no navegador).
+    Outra,
 }
 
 impl MeetingPlatform {
@@ -34,6 +37,7 @@ impl MeetingPlatform {
             Self::Zoom => "zoom",
             Self::Whatsapp => "whatsapp",
             Self::Presencial => "presencial",
+            Self::Outra => "outra",
         }
     }
 
@@ -43,6 +47,7 @@ impl MeetingPlatform {
             "teams" => Self::Teams,
             "zoom" => Self::Zoom,
             "whatsapp" => Self::Whatsapp,
+            "outra" => Self::Outra,
             _ => Self::Presencial,
         }
     }
@@ -225,7 +230,7 @@ pub struct CreateMeetingInput {
     pub consent_notice_text: String,
 }
 
-const PUBLIC_EMAIL_DOMAINS: &[&str] = &[
+pub(crate) const PUBLIC_EMAIL_DOMAINS: &[&str] = &[
     "gmail.com",
     "googlemail.com",
     "hotmail.com",
@@ -289,13 +294,12 @@ impl Database {
                 "Texto do aviso de consentimento LGPD não pode estar vazio.".into(),
             ));
         }
-        let title = input.title.trim();
+        // Gravação rápida: sem título vira "Nova gravação"; o cliente pode vir depois, por sugestão.
+        let title = match input.title.trim() {
+            "" => context::DEFAULT_RECORDING_TITLE,
+            t => t,
+        };
         let client_name = input.client_name.trim();
-        if title.is_empty() || client_name.is_empty() {
-            return Err(PautaError::Config(
-                "Informe título e cliente da reunião.".into(),
-            ));
-        }
 
         let id = Uuid::new_v4().to_string();
         let started_at = now.to_rfc3339();

@@ -3,6 +3,7 @@ import {
   type CreateMeetingInput,
   type LiveUpdate,
   type MeetingDetail,
+  type MeetingMode,
   type MeetingQuestion,
   type MeetingSummary,
   type Platform,
@@ -27,7 +28,7 @@ export interface MeetingsHooks {
 }
 
 const PNAME: Record<Platform, string> = {
-  meet: "Google Meet", teams: "Microsoft Teams", zoom: "Zoom", whatsapp: "WhatsApp", presencial: "Presencial",
+  meet: "Google Meet", teams: "Microsoft Teams", zoom: "Zoom", whatsapp: "WhatsApp", presencial: "Presencial", outra: "Chamada",
 };
 const STATE_LABEL: Record<QuestionState, [string, string]> = {
   respondida: ["ok", "Respondida"], pendente: ["pend", "Pendente"], virou_email: ["mail", "Virou e-mail"],
@@ -59,8 +60,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
   let selected: string | null = null;
   let detail: MeetingDetail | null = null;
   let tab: "escopo" | "perguntas" | "transcricao" | "ata" = "perguntas";
-  /** Formulário de nova reunião aberto na área de leitura. */
-  let composing = false;
   /** Texto da ata ainda não salvo, por reunião: sobrevive a troca de aba e a redesenhos. */
   const minutesDraft = new Map<string, string>();
   const autosaveTimers = new Map<string, number>();
@@ -107,7 +106,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
   function leave() {
     if (!active) return;
     active = false;
-    composing = false;
     state.view = "mail";
     setNavCurrent();
     applyChrome();
@@ -144,7 +142,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
   }
 
   function updateDeleteButton() {
-    if (active) $<HTMLButtonElement>("#del").disabled = !detail || composing;
+    if (active) $<HTMLButtonElement>("#del").disabled = !detail;
   }
 
   async function refresh() {
@@ -157,9 +155,9 @@ export function setupMeetings(hooks: MeetingsHooks) {
     await updateCounts();
     if (!active) return;
     if (selected && !list.some((m) => m.id === selected)) selected = null;
-    if (!selected && list.length && !composing) selected = list[0].id;
+    if (!selected && list.length) selected = list[0].id;
     renderList();
-    if (!composing) await loadDetail();
+    await loadDetail();
   }
 
   async function updateCounts() {
@@ -183,18 +181,19 @@ export function setupMeetings(hooks: MeetingsHooks) {
         lastDay = day;
       }
       const pend = m.pending_questions > 0;
-      html += `<div class="row meet-row${pend ? " unread" : ""}" role="option" data-mid="${esc(m.id)}" aria-selected="${!composing && selected === m.id}">
-        <span class="udot"${pend ? ' role="img" aria-label="Pergunta sem resposta"' : ""}></span>
+      const rec = m.id === liveId;
+      html += `<div class="row meet-row${pend ? " unread" : ""}${rec ? " recording" : ""}" role="option" data-mid="${esc(m.id)}" aria-selected="${selected === m.id}">
+        ${rec ? '<span class="rec-dot" role="img" aria-label="Gravando"></span>' : `<span class="udot"${pend ? ' role="img" aria-label="Pergunta sem resposta"' : ""}></span>`}
         <span class="mark" title="${PNAME[m.platform]}"><svg><use href="#p-${m.platform}"/></svg></span>
-        <span class="from">${esc(m.client_name || "Sem cliente")}</span>
+        <span class="from">${esc(m.client_name || (rec ? "Gravando…" : "Sem cliente"))}</span>
         <span class="subj"><b>${esc(m.title)}</b>${m.scope ? ` — ${esc(m.scope)}` : ""}</span>
-        <span class="time">${hhmm(m.started_at)} · ${duration(m)}</span></div>`;
+        <span class="time">${rec ? `<span class="num" data-liveclock>${liveClock()}</span>` : `${hhmm(m.started_at)} · ${duration(m)}`}</span></div>`;
     }
     rowsEl.innerHTML =
       html ||
       (search
         ? `<div class="empty"><strong>Nada para “${esc(search)}”</strong><button class="btn" type="button" id="meetClearSearch">Limpar busca</button></div>`
-        : `<div class="empty"><strong>${filter === "pending" ? "Nenhuma pergunta pendente" : "Nenhuma reunião"}</strong>Comece uma em Nova reunião, na barra acima.</div>`);
+        : `<div class="empty"><strong>${filter === "pending" ? "Nenhuma pergunta pendente" : "Nenhuma reunião"}</strong>Comece uma em Nova gravação, na barra acima.</div>`);
     const clr = document.getElementById("meetClearSearch");
     if (clr) clr.onclick = () => clearSearch();
     rowsEl.querySelectorAll<HTMLElement>("[data-mid]").forEach((row) => {
@@ -205,26 +204,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
     $("#winTitle").textContent = `Reuniões — ${filter === "pending" ? "perguntas pendentes" : "todas"}`;
   }
 
-  function formDirty() {
-    return ["#nmTitle", "#nmClient", "#nmPeople", "#nmScope"].some(
-      (sel) => (document.querySelector(sel) as HTMLInputElement | null)?.value.trim(),
-    );
-  }
-
   async function select(id: string) {
-    if (composing && formDirty()) {
-      const ok = await openNoticeDialog({
-        title: "Descartar nova reunião",
-        lead: "O formulário de nova reunião tem dados preenchidos que ainda não foram usados.",
-        details: [],
-        safeLabel: "Continuar editando",
-        actionLabel: "Descartar",
-        actionStyle: "danger",
-      });
-      if (!ok) return;
-    }
     selected = id;
-    composing = false;
     renderList();
     await loadDetail();
     document.getElementById("body")?.classList.add("reading");
@@ -237,7 +218,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (!active || !list.length) return;
     const i = list.findIndex((m) => m.id === selected);
     const next = i === -1 ? (delta > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, i + delta));
-    if (list[next].id !== selected || composing) {
+    if (list[next].id !== selected) {
       void select(list[next].id);
       rowsEl.querySelector(`[data-mid="${CSS.escape(list[next].id)}"]`)?.scrollIntoView({ block: "nearest" });
     }
@@ -331,7 +312,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
       : `<p class="muted">Nenhum e-mail ligado a ${esc(m.client_name || "este cliente")}.</p>`;
 
     readEl.innerHTML = `<div class="read-inner scroll">
-      <div class="head-wrap"><div><h3>${esc(m.title)}</h3>
+      <div class="head-wrap"><div><h3><button type="button" class="title-edit" id="titleEdit" title="Clique para renomear">${esc(m.title)}</button></h3>
+        <div class="ctx-box" id="ctxBox" hidden></div>
         <dl class="meta meet-meta">
           <dt>Cliente</dt><dd>${esc(m.client_name || "—")}</dd>
           <dt>Participantes</dt><dd>${esc(people)}</dd>
@@ -339,7 +321,9 @@ export function setupMeetings(hooks: MeetingsHooks) {
           <dt>Custo</dt><dd class="num">${usd(m.cost_usd)}</dd>
           <dt>Apagar em</dt><dd class="num">${new Date(m.expires_at).toLocaleDateString("pt-BR")}</dd>
         </dl></div>
-        <div class="stamp" aria-label="Carimbo de gravação">${m.ended_at ? "Gravada" : "Ao vivo"}<b>${hhmm(m.started_at)}</b>${new Date(m.started_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })}<br>${PNAME[m.platform]}<span class="lido">${duration(m)}</span></div>
+        ${m.id === liveId
+          ? `<div class="stamp recording" aria-label="Gravando agora"><span class="rec-dot" aria-hidden="true"></span>${livePaused ? "Pausada" : "Gravando"}<b class="num" data-liveclock>${liveClock()}</b>`
+          : `<div class="stamp" aria-label="Carimbo de gravação">${m.ended_at ? "Gravada" : "Ao vivo"}<b>${hhmm(m.started_at)}</b>`}${new Date(m.started_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })}<br>${PNAME[m.platform]}<span class="lido">${duration(m)}</span></div>
       </div>
       <div class="mtabs" role="tablist">
         ${(
@@ -364,6 +348,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
         readEl.querySelector<HTMLButtonElement>(`[data-mtab="${tab}"]`)?.focus();
       };
     });
+    $("#titleEdit").onclick = () => editTitle(m.id, m.title);
+    void renderSuggestions(m.id);
     const mt = document.getElementById("minutesText") as HTMLTextAreaElement | null;
     if (mt) {
       const mid = m.id;
@@ -414,6 +400,62 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (ma) ma.onclick = () => void save(true);
   }
 
+  function editTitle(id: string, current: string) {
+    const h = $("#titleEdit").parentElement!;
+    h.innerHTML = `<input class="title-input" id="titleIn" value="${esc(current)}" aria-label="Título da reunião" />`;
+    const inp = $<HTMLInputElement>("#titleIn");
+    inp.focus();
+    inp.select();
+    let done = false;
+    const finish = async (save: boolean) => {
+      if (done) return;
+      done = true;
+      const t = inp.value.trim();
+      if (save && t && t !== current) await mapi.updateMeetingInfo(id, t, null).catch(showErr);
+      await refresh();
+    };
+    inp.onkeydown = (e) => {
+      if (e.key === "Enter") void finish(true);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        void finish(false);
+      }
+    };
+    inp.onblur = () => void finish(true);
+  }
+
+  /** Contexto que chega sozinho: cada sugestão vem com o motivo e um botão Confirmar. */
+  async function renderSuggestions(id: string) {
+    const s = await mapi.suggestContext(id).catch(() => null);
+    const box = document.getElementById("ctxBox");
+    if (!box || !s || detail?.summary.id !== id) return;
+    const items: string[] = [];
+    if (s.title) items.push(`<li><span>Título: <b>${esc(s.title)}</b><small>da primeira pergunta do cliente</small></span><button class="btn" type="button" data-ctx="title">Usar</button></li>`);
+    if (s.client_name) items.push(`<li><span>Cliente: <b>${esc(s.client_name)}</b><small>${esc(s.client_evidence ?? "")}</small></span><button class="btn" type="button" data-ctx="client">Confirmar</button></li>`);
+    s.participants.forEach((p, i) =>
+      items.push(`<li><span>Participante: <b>${esc(p.name)}</b> &lt;${esc(p.email)}&gt;<small>${esc(p.evidence)}</small></span><button class="btn" type="button" data-ctx="p${i}">Confirmar</button></li>`),
+    );
+    box.hidden = !items.length;
+    box.innerHTML = items.length ? `<h4>O Pauta reconheceu</h4><ul>${items.join("")}</ul>` : "";
+    box.querySelectorAll<HTMLButtonElement>("[data-ctx]").forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        const k = b.dataset.ctx!;
+        try {
+          if (k === "title") await mapi.updateMeetingInfo(id, s.title, null);
+          else if (k === "client") await mapi.setMeetingClient(id, s.client_name!, s.client_key);
+          else {
+            const p = s.participants[Number(k.slice(1))];
+            await mapi.addParticipant(id, p.name, p.email);
+          }
+        } catch (e) {
+          showErr(e);
+        }
+        await refresh();
+      };
+    });
+  }
+
   /** Salva o rascunho da ata sozinho, 1,5 s depois da última tecla. Editar ata aprovada a devolve a rascunho. */
   function scheduleAutosave(mid: string) {
     const t = autosaveTimers.get(mid);
@@ -447,7 +489,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
 
   /** Excluir da barra de ferramentas na seção Reuniões. Apaga de vez: pede confirmação nomeando a reunião. */
   async function deleteSelected() {
-    if (!active || !detail || composing) return;
+    if (!active || !detail) return;
     const m = detail.summary;
     const ok = await openNoticeDialog({
       title: "Excluir reunião",
@@ -467,6 +509,13 @@ export function setupMeetings(hooks: MeetingsHooks) {
     } catch (e) {
       showErr(e);
     }
+  }
+
+  function liveClock() {
+    const s = Math.max(0, Math.floor((Date.now() - liveStart) / 1000));
+    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+    const ss = String(s % 60).padStart(2, "0");
+    return s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
   }
 
   // ---------- gaveta do agente ----------
@@ -507,7 +556,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       panel.innerHTML = `
         ${liveError ? `<p class="err-line">${esc(liveError)}</p>` : ""}
         <p class="muted">Nenhuma reunião gravando agora.</p>
-        <div class="sealrow"><span></span><button class="btn primary" type="button" id="drawerNew">Nova reunião</button></div>
+        <div class="sealrow"><span></span><button class="btn primary" type="button" id="drawerNew">Nova gravação</button></div>
         <p class="notice"><svg class="i"><use href="#i-shield"/></svg>Durante a gravação, aqui aparecem a transcrição e as perguntas do cliente com a resposta e a fonte.</p>`;
       $("#drawerNew").onclick = () => {
         setDrawer(false);
@@ -577,87 +626,110 @@ export function setupMeetings(hooks: MeetingsHooks) {
   }
 
   /** Abre o formulário de nova reunião na área de leitura da seção Reuniões. */
+  /**
+   * Nova gravação: modal de confirmação (aviso LGPD + onde é a conversa) e contagem 3‑2‑1
+   * com Cancelar. Só ao fim da contagem a reunião é criada e o áudio começa a ser enviado.
+   * Título, cliente e participantes chegam depois, como sugestões (ver renderSuggestions).
+   */
   async function openNewMeeting() {
-    if (!active) await enter(filter);
     if (liveId) {
-      hooks.toast("Já há uma reunião gravando. Encerre-a no painel do Agente (Ctrl+J) antes de começar outra.");
+      hooks.toast("Já há uma gravação em andamento. Encerre-a no Agente (Ctrl+J) antes de começar outra.");
       setDrawer(true);
       return;
     }
-    if (composing) {
-      document.getElementById("nmTitle")?.focus();
-      return;
+    const [notice, status, detected] = await Promise.all([
+      mapi.getLgpdNotice().catch(() => ""),
+      mapi.getOpenAiStatus().catch(() => null),
+      mapi.detectCallPlatform().catch(() => null),
+    ]);
+    const d = recDialog();
+    let mode: MeetingMode = "remota";
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer !== null) window.clearInterval(timer);
+      timer = null;
+    };
+    d.onclose = stop;
+
+    const confirmStep = () => {
+      d.innerHTML = `<div class="titlebar"><button class="close" type="button" aria-label="Fechar" data-x></button><h1 id="recDlgT">Nova gravação</h1></div>
+        <div class="dbody">
+          <div class="rec-where" role="radiogroup" aria-label="Onde é a conversa">
+            <button type="button" role="radio" data-mode="remota" aria-checked="${mode === "remota"}">Chamada neste PC</button>
+            <button type="button" role="radio" data-mode="presencial" aria-checked="${mode === "presencial"}">Na sala</button>
+          </div>
+          <p class="rec-hint">${
+            mode === "presencial"
+              ? "Só o microfone grava. Tudo o que for dito pode virar pergunta do cliente."
+              : detected
+                ? `Chamada detectada: <b>${PNAME[detected]}</b>. Seu microfone e o som do computador gravam em canais separados.`
+                : "Entre na chamada neste computador. Seu microfone e o som do computador gravam em canais separados."
+          }</p>
+          <p class="rec-notice"><svg class="i"><use href="#i-shield"/></svg><span>${esc(notice)}</span></p>
+          ${status && !status.has_key ? `<p class="err-line">Chave da OpenAI não cadastrada: a gravação não começa. Informe em Agente › OpenAI e custos.</p>` : ""}
+        </div>
+        <div class="dfoot"><button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="recOk">Avisei, gravar</button></div>`;
+      d.querySelectorAll<HTMLButtonElement>("[data-x]").forEach((x) => (x.onclick = () => d.close()));
+      d.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach(
+        (x) => (x.onclick = () => ((mode = x.dataset.mode as MeetingMode), confirmStep())),
+      );
+      $<HTMLButtonElement>("#recOk", d).focus();
+      $<HTMLButtonElement>("#recOk", d).onclick = () => countdownStep();
+    };
+
+    const countdownStep = () => {
+      let n = 3;
+      d.innerHTML = `<div class="titlebar"><button class="close" type="button" aria-label="Fechar" data-x></button><h1 id="recDlgT">Nova gravação</h1></div>
+        <div class="dbody rec-count"><span class="num" id="recN" aria-live="assertive">${n}</span><p>A gravação começa em instantes.</p></div>
+        <div class="dfoot"><button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="recNow">Começar agora</button></div>`;
+      d.querySelectorAll<HTMLButtonElement>("[data-x]").forEach((x) => (x.onclick = () => d.close()));
+      const go = () => {
+        stop();
+        d.close();
+        void startRecording(mode, mode === "presencial" ? "presencial" : (detected ?? "outra"), notice);
+      };
+      $<HTMLButtonElement>("#recNow", d).onclick = go;
+      $<HTMLButtonElement>("#recNow", d).focus();
+      timer = window.setInterval(() => {
+        n -= 1;
+        if (n <= 0) return go();
+        $("#recN", d).textContent = String(n);
+      }, 1000);
+    };
+
+    confirmStep();
+    if (!d.open) d.showModal();
+  }
+
+  function recDialog(): HTMLDialogElement {
+    let d = document.getElementById("recDlg") as HTMLDialogElement | null;
+    if (!d) {
+      d = document.createElement("dialog");
+      d.id = "recDlg";
+      d.className = "rec-dlg";
+      d.setAttribute("aria-labelledby", "recDlgT");
+      document.body.appendChild(d);
     }
-    composing = true;
-    renderList();
-    void renderNewForm();
-    document.getElementById("body")?.classList.add("reading");
-    const back = document.getElementById("back");
-    if (back) back.dataset.on = "1";
+    return d;
   }
 
-  async function renderNewForm() {
-    updateDeleteButton();
-    const [notice, status] = await Promise.all([mapi.getLgpdNotice().catch(() => ""), mapi.getOpenAiStatus().catch(() => null)]);
-    if (!composing) return;
-    readEl.innerHTML = `<div class="read-inner scroll">
-      <form class="mform new-meet" id="newMeetForm" novalidate>
-        <h3>Nova reunião</h3>
-        <p class="notice"><svg class="i"><use href="#i-shield"/></svg>Entre na chamada neste computador antes de iniciar. Canal Eu = seu microfone; canal Outros = áudio do computador. Só falas do canal Outros viram pergunta do cliente.</p>
-        ${status && !status.has_key ? `<p class="err-line">Chave da OpenAI não cadastrada. Informe em Agente › OpenAI e custos.</p>` : ""}
-        <label class="field"><span>Título</span><input id="nmTitle" required placeholder="Assunto da reunião" /></label>
-        <label class="field"><span>Cliente</span><input id="nmClient" placeholder="Empresa" /></label>
-        <label class="field"><span>Plataforma</span><select id="nmPlat">${(Object.keys(PNAME) as Platform[])
-          .map((p) => `<option value="${p}">${PNAME[p]}</option>`)
-          .join("")}</select></label>
-        <label class="field"><span>Participantes</span><textarea id="nmPeople" rows="2" placeholder="Um por linha: Nome <email@cliente.com.br>"></textarea></label>
-        <label class="field"><span>Escopo</span><textarea id="nmScope" rows="2" placeholder="O que será tratado"></textarea></label>
-        <label class="consent-box"><input type="checkbox" id="nmConsent" /><span>${esc(notice)} Confirmo que avisei todos os participantes.</span></label>
-        <p class="err-line" id="nmErr" hidden></p>
-        <div class="sealrow"><button class="btn" type="button" id="nmCancel">Cancelar</button><button class="btn primary" type="submit" id="nmStart">Iniciar reunião</button></div>
-      </form></div>`;
-    $("#newMeetForm").onsubmit = (e) => {
-      e.preventDefault();
-      void startMeeting(notice);
-    };
-    $("#nmCancel").onclick = () => {
-      composing = false;
-      if (!selected && list.length) selected = list[0].id;
-      renderList();
-      void loadDetail();
-    };
-    $<HTMLInputElement>("#nmTitle").focus();
-  }
-
-  async function startMeeting(notice: string) {
-    const err = $("#nmErr");
-    const title = $<HTMLInputElement>("#nmTitle").value.trim();
-    const consent = $<HTMLInputElement>("#nmConsent").checked;
-    const people = parsePeople($<HTMLTextAreaElement>("#nmPeople").value);
-    const fail = (t: string) => {
-      err.hidden = false;
-      err.textContent = t;
-    };
-    if (!title) return fail("Informe o título da reunião.");
-    if (!consent) return fail("Confirme que os participantes foram avisados da transcrição.");
-    const platform = $<HTMLSelectElement>("#nmPlat").value as Platform;
+  async function startRecording(mode: MeetingMode, platform: Platform, notice: string) {
     const input: CreateMeetingInput = {
-      title,
-      client_name: $<HTMLInputElement>("#nmClient").value.trim(),
+      title: "",
+      client_name: "",
       platform,
-      mode: platform === "presencial" ? "presencial" : "remota",
-      scope: $<HTMLTextAreaElement>("#nmScope").value.trim(),
+      mode,
+      scope: "",
       client_key: null,
-      participants: people,
+      participants: [],
       consent_confirmed: true,
       consent_notice_text: notice,
     };
-    const btn = $<HTMLButtonElement>("#nmStart");
-    btn.disabled = true;
+    let created: MeetingSummary | null = null;
     try {
-      const m = await mapi.createMeeting(input);
-      const s = await mapi.startLive(m.id);
-      liveId = s.meeting_id;
+      created = await mapi.createMeeting(input);
+      const st = await mapi.startLive(created.id);
+      liveId = st.meeting_id;
       livePaused = false;
       liveStart = Date.now();
       liveTurns = [];
@@ -665,13 +737,15 @@ export function setupMeetings(hooks: MeetingsHooks) {
       livePartial = null;
       liveError = "";
       tabAgent.querySelector(".live")?.removeAttribute("hidden");
-      selected = m.id;
-      composing = false;
-      if (active) await refresh();
-      setDrawer(true);
+      selected = created.id;
+      tab = "transcricao";
+      if (!active) await enter(filter);
+      else await refresh();
     } catch (e) {
-      btn.disabled = false;
-      fail(errText(e));
+      // Se a gravação não começou, a reunião vazia não fica na lista.
+      if (created) await mapi.deleteMeeting(created.id).catch(() => {});
+      hooks.alert("A gravação não começou", errText(e));
+      if (active) await refresh();
     }
   }
 
@@ -703,7 +777,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         break;
     }
     if (drawer.classList.contains("open")) void renderLivePanel();
-    else if (active && selected === liveId && (u.kind === "turn" || u.kind === "question")) void loadDetail();
+    if (active && selected === liveId && (u.kind === "turn" || u.kind === "question")) void loadDetail();
   }
 
   // ---------- base legal (gaveta) ----------
@@ -978,11 +1052,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
     void runLawSearch();
   };
   window.setInterval(() => {
+    if (!liveId) return;
+    const text = liveClock();
     const c = document.getElementById("liveClock");
-    if (c && liveId) {
-      const s = Math.floor((Date.now() - liveStart) / 1000);
-      c.textContent = `${String(Math.floor(s / 3600)).padStart(2, "0")}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-    }
+    if (c) c.textContent = text;
+    document.querySelectorAll("[data-liveclock]").forEach((el) => (el.textContent = text));
   }, 1000);
 
   void mapi.onLive(onLive);
@@ -1047,7 +1121,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     clearSearch,
     move,
     deleteSelected: () => void deleteSelected(),
-    hasSelection: () => Boolean(detail) && !composing,
+    hasSelection: () => Boolean(detail),
     openNewMeeting: () => void openNewMeeting(),
     toggleDrawer: () => setDrawer(!drawer.classList.contains("open")),
     closeDrawer: () => setDrawer(false),
@@ -1064,18 +1138,6 @@ function hostOf(url: string): string {
   } catch {
     return url;
   }
-}
-
-function parsePeople(raw: string): { name: string; email: string | null }[] {
-  return raw
-    .split(/\n|;/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
-      const m = l.match(/^(.*?)\s*<\s*([^<>\s]+@[^<>\s]+)\s*>$/) || l.match(/^()([^\s]+@[^\s]+)$/);
-      if (m) return { name: (m[1] || m[2]).trim(), email: m[2].toLowerCase() };
-      return { name: l, email: null };
-    });
 }
 
 function defaultMinutes(d: MeetingDetail): string {

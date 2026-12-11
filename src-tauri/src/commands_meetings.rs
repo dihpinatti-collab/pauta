@@ -101,6 +101,39 @@ pub fn set_meeting_client(
     state.db.update_meeting_client_link(&meeting_id, &client_name, client_key.as_deref())
 }
 
+#[tauri::command]
+pub fn detect_call_platform() -> Option<crate::meetings::MeetingPlatform> {
+    crate::meetings::context::detect_call_platform()
+}
+
+#[tauri::command]
+pub fn suggest_meeting_context(
+    state: State<'_, AppState>,
+    meeting_id: String,
+) -> PautaResult<crate::meetings::context::ContextSuggestion> {
+    state.db.suggest_meeting_context(&meeting_id)
+}
+
+#[tauri::command]
+pub fn update_meeting_info(
+    state: State<'_, AppState>,
+    meeting_id: String,
+    title: Option<String>,
+    platform: Option<crate::meetings::MeetingPlatform>,
+) -> PautaResult<()> {
+    state.db.update_meeting_info(&meeting_id, title.as_deref(), platform)
+}
+
+#[tauri::command]
+pub fn add_meeting_participant(
+    state: State<'_, AppState>,
+    meeting_id: String,
+    name: String,
+    email: Option<String>,
+) -> PautaResult<()> {
+    state.db.add_meeting_participant(&meeting_id, &name, email.as_deref())
+}
+
 // ---------- Ao vivo ----------
 
 #[derive(Debug, Serialize)]

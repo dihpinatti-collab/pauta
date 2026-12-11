@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Platform = "meet" | "teams" | "zoom" | "whatsapp" | "presencial";
+export type Platform = "meet" | "teams" | "zoom" | "whatsapp" | "presencial" | "outra";
 export type MeetingMode = "remota" | "presencial";
 export type TurnOrigin = "diretor" | "outros";
 export type QuestionState = "pendente" | "respondida" | "virou_email";
@@ -157,7 +157,20 @@ export type LiveUpdate =
   | { kind: "error"; message: string }
   | { kind: "ended" };
 
+export interface ContextSuggestion {
+  title: string | null;
+  client_name: string | null;
+  client_key: string | null;
+  client_evidence: string | null;
+  participants: { name: string; email: string; evidence: string }[];
+}
+
 export interface MeetingsApi {
+  detectCallPlatform(): Promise<Platform | null>;
+  suggestContext(meetingId: string): Promise<ContextSuggestion>;
+  updateMeetingInfo(meetingId: string, title: string | null, platform: Platform | null): Promise<void>;
+  addParticipant(meetingId: string, name: string, email: string | null): Promise<void>;
+  setMeetingClient(meetingId: string, clientName: string, clientKey: string | null): Promise<void>;
   getLgpdNotice(): Promise<string>;
   listMeetings(search: string, onlyPending: boolean): Promise<MeetingSummary[]>;
   listMeetingsForEmail(email: string): Promise<MeetingSummary[]>;
@@ -190,6 +203,11 @@ export interface MeetingsApi {
 }
 
 const realApi: MeetingsApi = {
+  detectCallPlatform: () => invoke("detect_call_platform"),
+  suggestContext: (meetingId) => invoke("suggest_meeting_context", { meetingId }),
+  updateMeetingInfo: (meetingId, title, platform) => invoke("update_meeting_info", { meetingId, title, platform }),
+  addParticipant: (meetingId, name, email) => invoke("add_meeting_participant", { meetingId, name, email }),
+  setMeetingClient: (meetingId, clientName, clientKey) => invoke("set_meeting_client", { meetingId, clientName, clientKey }),
   getLgpdNotice: () => invoke("get_lgpd_notice"),
   listMeetings: (search, onlyPending) => invoke("list_meetings", { search: search || null, onlyPending }),
   listMeetingsForEmail: (email) => invoke("list_meetings_for_email", { email }),
@@ -291,7 +309,54 @@ function createMock(): MeetingsApi {
   };
   const find = (id: string) => details.find((d) => d.summary.id === id)!;
   const fail = (msg: string) => Promise.reject(msg);
+  // Gravação simulada: uma conversa roteirizada para ver o fluxo sem microfone nem OpenAI.
+  let liveHandler: ((u: LiveUpdate) => void) | null = null;
+  let liveId: string | null = null;
+  let liveTimers: number[] = [];
+  const script: [number, LiveUpdate | (() => LiveUpdate)][] = [
+    [2500, { kind: "partial", origin: "outros", text: "Bom dia, aqui é a Marina, da Cliente…" }],
+    [4500, () => turn("outros", "Bom dia, aqui é a Marina, da Cliente Exemplo.")],
+    [8000, () => turn("diretor", "Bom dia, Marina. Pode falar.")],
+    [12000, () => turn("outros", "Como fica a cláusula 7.2 na transição do IBS?")],
+    [14000, () => ({
+      kind: "question",
+      question: { id: `q${Date.now()}`, seq: 1, excerpt: "Como fica a cláusula 7.2 na transição do IBS?", at_iso: new Date().toISOString(), state: "pendente", answer: "Na transição, o contrato deve prever o repasse do IBS conforme o cronograma de alíquotas [1].", sources: [cite] },
+    })],
+    [15000, { kind: "cost", month_spent_usd: 14.31, month_limit_usd: 50, warn: false }],
+  ];
+  const turn = (origin: "outros" | "diretor", text: string): LiveUpdate => {
+    const d = find(liveId!);
+    const t = { id: `t${Date.now()}`, seq: d.turns.length + 1, origin, at_iso: new Date().toISOString(), text };
+    d.turns.push(t);
+    d.summary.turns_count = d.turns.length;
+    return { kind: "turn", turn: t };
+  };
   return {
+    detectCallPlatform: async () => "teams",
+    suggestContext: async (id) => {
+      const d = find(id);
+      const said = d.turns.some((t) => /marina/i.test(t.text));
+      const known = d.participants.some((p) => p.email === "marina@clienteexemplo.com.br");
+      return {
+        title: d.summary.title === "Nova gravação" && d.questions[0] ? "Como fica a cláusula 7.2 na transição do IBS" : null,
+        client_name: said && !d.summary.client_name ? "Cliente Exemplo Ltda" : null,
+        client_key: said && !d.summary.client_name ? "clienteexemplo.com.br" : null,
+        client_evidence: said && !d.summary.client_name ? "3 e-mail(s) de @clienteexemplo.com.br na Entrada" : null,
+        participants: said && !known ? [{ name: "Marina Lopes", email: "marina@clienteexemplo.com.br", evidence: "“Marina” foi dito na conversa; 3 e-mail(s) de marina@clienteexemplo.com.br na Entrada" }] : [],
+      };
+    },
+    updateMeetingInfo: async (id, title, platform) => {
+      const d = find(id);
+      if (title) d.summary.title = title;
+      if (platform) d.summary.platform = platform;
+    },
+    addParticipant: async (id, name, email) => {
+      find(id).participants.push({ id: `p${Date.now()}`, name, email });
+    },
+    setMeetingClient: async (id, name, key) => {
+      find(id).summary.client_name = name;
+      find(id).summary.client_key = key;
+    },
     getLgpdNotice: async () => notice,
     listMeetings: async (search, onlyPending) =>
       details
@@ -306,19 +371,57 @@ function createMock(): MeetingsApi {
         .map((d) => d.summary);
     },
     getMeeting: async (id) => find(id),
-    createMeeting: () => fail("Prévia no navegador: criar reunião só no app."),
-    deleteMeeting: () => fail("Prévia no navegador."),
+    createMeeting: async (input) => {
+      const now = new Date();
+      const summary: MeetingSummary = {
+        id: `m${now.getTime()}`, title: input.title || "Nova gravação", client_name: input.client_name, platform: input.platform, mode: input.mode,
+        started_at: now.toISOString(), ended_at: null, scope: input.scope, cost_usd: 0, client_key: null,
+        expires_at: new Date(now.getTime() + 90 * 86400000).toISOString(), pending_questions: 0, total_questions: 0, turns_count: 0,
+      };
+      details.unshift({
+        summary, participants: [], consent: { recorded_at: now.toISOString(), participants: "", mode: input.mode, notice_text: input.consent_notice_text, confirmed: true },
+        turns: [], questions: [], minutes: null, related_emails: [],
+      });
+      return summary;
+    },
+    deleteMeeting: async (id) => {
+      const i = details.findIndex((d) => d.summary.id === id);
+      if (i >= 0) details.splice(i, 1);
+    },
     setQuestionState: async (qid, value) => {
       for (const d of details) for (const q of d.questions) if (q.id === qid) q.state = value;
     },
     saveMinutes: async (id, draft, approved) => {
       find(id).minutes = { id: "a", draft, approved, updated_at: new Date().toISOString() };
     },
-    getLiveStatus: async () => ({ meeting_id: null, paused: false }),
-    startLive: () => fail("Prévia no navegador: a captura de áudio só funciona no app."),
-    pauseLive: async (paused) => ({ meeting_id: null, paused }),
-    stopLive: async () => {},
-    onLive: async () => () => {},
+    getLiveStatus: async () => ({ meeting_id: liveId, paused: false }),
+    startLive: async (id) => {
+      liveId = id;
+      liveTimers = script.map(([ms, u]) =>
+        window.setTimeout(() => {
+          const ev = typeof u === "function" ? u() : u;
+          if (ev.kind === "question") {
+            const d = find(id);
+            d.questions.push(ev.question);
+            d.summary.total_questions = d.questions.length;
+            d.summary.pending_questions = d.questions.filter((q) => q.state === "pendente").length;
+          }
+          liveHandler?.(ev);
+        }, ms),
+      );
+      return { meeting_id: id, paused: false };
+    },
+    pauseLive: async (paused) => ({ meeting_id: liveId, paused }),
+    stopLive: async () => {
+      liveTimers.forEach((t) => window.clearTimeout(t));
+      if (liveId) find(liveId).summary.ended_at = new Date().toISOString();
+      liveId = null;
+      liveHandler?.({ kind: "ended" });
+    },
+    onLive: async (h) => {
+      liveHandler = h;
+      return () => (liveHandler = null);
+    },
     listNorms: async () => norms,
     getNorm: async (id) => ({ summary: norms.find((n) => n.id === id)!, chunks: [] }),
     saveNorm: () => fail("Prévia no navegador."),
