@@ -437,7 +437,7 @@ Classic application menu bar in glass. 26px, Menu Bar Glass with the chrome blur
 ### Buttons
 - **Shape:** gently rounded (7px), 28px tall, 12px side padding, 6px icon gap, 16px line icons at 1.5 stroke.
 - **Default:** white to Button Face Low gradient, Chrome Edge border, Control raised. Hover turns the face white. Active sinks to Button Pressed with Control pressed. Background and shadow ease over 0.15s. Disabled drops to 55% opacity in Ink 3.
-- **Primary:** a Primary Top to Deep Stamp Blue gradient, Deep Stamp Blue border, white text, Primary raised. Hover flattens to Primary Hover and active to Deep Stamp Blue. One primary per region: "Responder" in the toolbar, "Responder com fonte" and "Perguntar" in the drawer, "Enviar" and "Conectar" in the dialogs.
+- **Primary:** a Primary Top to Deep Stamp Blue gradient, Deep Stamp Blue border, white text, Primary raised. Hover flattens to Primary Hover and active to Deep Stamp Blue. One primary per region: "Responder" in the toolbar (in Reuniões, "Nova reunião"), "Responder com fonte" and "Perguntar" in the drawer, "Enviar" and "Conectar" in the dialogs.
 - **Danger, armed:** "Excluir" sits isolated after an etched separator, with red text on the default face. The first click arms it: red fill, red-deep border, white text, label "Confirmar exclusão" for 3 seconds. The second click executes. Selecting another mail disarms it.
 - **Toolbar order:** primary, secondary actions, separator, danger, then the search field pushed right.
 
@@ -484,7 +484,7 @@ An analogous ledger below Pastas in the sidebar ("Reuniões": Todas as reuniões
 **The refusal:** when there is no source, a white box with a 1px dashed Chrome Edge border. Bold Ink lead "Sem fonte na base." followed by Ink 2 explanation. No answer text.
 
 ### Dialog
-Modal in Dialog Glass with the chrome blur, a 1px translucent border, a 10px radius and the Dialog float, over a misty blurred backdrop. It reuses the title bar. The body has 20px by 24px padding with an Ink 2 lead sentence. Two dialogs exist: "Responder" (De line, Para and Assunto fields, a 14px textarea at 6px radius, "Enviar") and "Adicionar conta". Provider choice is three white cards at 8px radius with a Chrome Edge border; the checked card gets a stamp-ink border and inset ring on Stamp Wash. Fields are a 96px label column plus a 28px input at 6px radius with Field inset. Errors show in red 12px under the input. The foot is right-aligned, Cancel then primary, over a Chrome Line, with 12px by 24px padding.
+Modal in Dialog Glass with the chrome blur, a 1px translucent border, a 10px radius and the Dialog float, over a misty blurred backdrop. It reuses the title bar. The body has 20px by 24px padding with an Ink 2 lead sentence. Dialogs: "Responder" (De line, Para and Assunto fields, a 14px textarea at 6px radius, "Enviar"), "Adicionar conta", "Preferências", "Sobre", the notice dialog (confirmations, alerts, shortcuts), and the Agente dialogs "Base de normas", "Treinamento" and "OpenAI e custos". Every dialog closes with "Cancelar" (or "Fechar" when there is no action), and Enter in a one-line field runs the primary button. Provider choice is three white cards at 8px radius with a Chrome Edge border; the checked card gets a stamp-ink border and inset ring on Stamp Wash. Fields are a 96px label column plus a 28px input at 6px radius with Field inset. Errors show in red 12px under the input. The foot is right-aligned, Cancel then primary, over a Chrome Line, with 12px by 24px padding.
 
 ### Status bar
 26px, transparent over the window glass, a 1px Chrome Line on top, Caption in Ink 2, 14px side padding. Left: the count of mails and new mails. Right: per-account sync state, then the sample-data note in Caution Amber.
@@ -523,3 +523,8 @@ One easing for everything: `cubic-bezier(.16,1,.3,1)`, an exponential ease-out. 
 - **Don't** round anything into a pill, or go past 10px. Circles are reserved for status dots.
 - **Don't** enlarge type past the 20px subject line, or add a display face.
 - **Don't** repeat the stamp animation on mail that has already been read.
+
+
+## Sections
+
+Entrada and Reuniões are equal sections of one window. The toolbar, the search box, the status bar, the window title and the keyboard shortcuts follow the active section; actions of the other section are hidden, not disabled. In Reuniões the toolbar shows "Nova reunião" (primary), "Excluir" and the search. "Excluir" is the same button in both sections: mail goes to the Lixeira after a second click; a meeting has no Lixeira, so it asks for confirmation naming the meeting. A new meeting is created in the reading pane of Reuniões; the Agente drawer only accompanies the live recording and searches the norms base ("Ao vivo" and "Base legal" tabs). At 820px and below, an "Entrada | Reuniões" switcher in the toolbar replaces the hidden sidebar.

@@ -97,6 +97,7 @@
   <div class="menu-wrap">
     <button class="m" role="menuitem" type="button" data-menu="ajuda">Ajuda</button>
     <div class="menu-pop" data-dropdown="ajuda" hidden>
+      <button type="button" data-action="show-shortcuts">Atalhos de teclado</button>
       <button type="button" data-action="show-about">Sobre o Pauta</button>
     </div>
   </div>
@@ -116,6 +117,10 @@
     </div>
 
     <div class="toolbar" id="toolbar" role="toolbar" aria-label="Ações do e-mail">
+      <div class="secswitch" role="group" aria-label="Seção">
+        <button type="button" id="secMail" aria-pressed="true">Entrada</button>
+        <button type="button" id="secMeet" aria-pressed="false">Reuniões</button>
+      </div>
       <button class="btn back" id="back" type="button"><svg class="i"><use href="#i-back"/></svg>Lista</button>
       <button class="btn primary" id="reply" type="button" data-view="mail" disabled><svg class="i"><use href="#i-reply"/></svg>Responder</button>
       <button class="btn hide-s" id="fwd" type="button" data-view="mail" disabled><svg class="i"><use href="#i-fwd"/></svg>Encaminhar</button>
@@ -219,6 +224,7 @@
           <div class="panel" data-panel="law" role="tabpanel" hidden>
             <form class="ask" id="lawForm"><input id="lawQ" type="search" placeholder="Buscar na base de normas" aria-label="Buscar na base de normas" /><button class="btn" type="submit">Buscar</button></form>
             <div id="lawHits"></div>
+            <p class="law-manage"><button class="btn" type="button" id="lawManage">Gerenciar normas…</button></p>
           </div>
         </div>
       </aside>
@@ -406,6 +412,7 @@
     </label>
   </div>
   <div class="dfoot">
+    <button class="btn" id="prefsOpenAi" type="button">OpenAI e custos…</button>
     <button class="btn primary" id="prefsOk" type="button">Fechar</button>
   </div>
 </dialog>

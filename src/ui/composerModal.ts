@@ -7,7 +7,7 @@ export type ComposeMode =
   | {
       kind: "new";
       accounts: Account[];
-      draft?: { to: string; subject: string; body: string };
+      draft?: { to: string; subject: string; body: string; account_id?: string };
       /** Chamado só depois do envio bem-sucedido (nunca ao cancelar). */
       onSent?: () => Promise<void> | void;
     };
@@ -124,6 +124,8 @@ export function setupComposerModal(onSent: (toastText: string) => Promise<void>)
             `<option value="${a.id}">${providerLabel(a.provider)} · ${a.email}</option>`
         )
         .join("");
+      const fromId = mode.draft?.account_id;
+      if (fromId && mode.accounts.some((a) => a.id === fromId)) fromSelect.value = fromId;
       toInput.value = mode.draft?.to ?? "";
       subjInput.value = mode.draft?.subject ?? "";
       bodyArea.value = mode.draft?.body ?? "";

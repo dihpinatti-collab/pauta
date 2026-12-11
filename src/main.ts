@@ -241,6 +241,7 @@ async function selectMessage(messageId: string, openReadingOnNarrow = true): Pro
     renderStatusBar();
     updateToolbarButtons();
     scrollSelectedRowIntoView();
+    meetingsView?.decorateMail(detail.id, detail.from_email);
   } catch (err) {
     console.error("Erro ao abrir mensagem:", err);
   }
@@ -440,7 +441,10 @@ function setupMenus(actions: {
           void triggerSync();
           break;
         case "quit":
-          void api.window.close();
+          void (async () => {
+            await meetingsView?.flush().catch(() => {});
+            await api.window.close();
+          })();
           break;
         case "focus-search":
           actions.focusSearch();
@@ -466,6 +470,22 @@ function setupMenus(actions: {
         case "show-about":
           actions.openAbout();
           break;
+        case "show-shortcuts":
+          void openNoticeDialog({
+            title: "Atalhos de teclado",
+            lead: "Valem na Entrada e em Reuniões, fora dos campos de texto.",
+            details: [
+              { label: "J ou ↓", value: "Próximo item da lista" },
+              { label: "K ou ↑", value: "Item anterior" },
+              { label: "/", value: "Buscar na seção aberta" },
+              { label: "Esc", value: "Limpar a busca ou fechar a janela aberta" },
+              { label: "E", value: "Arquivar o e-mail (só na Entrada)" },
+              { label: "Delete", value: "Excluir o item selecionado (pede confirmação)" },
+              { label: "Ctrl+J", value: "Abrir ou fechar o Agente" },
+            ],
+            safeLabel: "Fechar",
+          });
+          break;
         default:
           if (action?.startsWith("agent-")) actions.agent(action);
       }
@@ -474,7 +494,13 @@ function setupMenus(actions: {
 }
 
 async function bootstrap(): Promise<void> {
-  document.getElementById("win-close")?.addEventListener("click", () => void api.window.close());
+  // Antes de fechar, grava a ata que ainda está sendo digitada.
+  document.getElementById("win-close")?.addEventListener("click", () => {
+    void (async () => {
+      await meetingsView?.flush().catch(() => {});
+      await api.window.close();
+    })();
+  });
   document.getElementById("win-max")?.addEventListener("click", () => void api.window.toggleMaximize());
 
   document.getElementById("back")?.addEventListener("click", () => {
@@ -532,6 +558,8 @@ async function bootstrap(): Promise<void> {
       composerModal.open({ kind: "new", accounts: state.accounts, draft, onSent });
     },
     toast: showToast,
+    alert: (title, text) => void showAlertDialog(title, text),
+    openPrefs: () => void openPrefs(),
   });
 
   // Preferências (marcar como lido no servidor — desligada por padrão)
@@ -554,6 +582,10 @@ async function bootstrap(): Promise<void> {
   });
   document.getElementById("prefsClose")?.addEventListener("click", closePrefs);
   document.getElementById("prefsOk")?.addEventListener("click", closePrefs);
+  document.getElementById("prefsOpenAi")?.addEventListener("click", () => {
+    closePrefs();
+    meetingsView?.openOpenAi();
+  });
 
   // Diálogo Sobre
   const aboutDlg = document.getElementById("aboutDlg") as HTMLDialogElement;
@@ -579,6 +611,10 @@ async function bootstrap(): Promise<void> {
   });
   document.getElementById("archive")?.addEventListener("click", () => void moveSelected("archive"));
   document.getElementById("newEmail")?.addEventListener("click", openNewEmail);
+  document.getElementById("secMail")?.addEventListener("click", () => {
+    if (meetingsView?.isActive()) void selectAccountFilter(null);
+  });
+  document.getElementById("secMeet")?.addEventListener("click", () => void meetingsView?.enter("all"));
   document.getElementById("newMeeting")?.addEventListener("click", () => meetingsView?.openNewMeeting());
   document.getElementById("syncBtn")?.addEventListener("click", () => void triggerSync());
   document.getElementById("addAcct")?.addEventListener("click", () => accountModal.open());
@@ -644,12 +680,20 @@ async function bootstrap(): Promise<void> {
     onNext: () => moveSelection(1),
     onPrev: () => moveSelection(-1),
     onArchive: () => {
+      if (meetingsView?.isActive()) {
+        showToast("Arquivar vale só para e-mails.");
+        return;
+      }
       if (state.selectedMessageId && state.folder !== "archive" && state.folder !== "trash") {
         void moveSelected("archive");
       }
     },
     onFocusSearch: focusSearch,
     onToggleAgent: () => meetingsView?.toggleDrawer(),
+    onDelete: () => {
+      const del = document.getElementById("del") as HTMLButtonElement | null;
+      if (del && !del.disabled) del.click();
+    },
     onEscape: () => {
       if (isNoticeDialogOpen()) closeNoticeDialogAsCancel();
       else if (composerModal.isOpen()) composerModal.close();

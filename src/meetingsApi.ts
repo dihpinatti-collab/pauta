@@ -58,7 +58,7 @@ export interface MeetingDetail {
   turns: MeetingTurn[];
   questions: MeetingQuestion[];
   minutes: { id: string; draft: string; approved: boolean; updated_at: string } | null;
-  related_emails: { id: string; from_name: string; from_email: string; subject: string; date_iso: string }[];
+  related_emails: { id: string; account_id: string; from_name: string; from_email: string; subject: string; date_iso: string }[];
 }
 
 export interface CreateMeetingInput {
@@ -160,6 +160,7 @@ export type LiveUpdate =
 export interface MeetingsApi {
   getLgpdNotice(): Promise<string>;
   listMeetings(search: string, onlyPending: boolean): Promise<MeetingSummary[]>;
+  listMeetingsForEmail(email: string): Promise<MeetingSummary[]>;
   getMeeting(meetingId: string): Promise<MeetingDetail>;
   createMeeting(input: CreateMeetingInput): Promise<MeetingSummary>;
   deleteMeeting(meetingId: string): Promise<void>;
@@ -191,6 +192,7 @@ export interface MeetingsApi {
 const realApi: MeetingsApi = {
   getLgpdNotice: () => invoke("get_lgpd_notice"),
   listMeetings: (search, onlyPending) => invoke("list_meetings", { search: search || null, onlyPending }),
+  listMeetingsForEmail: (email) => invoke("list_meetings_for_email", { email }),
   getMeeting: (meetingId) => invoke("get_meeting", { meetingId }),
   createMeeting: (input) => invoke("create_meeting", { input }),
   deleteMeeting: (meetingId) => invoke("delete_meeting", { meetingId }),
@@ -257,7 +259,7 @@ function createMock(): MeetingsApi {
       ],
       minutes: { id: "a1", draft: "Escopo: revisão da cláusula 7.2.\nPendências: enviar minuta revisada (Diretor).", approved: false, updated_at: at(0, 15, 0) },
       related_emails: [
-        { id: "e1", from_name: "Marina Lopes", from_email: "marina@clienteexemplo.com.br", subject: "Contrato — cláusula 7.2", date_iso: at(1, 9, 10) },
+        { id: "e1", account_id: "gmail", from_name: "Marina Lopes", from_email: "marina@clienteexemplo.com.br", subject: "Contrato — cláusula 7.2", date_iso: at(1, 9, 10) },
       ],
     },
     {
@@ -296,6 +298,13 @@ function createMock(): MeetingsApi {
         .map((d) => d.summary)
         .filter((m) => !onlyPending || m.pending_questions > 0)
         .filter((m) => !search || `${m.client_name} ${m.title} ${m.scope}`.toLowerCase().includes(search.toLowerCase())),
+    listMeetingsForEmail: async (email) => {
+      const e = email.toLowerCase();
+      const dom = e.split("@")[1] ?? "";
+      return details
+        .filter((d) => d.participants.some((p) => p.email && (p.email === e || p.email.endsWith(`@${dom}`))))
+        .map((d) => d.summary);
+    },
     getMeeting: async (id) => find(id),
     createMeeting: () => fail("Prévia no navegador: criar reunião só no app."),
     deleteMeeting: () => fail("Prévia no navegador."),

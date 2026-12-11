@@ -5,6 +5,7 @@ export function setupShortcuts(handlers: {
   onFocusSearch: () => void;
   onEscape: () => void;
   onToggleAgent: () => void;
+  onDelete: () => void;
 }): void {
   window.addEventListener("keydown", (e) => {
     const target = e.target as HTMLElement | null;
@@ -32,6 +33,12 @@ export function setupShortcuts(handlers: {
     if (e.key === "/") {
       e.preventDefault();
       handlers.onFocusSearch();
+      return;
+    }
+
+    if (e.key === "Delete") {
+      e.preventDefault();
+      handlers.onDelete();
       return;
     }
 
