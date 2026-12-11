@@ -6,6 +6,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod links;
+pub mod live;
 pub mod mail;
 pub mod meetings;
 pub mod norms;

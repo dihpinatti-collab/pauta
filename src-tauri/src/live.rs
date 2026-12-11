@@ -1,0 +1,363 @@
+//! Motor da reunião ao vivo: junta os dois canais de transcrição, filtra eco, grava as
+//! falas cifradas, dispara o pipeline de perguntas e controla o gasto durante a reunião.
+//!
+//! Independente de Tauri e da captura: recebe PCM16 24 kHz por canal e publica
+//! `LiveUpdate` por um callback. A interface (comandos) e a captura (módulo `audio`)
+//! só ligam as pontas.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tokio::sync::{mpsc, Mutex};
+
+use crate::assistant::{handle_final_turn, RecentQuestions, TurnOutcome};
+use crate::db::Database;
+use crate::error::PautaResult;
+use crate::meetings::{MeetingQuestion, MeetingTurn, TurnOrigin};
+use crate::openai::budget::{UsageDelta, BLOCKED_MESSAGE};
+use crate::openai::realtime::{run_channel, ChannelConfig, EchoFilter, RealtimeEvent, BYTES_PER_SECOND};
+
+pub type AnswerFuture = Pin<Box<dyn Future<Output = PautaResult<(String, f64)>> + Send>>;
+pub type Answerer = Arc<dyn Fn(String) -> AnswerFuture + Send + Sync>;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LiveUpdate {
+    Partial { origin: TurnOrigin, text: String },
+    Turn { turn: MeetingTurn },
+    Question { question: MeetingQuestion },
+    Cost { month_spent_usd: f64, month_limit_usd: f64, warn: bool },
+    Error { message: String },
+    Ended,
+}
+
+/// Pausar (descarta o áudio, nada é enviado) e encerrar.
+#[derive(Default)]
+pub struct LiveControl {
+    pub paused: AtomicBool,
+    pub stopped: AtomicBool,
+}
+
+pub struct LiveConfig {
+    pub director: ChannelConfig,
+    pub others: ChannelConfig,
+    /// De quanto em quanto tempo o áudio enviado entra no teto (e o teto é conferido).
+    pub budget_tick: Duration,
+}
+
+/// Repassa o áudio da captura para a conexão, contando os bytes; para quando a
+/// reunião é encerrada ou o teto bloqueia; descarta tudo enquanto pausada.
+async fn forward(
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    tx: mpsc::Sender<Vec<u8>>,
+    control: Arc<LiveControl>,
+    bytes: Arc<AtomicU64>,
+) {
+    loop {
+        if control.stopped.load(Ordering::SeqCst) {
+            break;
+        }
+        match tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+            Ok(Some(pcm)) => {
+                if control.paused.load(Ordering::SeqCst) || control.stopped.load(Ordering::SeqCst) {
+                    continue;
+                }
+                bytes.fetch_add(pcm.len() as u64, Ordering::SeqCst);
+                if tx.send(pcm).await.is_err() {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(_) => {}
+        }
+    }
+}
+
+pub async fn run_live<U>(
+    db: Arc<Database>,
+    meeting_id: String,
+    cfg: LiveConfig,
+    director_audio: mpsc::Receiver<Vec<u8>>,
+    others_audio: mpsc::Receiver<Vec<u8>>,
+    control: Arc<LiveControl>,
+    answerer: Answerer,
+    on_update: U,
+) -> PautaResult<()>
+where
+    U: Fn(LiveUpdate) + Send + Sync + 'static,
+{
+    let on_update = Arc::new(on_update);
+    db.ensure_budget_allows()?;
+
+    let bytes = Arc::new(AtomicU64::new(0));
+    let (ev_tx, mut ev_rx) = mpsc::channel::<(TurnOrigin, RealtimeEvent)>(256);
+
+    let mut channel_tasks = Vec::new();
+    for (origin, audio, ccfg) in [
+        (TurnOrigin::Diretor, director_audio, cfg.director),
+        (TurnOrigin::Outros, others_audio, cfg.others),
+    ] {
+        let (to_ws_tx, to_ws_rx) = mpsc::channel::<Vec<u8>>(64);
+        tokio::spawn(forward(audio, to_ws_tx, control.clone(), bytes.clone()));
+        let (tagged_tx, mut tagged_rx) = mpsc::channel::<RealtimeEvent>(64);
+        let ev_tx = ev_tx.clone();
+        tokio::spawn(async move {
+            while let Some(e) = tagged_rx.recv().await {
+                if ev_tx.send((origin, e)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        channel_tasks.push(tokio::spawn(run_channel(ccfg, to_ws_rx, tagged_tx)));
+    }
+    drop(ev_tx);
+
+    let recent = Arc::new(Mutex::new(RecentQuestions::default()));
+    let mut echo = EchoFilter::default();
+    let mut billed_bytes = 0u64;
+    let mut tick = tokio::time::interval(cfg.budget_tick);
+    tick.tick().await;
+
+    let bill = |db: &Database, billed: &mut u64| -> PautaResult<()> {
+        let now_bytes = bytes.load(Ordering::SeqCst);
+        if now_bytes > *billed {
+            let seconds = (now_bytes - *billed) as f64 / BYTES_PER_SECOND;
+            *billed = now_bytes;
+            let cost = db.record_api_usage(&UsageDelta { audio_seconds: seconds, ..Default::default() })?;
+            db.add_meeting_cost(&meeting_id, cost)?;
+        }
+        Ok(())
+    };
+
+    loop {
+        tokio::select! {
+            ev = ev_rx.recv() => match ev {
+                None => break,
+                Some((origin, RealtimeEvent::Partial { text, .. })) => on_update(LiveUpdate::Partial { origin, text }),
+                Some((_, RealtimeEvent::Error { message })) => on_update(LiveUpdate::Error { message }),
+                Some((origin, RealtimeEvent::Final { text, .. })) => {
+                    if !echo.accept(origin, &text, Instant::now()) {
+                        continue;
+                    }
+                    let at = chrono::Utc::now().to_rfc3339();
+                    match db.append_meeting_turn(&meeting_id, origin, &at, &text) {
+                        Ok(turn) => on_update(LiveUpdate::Turn { turn }),
+                        Err(e) => on_update(LiveUpdate::Error { message: e.to_string() }),
+                    }
+                    if origin == TurnOrigin::Outros {
+                        let (db, recent, answerer, on_update, mid) =
+                            (db.clone(), recent.clone(), answerer.clone(), on_update.clone(), meeting_id.clone());
+                        tokio::spawn(async move {
+                            let mut guard = recent.lock().await;
+                            let outcome = handle_final_turn(&db, &mut guard, &mid, origin, &text, &at, |input| answerer(input)).await;
+                            drop(guard);
+                            match outcome {
+                                Ok(TurnOutcome::Question { question_id, .. }) => {
+                                    if let Ok(d) = db.get_meeting_detail(&mid) {
+                                        if let Some(q) = d.questions.into_iter().find(|q| q.id == question_id) {
+                                            on_update(LiveUpdate::Question { question: q });
+                                        }
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(e) => on_update(LiveUpdate::Error { message: e.to_string() }),
+                            }
+                        });
+                    }
+                }
+            },
+            _ = tick.tick() => {
+                bill(&db, &mut billed_bytes)?;
+                let s = db.budget_status()?;
+                on_update(LiveUpdate::Cost { month_spent_usd: s.spent_usd, month_limit_usd: s.limit_usd, warn: s.warn });
+                if s.blocked {
+                    on_update(LiveUpdate::Error { message: BLOCKED_MESSAGE.into() });
+                    control.stopped.store(true, Ordering::SeqCst);
+                }
+            },
+        }
+    }
+
+    for t in channel_tasks {
+        match t.await {
+            Ok(Err(e)) => on_update(LiveUpdate::Error { message: e.to_string() }),
+            _ => {}
+        }
+    }
+    bill(&db, &mut billed_bytes)?;
+    let s = db.budget_status()?;
+    on_update(LiveUpdate::Cost { month_spent_usd: s.spent_usd, month_limit_usd: s.limit_usd, warn: s.warn });
+    on_update(LiveUpdate::Ended);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::{SinkExt, StreamExt};
+    use serde_json::{json, Value};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::Message;
+
+    use crate::meetings::{CreateMeetingInput, MeetingMode, MeetingPlatform, ParticipantInput, LGPD_NOTICE_TEXT};
+    use crate::norms::{NormChunkInput, NormState, SaveNormInput};
+
+    /// Servidor Realtime falso: aceita várias conexões; a cada commit responde com o
+    /// próximo texto da fila da conexão (na ordem em que as conexões chegam).
+    async fn fake_realtime(scripts: Vec<Vec<&'static str>>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            for script in scripts {
+                let (sock, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+                    let (mut tx, mut rx) = ws.split();
+                    let mut queue = script.into_iter();
+                    while let Some(Ok(Message::Text(t))) = rx.next().await {
+                        let v: Value = serde_json::from_str(&t).unwrap();
+                        if v["type"] == "input_audio_buffer.commit" {
+                            if let Some(text) = queue.next() {
+                                let ev = json!({"type":"conversation.item.input_audio_transcription.completed","item_id":"x","transcript":text});
+                                let _ = tx.send(Message::Text(ev.to_string())).await;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    fn setup() -> (Arc<Database>, String) {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let today = chrono::Utc::now().date_naive().format("%Y-%m-%d").to_string();
+        db.save_norm(&SaveNormInput {
+            id: Some("n1".into()),
+            title: "LC 214/2025".into(),
+            subject: "Reforma".into(),
+            source: "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm".into(),
+            state: NormState::Conferida,
+            published: "2025-01-16".into(),
+            effective: "2025-01-16".into(),
+            reviewed: today,
+            chunks: vec![NormChunkInput {
+                locator: "art. 381".into(),
+                text: "O contribuinte pode apurar crédito relativo ao estoque de abertura de bens existentes na extinção do PIS e da Cofins, observado o inventário.".into(),
+            }],
+        })
+        .unwrap();
+        let m = db
+            .create_meeting(&CreateMeetingInput {
+                title: "Cliente".into(),
+                client_name: "Empresa".into(),
+                platform: MeetingPlatform::Teams,
+                mode: MeetingMode::Remota,
+                scope: "".into(),
+                client_key: None,
+                participants: vec![ParticipantInput { name: "Cliente".into(), email: None }],
+                consent_confirmed: true,
+                consent_notice_text: LGPD_NOTICE_TEXT.into(),
+            })
+            .unwrap();
+        (db, m.id)
+    }
+
+    #[tokio::test]
+    async fn live_meeting_transcribes_answers_and_bills() {
+        let (db, mid) = setup();
+        // A primeira conexão é a do diretor, a segunda a do cliente.
+        let port = fake_realtime(vec![
+            vec!["Bom dia, vamos começar."],
+            vec!["Tem crédito do estoque de abertura?"],
+        ])
+        .await;
+        let url = format!("ws://127.0.0.1:{port}");
+        let mk = || {
+            let mut c = ChannelConfig::new(&url, "sk-test-0123456789", "gpt-live-transcribe");
+            c.silence_commit = Duration::from_millis(60);
+            c.drain_timeout = Duration::from_secs(2);
+            c
+        };
+        let cfg = LiveConfig { director: mk(), others: mk(), budget_tick: Duration::from_millis(100) };
+
+        let (d_tx, d_rx) = mpsc::channel(16);
+        let (o_tx, o_rx) = mpsc::channel(16);
+        let control = Arc::new(LiveControl::default());
+        let answerer: Answerer = Arc::new(|_input: String| {
+            Box::pin(async { Ok(("Sim, crédito do estoque de abertura com inventário [1].".to_string(), 0.002)) }) as AnswerFuture
+        });
+        let updates = Arc::new(std::sync::Mutex::new(Vec::<LiveUpdate>::new()));
+        let sink = updates.clone();
+
+        let task = tokio::spawn(run_live(
+            db.clone(), mid.clone(), cfg, d_rx, o_rx, control.clone(), answerer,
+            move |u| sink.lock().unwrap().push(u),
+        ));
+
+        d_tx.send(vec![0u8; 48_000]).await.unwrap(); // 1 s do diretor
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        o_tx.send(vec![0u8; 96_000]).await.unwrap(); // 2 s do cliente
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(d_tx);
+        drop(o_tx);
+        task.await.unwrap().unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let d = db.get_meeting_detail(&mid).unwrap();
+        assert_eq!(d.turns.len(), 2);
+        assert_eq!(d.questions.len(), 1);
+        assert!(d.questions[0].answer.is_some());
+        let s = db.budget_status().unwrap();
+        // 3 s de áudio a US$ 0,017/min + 0,002 da resposta
+        let expected = 3.0 / 60.0 * 0.017 + 0.002;
+        assert!((s.spent_usd - 3.0 / 60.0 * 0.017).abs() < 1e-9, "áudio cobrado: {}", s.spent_usd);
+        assert!((d.summary.cost_usd - expected).abs() < 1e-9, "custo da reunião: {}", d.summary.cost_usd);
+        let ups = updates.lock().unwrap();
+        assert!(ups.iter().any(|u| matches!(u, LiveUpdate::Question { .. })));
+        assert!(matches!(ups.iter().rev().find(|u| !matches!(u, LiveUpdate::Question { .. })), Some(LiveUpdate::Ended)));
+    }
+
+    #[tokio::test]
+    async fn paused_audio_is_not_sent_nor_billed() {
+        let (db, mid) = setup();
+        let port = fake_realtime(vec![vec![], vec![]]).await;
+        let url = format!("ws://127.0.0.1:{port}");
+        let mk = || {
+            let mut c = ChannelConfig::new(&url, "sk-test-0123456789", "m");
+            c.drain_timeout = Duration::from_millis(300);
+            c
+        };
+        let cfg = LiveConfig { director: mk(), others: mk(), budget_tick: Duration::from_millis(100) };
+        let (d_tx, d_rx) = mpsc::channel(16);
+        let (o_tx, o_rx) = mpsc::channel(16);
+        let control = Arc::new(LiveControl::default());
+        control.paused.store(true, Ordering::SeqCst);
+        let answerer: Answerer = Arc::new(|_| Box::pin(async { Err::<(String, f64), _>(crate::error::PautaError::Internal("não deve responder".into())) }) as AnswerFuture);
+        let task = tokio::spawn(run_live(db.clone(), mid, cfg, d_rx, o_rx, control, answerer, |_| {}));
+        d_tx.send(vec![0u8; 48_000]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(d_tx);
+        drop(o_tx);
+        task.await.unwrap().unwrap();
+        assert_eq!(db.budget_status().unwrap().spent_usd, 0.0);
+    }
+
+    #[tokio::test]
+    async fn refuses_to_start_when_budget_blocked() {
+        let (db, mid) = setup();
+        db.set_monthly_limit_at(chrono::Utc::now(), 0.01).unwrap();
+        db.record_api_usage(&UsageDelta { output_tokens: 1_000_000, ..Default::default() }).unwrap();
+        let mk = || ChannelConfig::new("ws://127.0.0.1:9", "sk-test-0123456789", "m");
+        let cfg = LiveConfig { director: mk(), others: mk(), budget_tick: Duration::from_secs(30) };
+        let (_d_tx, d_rx) = mpsc::channel(1);
+        let (_o_tx, o_rx) = mpsc::channel(1);
+        let answerer: Answerer = Arc::new(|_| Box::pin(async { Err::<(String, f64), _>(crate::error::PautaError::Internal("x".into())) }) as AnswerFuture);
+        let r = run_live(db, mid, cfg, d_rx, o_rx, Arc::new(LiveControl::default()), answerer, |_| {}).await;
+        assert!(matches!(r, Err(crate::error::PautaError::BudgetBlocked(_))));
+    }
+}
