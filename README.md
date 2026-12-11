@@ -34,7 +34,7 @@ npm run tauri build        # gera instaladores .msi e .exe em src-tauri\target\r
 3. Preencha:
    - **Nome:** `Pauta Desktop` (ou qualquer nome de sua preferência).
    - **Tipos de conta com suporte:** marque **Somente contas pessoais da Microsoft** (*Personal Microsoft accounts only*).
-   - **URI de Redirecionamento (opcional):** selecione **Aplicativos móveis e da área de trabalho** (*Public client/native (mobile & desktop)*) e informe `http://localhost`.
+   - **URI de Redirecionamento (opcional):** selecione **Aplicativos móveis e da área de trabalho** (*Public client/native (mobile & desktop)*) e informe `http://127.0.0.1` (ou `http://localhost`; o Pauta escuta em `http://127.0.0.1:<porta>` para evitar divergência IPv4/IPv6).
 4. Clique em **Registrar**.
 5. Na página **Visão geral** do aplicativo criado, copie o **ID do aplicativo (cliente)** (*Application (client) ID*).
 6. Em **Permissões de API** (*API permissions*) → **Adicionar uma permissão** → **Microsoft Graph** (ou Exchange/Outlook) → **Permissões delegadas**, confirme que a conta pode conceder:

@@ -42,7 +42,108 @@ fn build_microsoft_client(client_id: &str, redirect_url: Option<String>) -> Paut
     Ok(client)
 }
 
-/// Inicia fluxo OAuth2 com PKCE e callback loopback em http://localhost:<porta>.
+/// Aguarda em laço o retorno OAuth2 no loopback até receber `code` ou `error`
+/// dentro do prazo total (`timeout`). Ignora conexões vazias antecipadas do navegador
+/// e responde 404 para `/favicon.ico` ou outras rotas auxiliares.
+async fn wait_for_oauth_callback(
+    listener: TcpListener,
+    expected_state: &str,
+    timeout: Duration,
+) -> PautaResult<String> {
+    let deadline = tokio::time::Instant::now() + timeout;
+
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Err(PautaError::Auth(
+                "Tempo esgotado aguardando o login Microsoft no navegador.".into(),
+            ));
+        }
+        let remaining = deadline - now;
+
+        let (mut stream, _) = tokio::time::timeout(remaining, listener.accept())
+            .await
+            .map_err(|_| {
+                PautaError::Auth("Tempo esgotado aguardando o login Microsoft no navegador.".into())
+            })??;
+
+        let mut buf = vec![0u8; 8192];
+        let read_res = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf)).await;
+        let n = match read_res {
+            Ok(Ok(n)) if n > 0 => n,
+            // Conexão antecipada vazia (preconnect) ou fechada pelo navegador: segue aguardando.
+            _ => continue,
+        };
+
+        let req_str = String::from_utf8_lossy(&buf[..n]);
+        let request_line = req_str.lines().next().unwrap_or("");
+        let path_and_query = request_line.split_whitespace().nth(1).unwrap_or("/");
+
+        let Ok(parsed) = Url::parse(&format!("http://127.0.0.1{path_and_query}")) else {
+            let _ = stream
+                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = stream.shutdown().await;
+            continue;
+        };
+
+        let mut code: Option<String> = None;
+        let mut returned_state: Option<String> = None;
+        let mut oauth_error: Option<String> = None;
+
+        for (k, v) in parsed.query_pairs() {
+            match k.as_ref() {
+                "code" => code = Some(v.into_owned()),
+                "state" => returned_state = Some(v.into_owned()),
+                "error_description" | "error" => {
+                    if oauth_error.is_none() {
+                        oauth_error = Some(v.into_owned());
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Requisições auxiliares (ex.: /favicon.ico) recebem 404 sem interromper o laço.
+        if code.is_none() && oauth_error.is_none() {
+            let _ = stream
+                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = stream.shutdown().await;
+            continue;
+        }
+
+        let html_response = if oauth_error.is_none() && code.is_some() {
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
+            <!doctype html><html lang='pt-BR'><body style='font-family:Segoe UI,sans-serif;padding:40px;color:#1C2026'>\
+            <h2>Conta Microsoft conectada ao Pauta</h2>\
+            <p>Você já pode fechar esta aba e voltar para o aplicativo.</p></body></html>"
+        } else {
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
+            <!doctype html><html lang='pt-BR'><body style='font-family:Segoe UI,sans-serif;padding:40px;color:#9C2B2B'>\
+            <h2>Login Microsoft não concluído</h2>\
+            <p>Volte ao Pauta para ver o detalhe do erro e tentar novamente.</p></body></html>"
+        };
+        let _ = stream.write_all(html_response.as_bytes()).await;
+        let _ = stream.shutdown().await;
+
+        if let Some(err) = oauth_error {
+            return Err(PautaError::Auth(format!("Microsoft recusou o login: {err}")));
+        }
+
+        if returned_state.as_deref() != Some(expected_state) {
+            return Err(PautaError::Auth(
+                "Falha de verificação CSRF no retorno do login Microsoft.".into(),
+            ));
+        }
+
+        return code.ok_or_else(|| {
+            PautaError::Auth("Código de autorização Microsoft ausente no retorno.".into())
+        });
+    }
+}
+
+/// Inicia fluxo OAuth2 com PKCE e callback loopback em http://127.0.0.1:<porta>.
 /// Chama `open_browser(auth_url)` para abrir o navegador padrão do Windows.
 pub async fn authorize_microsoft_pkce<F>(
     client_id: &str,
@@ -54,7 +155,8 @@ where
 {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
-    let redirect_uri = format!("http://localhost:{port}");
+    // Usa 127.0.0.1 explícito (RFC 8252) para evitar divergência IPv4/IPv6 de `localhost`.
+    let redirect_uri = format!("http://127.0.0.1:{port}");
 
     let client = build_microsoft_client(client_id, Some(redirect_uri))?;
     let (pkce_challenge, pkce_verifier) = PkceCodeChallenge::new_random_sha256();
@@ -75,66 +177,9 @@ where
     let (auth_url, csrf_state) = auth_req.url();
     open_browser(auth_url.as_str())?;
 
-    // Aguarda retorno no loopback por até 3 minutos.
-    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(180), listener.accept())
-        .await
-        .map_err(|_| {
-            PautaError::Auth("Tempo esgotado aguardando o login Microsoft no navegador.".into())
-        })??;
-
-    let mut buf = vec![0u8; 8192];
-    let n = stream.read(&mut buf).await?;
-    let req_str = String::from_utf8_lossy(&buf[..n]);
-    let request_line = req_str.lines().next().unwrap_or("");
-    let path_and_query = request_line.split_whitespace().nth(1).unwrap_or("/");
-
-    let parsed = Url::parse(&format!("http://localhost{path_and_query}"))
-        .map_err(|e| PautaError::Auth(format!("Retorno OAuth inválido: {e}")))?;
-
-    let mut code: Option<String> = None;
-    let mut returned_state: Option<String> = None;
-    let mut oauth_error: Option<String> = None;
-
-    for (k, v) in parsed.query_pairs() {
-        match k.as_ref() {
-            "code" => code = Some(v.into_owned()),
-            "state" => returned_state = Some(v.into_owned()),
-            "error_description" | "error" => {
-                if oauth_error.is_none() {
-                    oauth_error = Some(v.into_owned());
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let html_response = if oauth_error.is_none() && code.is_some() {
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
-        <!doctype html><html lang='pt-BR'><body style='font-family:Segoe UI,sans-serif;padding:40px;color:#1C242B'>\
-        <h2>Conta Microsoft conectada ao Pauta</h2>\
-        <p>Você já pode fechar esta aba e voltar para o aplicativo.</p></body></html>"
-    } else {
-        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
-        <!doctype html><html lang='pt-BR'><body style='font-family:Segoe UI,sans-serif;padding:40px;color:#9B3B3B'>\
-        <h2>Login Microsoft não concluído</h2>\
-        <p>Volte ao Pauta para ver o detalhe do erro e tentar novamente.</p></body></html>"
-    };
-    let _ = stream.write_all(html_response.as_bytes()).await;
-    let _ = stream.shutdown().await;
-
-    if let Some(err) = oauth_error {
-        return Err(PautaError::Auth(format!("Microsoft recusou o login: {err}")));
-    }
-
-    if returned_state.as_deref() != Some(csrf_state.secret().as_str()) {
-        return Err(PautaError::Auth(
-            "Falha de verificação CSRF no retorno do login Microsoft.".into(),
-        ));
-    }
-
-    let auth_code = code.ok_or_else(|| {
-        PautaError::Auth("Código de autorização Microsoft ausente no retorno.".into())
-    })?;
+    let auth_code =
+        wait_for_oauth_callback(listener, csrf_state.secret().as_str(), Duration::from_secs(180))
+            .await?;
 
     let token_res = client
         .exchange_code(AuthorizationCode::new(auth_code))
@@ -221,4 +266,50 @@ pub async fn get_or_refresh_microsoft_access_token(
 
     token_cache.put(account_id, fresh.access_token.clone(), fresh.expires_at_unix);
     Ok(fresh.access_token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpStream;
+
+    #[tokio::test]
+    async fn loopback_ignores_empty_preconnect_and_favicon_before_code() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let server = tokio::spawn(async move {
+            wait_for_oauth_callback(listener, "st-ok", Duration::from_secs(10)).await
+        });
+
+        // 1. Conexão vazia (preconnect do navegador)
+        {
+            let _empty = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        }
+
+        // 2. Pedido /favicon.ico -> deve receber 404 e não abortar o servidor
+        {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            s.write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .await
+                .unwrap();
+            let mut resp = vec![0u8; 256];
+            let n = s.read(&mut resp).await.unwrap();
+            assert!(String::from_utf8_lossy(&resp[..n]).starts_with("HTTP/1.1 404"));
+        }
+
+        // 3. Callback real com code + state
+        {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            s.write_all(b"GET /?code=auth-xyz&state=st-ok HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .await
+                .unwrap();
+            let mut resp = vec![0u8; 512];
+            let n = s.read(&mut resp).await.unwrap();
+            assert!(String::from_utf8_lossy(&resp[..n]).starts_with("HTTP/1.1 200"));
+        }
+
+        let code = server.await.unwrap().unwrap();
+        assert_eq!(code, "auth-xyz");
+    }
 }
