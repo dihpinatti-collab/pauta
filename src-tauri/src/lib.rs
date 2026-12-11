@@ -1,5 +1,6 @@
 pub mod assistant;
 pub mod attachments;
+pub mod audio;
 #[cfg(feature = "desktop")]
 pub mod commands;
 #[cfg(feature = "desktop")]
