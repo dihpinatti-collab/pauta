@@ -13,7 +13,7 @@ use crate::commands::AppState;
 use crate::error::{PautaError, PautaResult};
 use crate::live::{run_live, AnswerFuture, Answerer, LiveConfig, LiveControl};
 use crate::meetings::{
-    CreateMeetingInput, MeetingDetail, MeetingMinutes, MeetingSummary, QuestionState, LGPD_NOTICE_TEXT,
+    CreateMeetingInput, MeetingDetail, MeetingMinutes, MeetingMode, MeetingSummary, QuestionState, LGPD_NOTICE_TEXT,
 };
 use crate::norms::importers::{extract_norm_file, parse_seed_json_file, MAX_FILE_BYTES};
 use crate::norms::training::{NewTrainingItem, TrainingEvaluation, TrainingItem};
@@ -135,7 +135,7 @@ pub async fn start_live_meeting(
     let key = openai::load_api_key()?;
     let settings = state.db.get_openai_settings()?;
 
-    let (director_audio, others_audio, capture) = start_meeting_capture()?;
+    let (director_audio, others_audio, capture) = start_meeting_capture(detail.summary.mode)?;
 
     let control = Arc::new(LiveControl::default());
     *live.current.lock().unwrap() = Some((meeting_id.clone(), control.clone()));
@@ -191,18 +191,29 @@ pub fn stop_live_meeting(live: State<'_, LiveState>) -> PautaResult<()> {
     Ok(())
 }
 
-/// Ponte com a captura de áudio (módulo `audio`, feito em paralelo). Devolve um receptor
-/// de PCM16 24 kHz por canal e um guarda que encerra a captura ao sair de escopo.
-/// Enquanto o módulo não estiver integrado, a reunião ao vivo recusa iniciar com aviso claro.
+/// Liga a captura WASAPI (módulo `audio`) ao motor ao vivo: devolve um receptor de
+/// PCM16 24 kHz por canal e o guarda que encerra a captura ao sair de escopo.
+/// Na reunião presencial só existe o microfone, que capta o cliente: o áudio dele vai
+/// para o canal Outros, senão nenhuma pergunta do cliente seria detectada.
 type CaptureGuard = Box<dyn Send>;
-fn start_meeting_capture() -> PautaResult<(
+fn start_meeting_capture(
+    mode: MeetingMode,
+) -> PautaResult<(
     tokio::sync::mpsc::Receiver<Vec<u8>>,
     tokio::sync::mpsc::Receiver<Vec<u8>>,
     CaptureGuard,
 )> {
-    Err(PautaError::Config(
-        "Captura de áudio ainda não integrada nesta versão.".into(),
-    ))
+    let (tx, rx) = tokio::sync::mpsc::channel(256);
+    let handle = crate::audio::capture::start_capture(
+        crate::audio::capture::CaptureConfig { mode, ..Default::default() },
+        tx,
+    )?;
+    let (director, others) = crate::audio::capture::demux_chunks_to_channels(rx, 64);
+    let (director, others) = match mode {
+        MeetingMode::Presencial => (others, director),
+        MeetingMode::Remota => (director, others),
+    };
+    Ok((director, others, Box::new(handle)))
 }
 
 // ---------- Normas ----------

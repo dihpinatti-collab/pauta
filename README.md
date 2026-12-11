@@ -171,10 +171,11 @@ Seção própria, ao lado da Entrada: lista de reuniões, ficha com Escopo, Perg
 - **Treinamento:** exercícios ligados à base, com correção local por conceitos. Os de mais lacunas aparecem primeiro.
 
 ### Status honesto
-- **Testado (Docker, sem chamada real):** 77/77 testes unitários Rust. Incluem teto e persistência do gasto, chave cifrada, `store: false`, protocolo Realtime contra servidor WebSocket falso, filtro de eco, pipeline de perguntas (diretor ignorado, repetição, base inválida sem custo, citação inventada descartada), motor ao vivo com dois canais, pausa e recusa no teto, normas, importadores e treinamento.
+- **Testado (Docker, sem chamada real):** 94/94 testes unitários Rust. Incluem teto e persistência do gasto, chave cifrada, `store: false`, protocolo Realtime contra servidor WebSocket falso, filtro de eco, pipeline de perguntas (diretor ignorado, repetição, base inválida sem custo, citação inventada descartada), motor ao vivo com dois canais, pausa e recusa no teto, normas, importadores e treinamento.
 - **Compilação desktop:** `cargo check --features desktop` OK em Docker Linux com as bibliotecas do Tauri.
 - **Telas:** conferidas no navegador (`npm run dev`, dados de exemplo).
-- **Ainda não integrado:** a captura de áudio WASAPI (módulo `audio`, feita em paralelo). Até a integração, **Iniciar reunião** cria a reunião e avisa que a captura ainda não está disponível.
+- **Captura ligada à reunião ao vivo:** **Iniciar reunião** abre o microfone e a saída do PC (WASAPI loopback) e envia cada canal à transcrição. Na reunião presencial só há microfone, e o áudio dele vai para o canal Outros, para as perguntas do cliente serem detectadas.
+- **Não testado:** o ramo Windows da captura (`wasapi`) não compila no Docker Linux. Ele só é compilado no workflow `windows-latest` e só funciona de fato no Windows 11, com dispositivos reais.
 
 ### Homologação real (só com autorização do diretor; gasta crédito da OpenAI)
 1. Confirmar na documentação oficial da OpenAI os nomes atuais dos modelos e ajustar em Agente › OpenAI e custos. Padrões: `gpt-live-transcribe`, `gpt-5.4-mini` e `text-embedding-3-small`.
