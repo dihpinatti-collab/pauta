@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pauta — Mockup Visual Aprovado (v0)</title>
+    <link rel="stylesheet" href="../src/styles/tokens.css" />
+    <link rel="stylesheet" href="../src/styles/app.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="titlebar glass-frame">
+        <div class="titlebar-left">
+          <span class="app-emblem"></span>
+          <span class="titlebar-title">Pauta</span>
+          <span class="titlebar-sep">·</span>
+          <span class="titlebar-sub">Livro de Protocolo (v0 · somente leitura)</span>
+        </div>
+        <div class="titlebar-controls">
+          <button class="win-btn" type="button">&#x2212;</button>
+          <button class="win-btn" type="button">&#x25A1;</button>
+          <button class="win-btn win-btn-close" type="button">&#x2715;</button>
+        </div>
+      </header>
+
+      <nav class="menubar glass-frame">
+        <button class="menu-trigger" type="button">Arquivo</button>
+        <button class="menu-trigger" type="button">Editar</button>
+        <button class="menu-trigger" type="button">Exibir</button>
+        <button class="menu-trigger" type="button">Contas</button>
+        <button class="menu-trigger" type="button">Ajuda</button>
+      </nav>
+
+      <div class="toolbar glass-frame">
+        <div class="toolbar-actions">
+          <button class="tb-btn" type="button" disabled>Responder</button>
+          <button class="tb-btn" type="button" disabled>Encaminhar</button>
+          <button class="tb-btn" type="button" disabled>Arquivar</button>
+          <span class="tb-divider"></span>
+          <button class="tb-btn tb-btn-accent" type="button">Sincronizar</button>
+          <button class="tb-btn" type="button">Adicionar conta…</button>
+        </div>
+        <div class="toolbar-right">
+          <div class="search-wrap">
+            <input class="search-input" type="search" placeholder="Buscar remetente, assunto, corpo ou Nº (/)" />
+            <kbd class="search-kbd">/</kbd>
+          </div>
+          <span class="tb-spacer-danger"></span>
+          <button class="tb-btn tb-btn-danger" type="button" disabled>Excluir</button>
+        </div>
+      </div>
+
+      <main class="workspace">
+        <aside class="sidebar glass-frame">
+          <section class="sidebar-section">
+            <h2 class="sidebar-heading">Pastas</h2>
+            <ul class="nav-list">
+              <li><button class="nav-item is-active" type="button"><span>Entrada</span><span class="nav-count">2</span></button></li>
+              <li><button class="nav-item" type="button"><span>Enviados</span><span class="nav-ro">leitura</span></button></li>
+              <li><button class="nav-item" type="button"><span>Arquivados</span><span class="nav-ro">leitura</span></button></li>
+            </ul>
+          </section>
+          <section class="sidebar-section">
+            <div class="sidebar-heading-row">
+              <h2 class="sidebar-heading">Contas</h2>
+              <button class="link-btn" type="button">+ Adicionar</button>
+            </div>
+            <ul class="nav-list">
+              <li><button class="nav-item is-active" type="button"><span>Todas as contas</span><span class="nav-count">3</span></button></li>
+              <li>
+                <button class="nav-item" type="button">
+                  <span class="account-nav-label">
+                    <svg class="acct-mark" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="currentColor" /></svg>
+                    <span class="account-nav-text">diretor@hotmail.com</span>
+                  </span>
+                </button>
+              </li>
+              <li>
+                <button class="nav-item" type="button">
+                  <span class="account-nav-label">
+                    <svg class="acct-mark" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
+                    <span class="account-nav-text">diretor@gmail.com</span>
+                  </span>
+                </button>
+              </li>
+              <li>
+                <button class="nav-item" type="button">
+                  <span class="account-nav-label">
+                    <svg class="acct-mark" viewBox="0 0 12 12"><rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" /></svg>
+                    <span class="account-nav-text">diretoria@escritorio.com.br</span>
+                  </span>
+                </button>
+              </li>
+            </ul>
+          </section>
+          <div class="sidebar-legend">
+            <span class="legend-item"><svg class="acct-mark" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="currentColor" /></svg> Outlook</span>
+            <span class="legend-item"><svg class="acct-mark" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.8" /></svg> Gmail</span>
+            <span class="legend-item"><svg class="acct-mark" viewBox="0 0 12 12"><rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" /></svg> IMAP</span>
+          </div>
+        </aside>
+
+        <section class="protocol-pane">
+          <div class="protocol-header">
+            <button class="col-sort col-proto" type="button">Nº</button>
+            <span class="col-mark"></span>
+            <button class="col-sort col-sender" type="button">Remetente</button>
+            <span class="col-subject">Assunto e prévia</span>
+            <button class="col-sort col-time is-sorted" type="button">Hora ↓</button>
+          </div>
+          <div class="protocol-list">
+            <div class="day-group-header">Hoje</div>
+            <div class="protocol-row is-selected">
+              <span class="row-proto">00003</span>
+              <span class="row-mark"><svg class="acct-mark" viewBox="0 0 12 12"><rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" /></svg></span>
+              <span class="row-sender">Cartório 2º Ofício</span>
+              <span class="row-content">
+                <span class="row-subject-line"><span class="row-subject">Certidão positiva com efeitos de negativa</span><span class="row-att-pill">1 anexo</span></span>
+                <span class="row-preview">A certidão positiva com efeitos de negativa está disponível para conferência.</span>
+              </span>
+              <span class="row-time">11:00</span>
+            </div>
+            <div class="protocol-row is-unread">
+              <span class="row-proto">00002</span>
+              <span class="row-mark"><svg class="acct-mark" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.8" /></svg></span>
+              <span class="row-sender">Cliente Alfa</span>
+              <span class="row-content">
+                <span class="row-subject-line"><span class="row-subject">Comprovante DARF 11/2026</span></span>
+                <span class="row-preview">Segue o comprovante recolhido hoje conforme orientação do escritório.</span>
+              </span>
+              <span class="row-time">10:15</span>
+            </div>
+            <div class="protocol-row is-unread">
+              <span class="row-proto">00001</span>
+              <span class="row-mark"><svg class="acct-mark" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="currentColor" /></svg></span>
+              <span class="row-sender">Receita Estadual</span>
+              <span class="row-content">
+                <span class="row-subject-line"><span class="row-subject">Intimação ICMS — Processo 8841</span></span>
+                <span class="row-preview">Notificamos a abertura de prazo de 15 dias para manifestação documental.</span>
+              </span>
+              <span class="row-time">09:30</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="reader-pane">
+          <header class="reader-header">
+            <div class="reader-stamps">
+              <span class="stamp-received">RECEBIDO Nº 00003</span>
+              <div class="stamp-right">
+                <span class="stamp-read">LIDO 11:04</span>
+                <span class="reader-account-tag">
+                  <svg class="acct-mark" viewBox="0 0 12 12"><rect x="6" y="1.2" width="6.8" height="6.8" transform="rotate(45 6 1.2)" fill="currentColor" /></svg>
+                  <span>diretoria@escritorio.com.br</span>
+                </span>
+              </div>
+            </div>
+            <h1 class="reader-subject">Certidão positiva com efeitos de negativa</h1>
+            <div class="reader-meta">
+              <span class="meta-label">De</span><span class="meta-value">Cartório 2º Ofício &lt;registro@cartorio.com.br&gt;</span>
+              <span class="meta-label">Para</span><span class="meta-value">diretoria@escritorio.com.br</span>
+              <span class="meta-label">Data</span><span class="meta-value">11/12/2026 11:00</span>
+            </div>
+          </header>
+          <div class="reader-body">
+            <pre class="email-plain-body">Prezado,
+
+A certidão positiva com efeitos de negativa está disponível para conferência em anexo.
+
+Atenciosamente,
+2º Ofício de Notas</pre>
+          </div>
+          <section class="reader-attachments">
+            <h3 class="attachments-title">Anexos (1)</h3>
+            <div class="attachments-grid">
+              <button class="attachment-chip" type="button">
+                <span>certidao-2026-12.pdf</span>
+                <span class="attachment-size">184,2 KB</span>
+              </button>
+            </div>
+          </section>
+        </section>
+
+        <aside class="agent-rail glass-frame">
+          <button class="agent-tab" type="button" disabled aria-disabled="true">
+            <span class="agent-tab-label">Agente · Ctrl+J</span>
+            <span class="agent-tab-badge">Em breve</span>
+          </button>
+        </aside>
+      </main>
+
+      <footer class="statusbar glass-frame">
+        <div class="status-counts">3 e-mails · 2 novos</div>
+        <div class="status-accounts">
+          <span class="status-seg-ok">Outlook ok</span>
+          <span>·</span>
+          <span class="status-seg-ok">Gmail ok</span>
+          <span>·</span>
+          <span class="status-seg-ok">IMAP ok</span>
+        </div>
+      </footer>
+    </div>
+  </body>
+</html>

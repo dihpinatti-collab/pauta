@@ -1,0 +1,22 @@
+{
+  "name": "pauta",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pauta — Caixa de entrada consolidada em livro de protocolo para Windows 11 (Tauri 2)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.2.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}

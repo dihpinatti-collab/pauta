@@ -1,0 +1,49 @@
+[package]
+name = "pauta"
+version = "0.1.0"
+description = "Pauta — Caixa de entrada consolidada em livro de protocolo para Windows 11"
+authors = ["Pauta"]
+edition = "2021"
+
+[lib]
+name = "pauta_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-build"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [], optional = true }
+
+[dependencies]
+tauri = { version = "2", features = [], optional = true }
+tauri-plugin-opener = { version = "2", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+futures = "0.3"
+async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
+native-tls = "0.2"
+tokio-native-tls = "0.3"
+mail-parser = "0.9"
+oauth2 = { version = "4.4", default-features = false, features = ["reqwest"] }
+reqwest = { version = "0.11", default-features = false, features = ["native-tls", "json"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+ammonia = "4.0"
+chrono = { version = "0.4", features = ["serde"] }
+directories = "5.0"
+thiserror = "2.0"
+uuid = { version = "1.11", features = ["v4"] }
+url = "2.5"
+rand = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }
+
+[target.'cfg(not(windows))'.dependencies]
+keyring = "3.6"
+
+[dev-dependencies]
+tempfile = "3.14"

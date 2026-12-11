@@ -1,0 +1,17 @@
+services:
+  greenmail:
+    image: greenmail/standalone:2.1.3
+    container_name: pauta-greenmail-test
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.all
+        -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.auth.disabled=false
+        -Dgreenmail.users=diretor@pauta.local:senha123,hotmail@pauta.local:senha123,gmail@pauta.local:senha123
+        -Dgreenmail.users.login=email
+    ports:
+      - "13143:3143" # IMAP plain
+      - "13993:3993" # IMAPS (TLS self-signed)
+      - "13025:3025" # SMTP plain
+      - "13465:3465" # SMTPS
+      - "18080:8080" # GreenMail HTTP API

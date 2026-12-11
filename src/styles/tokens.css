@@ -1,0 +1,49 @@
+/* Tokens oficiais de DESIGN.md */
+:root {
+  /* Cores principais */
+  --accent: #5B7C99;
+  --accent-fill: #46647F;
+  --accent-fill-hover: #3B556D;
+  --accent-soft: rgba(91, 124, 153, 0.13);
+  --accent-soft-hover: rgba(91, 124, 153, 0.08);
+
+  /* Moldura translúcida (vidro SÓ na moldura, nunca na área de leitura) */
+  --frame-glass: rgba(238, 242, 246, 0.88);
+  --frame-glass-strong: rgba(232, 237, 243, 0.94);
+  --frame-blur: blur(14px);
+
+  /* Superfícies de leitura 100% opacas */
+  --surface-paper: #FFFFFF;
+  --surface-subtle: #F7F9FB;
+  --surface-hover: #F2F5F8;
+
+  /* Tintas */
+  --ink-primary: #1C242B;
+  --ink-secondary: #52606D;
+  --ink-muted: #7B8794;
+  --ink-on-accent: #FFFFFF;
+
+  /* Bordas e semântica */
+  --border-hairline: #D6DFE7;
+  --border-strong: #BCC9D6;
+  --danger: #9B3B3B;
+  --danger-soft: rgba(155, 59, 59, 0.09);
+  --ok-ink: #2D6A4F;
+  --warn-bg: #FBF6E8;
+  --warn-border: #DFC88A;
+  --warn-ink: #6E5412;
+
+  /* Carimbo */
+  --stamp-ink: #46647F;
+
+  /* Tipografia */
+  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+
+  /* Raios e sombras */
+  --radius-xs: 3px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --shadow-modal: 0 18px 48px rgba(20, 32, 46, 0.24);
+  --shadow-menu: 0 8px 24px rgba(20, 32, 46, 0.14);
+}

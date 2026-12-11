@@ -1,0 +1,32 @@
+name: Build Windows Installer (v0)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Instalar dependências
+        run: npm ci
+      - name: Compilar frontend e testes unitários
+        run: |
+          npm run build
+          cargo test --manifest-path src-tauri/Cargo.toml --lib
+      - name: Gerar instaladores .msi e .exe (Tauri 2)
+        run: npm run tauri build
+      - name: Publicar instaladores como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: pauta-windows-installers
+          path: |
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*.exe

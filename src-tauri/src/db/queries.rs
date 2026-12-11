@@ -1,0 +1,334 @@
+use chrono::Local;
+use rusqlite::{params, OptionalExtension};
+
+use crate::db::Database;
+use crate::error::{PautaError, PautaResult};
+use crate::mail::{
+    Account, AttachmentMeta, FolderKind, MessageDetail, MessageSummary, Provider, TlsMode,
+};
+
+#[derive(Debug, Clone)]
+pub struct ListMessagesFilter {
+    pub folder: FolderKind,
+    pub account_id: Option<String>,
+    pub search: Option<String>,
+    pub sort_by: String,  // "date" | "protocol" | "sender"
+    pub sort_dir: String, // "asc" | "desc"
+}
+
+#[derive(Debug, Clone)]
+pub struct AttachmentBinary {
+    pub message_id: String,
+    pub filename: String,
+    pub content: Vec<u8>,
+}
+
+impl Database {
+    pub fn insert_account(&self, account: &Account) -> PautaResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO accounts (
+                id, display_name, email, provider,
+                imap_host, imap_port, imap_tls,
+                smtp_host, smtp_port, smtp_tls, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                account.id,
+                account.display_name,
+                account.email.to_ascii_lowercase(),
+                account.provider.as_str(),
+                account.imap_host,
+                account.imap_port as i64,
+                account.imap_tls.as_str(),
+                account.smtp_host,
+                account.smtp_port.map(|p| p as i64),
+                account.smtp_tls.map(|t| t.as_str().to_string()),
+                account.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_accounts(&self) -> PautaResult<Vec<Account>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, display_name, email, provider,
+                    imap_host, imap_port, imap_tls,
+                    smtp_host, smtp_port, smtp_tls, created_at
+             FROM accounts
+             ORDER BY created_at ASC",
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            let provider_str: String = row.get(3)?;
+            let imap_tls_str: String = row.get(6)?;
+            let smtp_tls_opt: Option<String> = row.get(9)?;
+            let smtp_port_opt: Option<i64> = row.get(8)?;
+
+            Ok(Account {
+                id: row.get(0)?,
+                display_name: row.get(1)?,
+                email: row.get(2)?,
+                provider: Provider::from_str(&provider_str),
+                imap_host: row.get(4)?,
+                imap_port: row.get::<_, i64>(5)? as u16,
+                imap_tls: TlsMode::from_str(&imap_tls_str),
+                smtp_host: row.get(7)?,
+                smtp_port: smtp_port_opt.map(|p| p as u16),
+                smtp_tls: smtp_tls_opt.map(|s| TlsMode::from_str(&s)),
+                created_at: row.get(10)?,
+            })
+        })?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_account(&self, account_id: &str) -> PautaResult<Option<Account>> {
+        let accounts = self.list_accounts()?;
+        Ok(accounts.into_iter().find(|a| a.id == account_id))
+    }
+
+    pub fn delete_account(&self, account_id: &str) -> PautaResult<()> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM accounts WHERE id = ?1", params![account_id])?;
+        Ok(())
+    }
+
+    pub fn get_folder_sync_state(
+        &self,
+        account_id: &str,
+        folder: FolderKind,
+    ) -> PautaResult<Option<(u32, u32)>> {
+        let conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT uidvalidity, last_uid FROM folder_sync_state WHERE account_id = ?1 AND folder = ?2",
+                params![account_id, folder.as_str()],
+                |r| Ok((r.get::<_, i64>(0)? as u32, r.get::<_, i64>(1)? as u32)),
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn set_folder_sync_state(
+        &self,
+        account_id: &str,
+        folder: FolderKind,
+        uidvalidity: u32,
+        last_uid: u32,
+    ) -> PautaResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO folder_sync_state (account_id, folder, uidvalidity, last_uid)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account_id, folder)
+             DO UPDATE SET uidvalidity = excluded.uidvalidity, last_uid = excluded.last_uid",
+            params![account_id, folder.as_str(), uidvalidity as i64, last_uid as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_messages(&self, filter: &ListMessagesFilter) -> PautaResult<Vec<MessageSummary>> {
+        let conn = self.lock()?;
+
+        let order_col = match filter.sort_by.as_str() {
+            "protocol" => "m.protocol_number",
+            "sender" => "LOWER(m.from_name)",
+            _ => "m.date_ts",
+        };
+        let order_dir = if filter.sort_dir.eq_ignore_ascii_case("asc") {
+            "ASC"
+        } else {
+            "DESC"
+        };
+
+        let search_pattern = filter
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("%{}%", s.to_lowercase()));
+
+        let sql = format!(
+            "SELECT
+                m.id, m.protocol_number, m.account_id, a.email, a.provider, m.folder,
+                m.from_name, m.from_email, m.subject, m.preview, m.date_iso, m.date_ts,
+                m.is_read_local, m.read_at_local,
+                (SELECT COUNT(*) FROM attachments att WHERE att.message_id = m.id) AS att_count
+             FROM messages m
+             JOIN accounts a ON a.id = m.account_id
+             WHERE m.folder = ?1
+               AND (?2 IS NULL OR m.account_id = ?2)
+               AND (
+                   ?3 IS NULL
+                   OR LOWER(m.from_name) LIKE ?3
+                   OR LOWER(m.from_email) LIKE ?3
+                   OR LOWER(m.subject) LIKE ?3
+                   OR LOWER(COALESCE(m.body_text, '')) LIKE ?3
+                   OR LOWER(COALESCE(m.body_html_blocked, '')) LIKE ?3
+                   OR CAST(m.protocol_number AS TEXT) LIKE ?3
+               )
+             ORDER BY {order_col} {order_dir}, m.protocol_number DESC
+             LIMIT 1000"
+        );
+
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            params![filter.folder.as_str(), filter.account_id, search_pattern],
+            |row| {
+                let provider_str: String = row.get(4)?;
+                let folder_str: String = row.get(5)?;
+                Ok(MessageSummary {
+                    id: row.get(0)?,
+                    protocol_number: row.get(1)?,
+                    account_id: row.get(2)?,
+                    account_email: row.get(3)?,
+                    provider: Provider::from_str(&provider_str),
+                    folder: FolderKind::from_str(&folder_str),
+                    from_name: row.get(6)?,
+                    from_email: row.get(7)?,
+                    subject: row.get(8)?,
+                    preview: row.get(9)?,
+                    date_iso: row.get(10)?,
+                    date_ts: row.get(11)?,
+                    is_read_local: row.get::<_, i64>(12)? != 0,
+                    read_at_local: row.get(13)?,
+                    attachments_count: row.get(14)?,
+                })
+            },
+        )?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Lê a mensagem completa e registra "LIDO hh:mm" SOMENTE no banco local (v0).
+    pub fn get_message_and_mark_read_local(&self, message_id: &str) -> PautaResult<MessageDetail> {
+        let conn = self.lock()?;
+
+        let already_read: Option<(i64, Option<String>)> = conn
+            .query_row(
+                "SELECT is_read_local, read_at_local FROM messages WHERE id = ?1",
+                params![message_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+
+        let (is_read, existing_stamp) =
+            already_read.ok_or_else(|| PautaError::NotFound("Mensagem não encontrada.".into()))?;
+
+        if is_read == 0 || existing_stamp.is_none() {
+            let stamp = Local::now().format("%H:%M").to_string();
+            conn.execute(
+                "UPDATE messages SET is_read_local = 1, read_at_local = ?1 WHERE id = ?2",
+                params![stamp, message_id],
+            )?;
+        }
+
+        let mut detail = conn.query_row(
+            "SELECT
+                m.id, m.protocol_number, m.account_id, a.email, a.provider, m.folder,
+                m.from_name, m.from_email, m.to_addrs, m.cc_addrs,
+                m.message_id_header, m.in_reply_to, m.references_header,
+                m.subject, m.preview, m.date_iso, m.date_ts,
+                m.body_text, m.body_html_blocked, m.body_html_images, m.has_remote_images,
+                m.is_read_local, m.read_at_local
+             FROM messages m
+             JOIN accounts a ON a.id = m.account_id
+             WHERE m.id = ?1",
+            params![message_id],
+            |row| {
+                let provider_str: String = row.get(4)?;
+                let folder_str: String = row.get(5)?;
+                Ok(MessageDetail {
+                    id: row.get(0)?,
+                    protocol_number: row.get(1)?,
+                    account_id: row.get(2)?,
+                    account_email: row.get(3)?,
+                    provider: Provider::from_str(&provider_str),
+                    folder: FolderKind::from_str(&folder_str),
+                    from_name: row.get(6)?,
+                    from_email: row.get(7)?,
+                    to_addrs: row.get(8)?,
+                    cc_addrs: row.get(9)?,
+                    message_id_header: row.get(10)?,
+                    in_reply_to: row.get(11)?,
+                    references_header: row.get(12)?,
+                    subject: row.get(13)?,
+                    preview: row.get(14)?,
+                    date_iso: row.get(15)?,
+                    date_ts: row.get(16)?,
+                    body_text: row.get(17)?,
+                    body_html_blocked: row.get(18)?,
+                    body_html_images: row.get(19)?,
+                    has_remote_images: row.get::<_, i64>(20)? != 0,
+                    is_read_local: row.get::<_, i64>(21)? != 0,
+                    read_at_local: row.get(22)?,
+                    attachments: Vec::new(),
+                })
+            },
+        )?;
+
+        let mut att_stmt = conn.prepare(
+            "SELECT id, message_id, filename, mime_type, size_bytes
+             FROM attachments
+             WHERE message_id = ?1
+             ORDER BY filename ASC",
+        )?;
+
+        let att_rows = att_stmt.query_map(params![message_id], |r| {
+            Ok(AttachmentMeta {
+                id: r.get(0)?,
+                message_id: r.get(1)?,
+                filename: r.get(2)?,
+                mime_type: r.get(3)?,
+                size_bytes: r.get(4)?,
+            })
+        })?;
+
+        for row in att_rows {
+            detail.attachments.push(row?);
+        }
+
+        Ok(detail)
+    }
+
+    pub fn get_attachment_binary(&self, attachment_id: &str) -> PautaResult<AttachmentBinary> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT message_id, filename, content FROM attachments WHERE id = ?1",
+            params![attachment_id],
+            |r| {
+                Ok(AttachmentBinary {
+                    message_id: r.get(0)?,
+                    filename: r.get(1)?,
+                    content: r.get(2)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| PautaError::NotFound("Anexo não encontrado no cache local.".into()))
+    }
+
+    pub fn count_inbox_unread(&self) -> PautaResult<(i64, i64)> {
+        let conn = self.lock()?;
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE folder = 'inbox'",
+            [],
+            |r| r.get(0),
+        )?;
+        let unread: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE folder = 'inbox' AND is_read_local = 0",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok((total, unread))
+    }
+}
