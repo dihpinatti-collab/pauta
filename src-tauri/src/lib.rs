@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(feature = "desktop")]
-use tauri::{Emitter, WebviewUrl, WebviewWindowBuilder};
+use tauri::{webview::NewWindowResponse, Emitter, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(feature = "desktop")]
 use crate::commands::AppState;
@@ -74,6 +74,7 @@ pub fn run() {
                     .resizable(true)
                     .center()
                     .on_navigation(|url| crate::links::is_allowed_app_origin(url))
+                    .on_new_window(|_url, _features| NewWindowResponse::Deny)
                     .build()?;
 
             // Aplica Mica/Acrylic nativo do Windows 11 somente na moldura; fallback para --chrome-solid.

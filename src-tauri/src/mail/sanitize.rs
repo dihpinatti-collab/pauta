@@ -28,8 +28,9 @@ fn base_builder() -> ammonia::Builder<'static> {
     schemes.insert("data");
     builder.url_schemes(schemes);
 
-    // Garante remoção de formulários/scripts/iframes/objetos e estilos perigosos.
+    // Garante remoção de formulários/scripts/iframes/objetos, estilos perigosos e target em links.
     builder.rm_tags(["script", "style", "iframe", "object", "embed", "form", "input", "button"]);
+    builder.rm_tag_attributes("a", ["target"]);
     builder.link_rel(Some("noopener noreferrer"));
     builder
 }
@@ -112,6 +113,16 @@ mod tests {
 
         assert!(out.has_remote_images);
         assert!(!out.html_blocked.contains("cdn.exemplo.com"));
+    }
+
+    #[test]
+    fn strips_target_attribute_from_links() {
+        let html = r#"<a href="https://x" target="_blank">abrir</a>"#;
+        let out = sanitize_email_html(html);
+
+        assert!(!out.html_blocked.contains("target="));
+        assert!(!out.html_with_images.contains("target="));
+        assert!(out.html_blocked.contains(r#"href="https://x""#));
     }
 
     #[test]

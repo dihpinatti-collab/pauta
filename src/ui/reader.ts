@@ -130,7 +130,7 @@ export function renderReader(callbacks: {
 
   const htmlBody = readEl.querySelector<HTMLElement>(".email-html-body");
   if (htmlBody) {
-    htmlBody.addEventListener("click", (e) => {
+    const interceptLink = (e: MouseEvent) => {
       const anchor = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a[href]");
       if (!anchor) return;
       e.preventDefault();
@@ -138,6 +138,8 @@ export function renderReader(callbacks: {
       const href = anchor.getAttribute("href") || "";
       if (!href || href.startsWith("#")) return;
       callbacks.onOpenLink(href, anchor.textContent || "");
-    });
+    };
+    htmlBody.addEventListener("click", interceptLink);
+    htmlBody.addEventListener("auxclick", interceptLink);
   }
 }
