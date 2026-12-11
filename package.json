@@ -1,6 +1,6 @@
 {
   "name": "pauta",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Pauta — Caixa de entrada consolidada em livro de protocolo para Windows 11 (Tauri 2)",
   "type": "module",
