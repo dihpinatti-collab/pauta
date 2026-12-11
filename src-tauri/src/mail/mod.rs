@@ -65,6 +65,31 @@ impl TlsMode {
             _ => TlsMode::Tls,
         }
     }
+
+    /// Em builds de produção (release), recusa IMAP sem criptografia (`TlsMode::None`),
+    /// exceto quando autorizado explicitamente pela variável `PAUTA_ALLOW_INSECURE_IMAP=1`.
+    pub fn ensure_allowed_for_account(&self, allow_insecure_env: bool, is_debug: bool) -> Result<(), String> {
+        if *self == TlsMode::None && !is_debug && !allow_insecure_env {
+            return Err(
+                "Conexão IMAP sem TLS não é permitida em produção. Use TLS (993) ou STARTTLS (143).".into(),
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_plain_imap_in_release_without_env_opt_in() {
+        assert!(TlsMode::None.ensure_allowed_for_account(false, false).is_err());
+        assert!(TlsMode::None.ensure_allowed_for_account(true, false).is_ok());
+        assert!(TlsMode::None.ensure_allowed_for_account(false, true).is_ok());
+        assert!(TlsMode::Tls.ensure_allowed_for_account(false, false).is_ok());
+        assert!(TlsMode::StartTls.ensure_allowed_for_account(false, false).is_ok());
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

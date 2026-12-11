@@ -129,6 +129,11 @@ pub async fn add_password_account(
                 .to_string();
             let port = input.imap_port.unwrap_or(993);
             let tls = input.imap_tls.unwrap_or(TlsMode::Tls);
+            let allow_insecure = std::env::var("PAUTA_ALLOW_INSECURE_IMAP")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            tls.ensure_allowed_for_account(allow_insecure, cfg!(debug_assertions))
+                .map_err(PautaError::Config)?;
             (
                 host,
                 port,
