@@ -405,7 +405,7 @@ where
 
     let uidvalidity = mailbox.uid_validity.unwrap_or(0);
     if mailbox.exists == 0 {
-        let _ = db.mark_all_folder_removed(&account.id, folder_kind)?;
+        let _ = db.delete_all_folder_messages(&account.id, folder_kind)?;
         return Ok(SyncFolderStats {
             folder: folder_kind,
             fetched: 0,
@@ -509,7 +509,7 @@ where
                 };
 
                 let parsed = parse_raw_email(raw_body);
-                let outcome = db.upsert_message_with_protocol_ex(
+                let outcome = db.upsert_message_ex(
                     &account.id,
                     folder_kind,
                     uid,
@@ -553,7 +553,7 @@ where
                     combined.extend_from_slice(sec_bytes);
                 }
                 let parsed = parse_raw_email(&combined);
-                let outcome = db.upsert_message_with_protocol_ex(
+                let outcome = db.upsert_message_ex(
                     &account.id,
                     folder_kind,
                     uid,
@@ -572,11 +572,11 @@ where
         }
     }
 
-    // Reconcilia mensagens apagadas/movidas no servidor sem apagar o registro nem reusar protocolo.
+    // Remove do cache local (junto com anexos) mensagens apagadas/movidas no servidor.
     if uidvalidity_changed {
-        let _ = db.mark_stale_uidvalidity_removed(&account.id, folder_kind, uidvalidity)?;
+        let _ = db.delete_stale_uidvalidity_messages(&account.id, folder_kind, uidvalidity)?;
     } else {
-        let _ = db.mark_missing_uids_removed(
+        let _ = db.delete_missing_uids(
             &account.id,
             folder_kind,
             uidvalidity,

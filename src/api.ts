@@ -38,7 +38,6 @@ export interface AttachmentMeta {
 
 export interface MessageSummary {
   id: string;
-  protocol_number?: number;
   account_id: string;
   account_email: string;
   provider: Provider;
@@ -57,7 +56,6 @@ export interface MessageSummary {
 
 export interface MessageDetail {
   id: string;
-  protocol_number?: number;
   account_id: string;
   account_email: string;
   provider: Provider;

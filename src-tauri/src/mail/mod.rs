@@ -159,7 +159,6 @@ pub struct AttachmentMeta {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageSummary {
     pub id: String,
-    pub protocol_number: i64,
     pub account_id: String,
     pub account_email: String,
     pub provider: Provider,
@@ -179,7 +178,6 @@ pub struct MessageSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageDetail {
     pub id: String,
-    pub protocol_number: i64,
     pub account_id: String,
     pub account_email: String,
     pub provider: Provider,

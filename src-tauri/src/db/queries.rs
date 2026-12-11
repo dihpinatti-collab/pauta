@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
-use chrono::{Local, Utc};
-use rusqlite::{params, OptionalExtension};
+use chrono::Local;
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
 use crate::db::Database;
 use crate::error::{PautaError, PautaResult};
@@ -14,7 +14,7 @@ pub struct ListMessagesFilter {
     pub folder: FolderKind,
     pub account_id: Option<String>,
     pub search: Option<String>,
-    pub sort_by: String,  // "date" | "protocol" | "sender"
+    pub sort_by: String,  // "date" | "sender"
     pub sort_dir: String, // "asc" | "desc"
 }
 
@@ -138,7 +138,6 @@ impl Database {
         let conn = self.lock()?;
 
         let order_col = match filter.sort_by.as_str() {
-            "protocol" => "m.protocol_number",
             "sender" => "LOWER(m.from_name)",
             _ => "m.date_ts",
         };
@@ -157,14 +156,13 @@ impl Database {
 
         let sql = format!(
             "SELECT
-                m.id, m.protocol_number, m.account_id, a.email, a.provider, m.folder,
+                m.id, m.account_id, a.email, a.provider, m.folder,
                 m.from_name, m.from_email, m.subject, m.preview, m.date_iso, m.date_ts,
                 m.is_read_local, m.read_at_local, m.replied_at_local,
                 (SELECT COUNT(*) FROM attachments att WHERE att.message_id = m.id) AS att_count
              FROM messages m
              JOIN accounts a ON a.id = m.account_id
              WHERE m.folder = ?1
-               AND m.removed_at_server IS NULL
                AND (?2 IS NULL OR m.account_id = ?2)
                AND (
                    ?3 IS NULL
@@ -173,9 +171,8 @@ impl Database {
                    OR LOWER(m.subject) LIKE ?3
                    OR LOWER(COALESCE(m.body_text, '')) LIKE ?3
                    OR LOWER(COALESCE(m.body_html_blocked, '')) LIKE ?3
-                   OR CAST(m.protocol_number AS TEXT) LIKE ?3
                )
-             ORDER BY {order_col} {order_dir}, m.protocol_number DESC
+             ORDER BY {order_col} {order_dir}, m.id DESC
              LIMIT 1000"
         );
 
@@ -183,25 +180,24 @@ impl Database {
         let rows = stmt.query_map(
             params![filter.folder.as_str(), filter.account_id, search_pattern],
             |row| {
-                let provider_str: String = row.get(4)?;
-                let folder_str: String = row.get(5)?;
+                let provider_str: String = row.get(3)?;
+                let folder_str: String = row.get(4)?;
                 Ok(MessageSummary {
                     id: row.get(0)?,
-                    protocol_number: row.get(1)?,
-                    account_id: row.get(2)?,
-                    account_email: row.get(3)?,
+                    account_id: row.get(1)?,
+                    account_email: row.get(2)?,
                     provider: Provider::from_str(&provider_str),
                     folder: FolderKind::from_str(&folder_str),
-                    from_name: row.get(6)?,
-                    from_email: row.get(7)?,
-                    subject: row.get(8)?,
-                    preview: row.get(9)?,
-                    date_iso: row.get(10)?,
-                    date_ts: row.get(11)?,
-                    is_read_local: row.get::<_, i64>(12)? != 0,
-                    read_at_local: row.get(13)?,
-                    replied_at_local: row.get(14)?,
-                    attachments_count: row.get(15)?,
+                    from_name: row.get(5)?,
+                    from_email: row.get(6)?,
+                    subject: row.get(7)?,
+                    preview: row.get(8)?,
+                    date_iso: row.get(9)?,
+                    date_ts: row.get(10)?,
+                    is_read_local: row.get::<_, i64>(11)? != 0,
+                    read_at_local: row.get(12)?,
+                    replied_at_local: row.get(13)?,
+                    attachments_count: row.get(14)?,
                 })
             },
         )?;
@@ -238,7 +234,7 @@ impl Database {
 
         let mut detail = conn.query_row(
             "SELECT
-                m.id, m.protocol_number, m.account_id, a.email, a.provider, m.folder,
+                m.id, m.account_id, a.email, a.provider, m.folder,
                 m.from_name, m.from_email, m.to_addrs, m.cc_addrs,
                 m.message_id_header, m.in_reply_to, m.references_header,
                 m.subject, m.preview, m.date_iso, m.date_ts,
@@ -249,33 +245,32 @@ impl Database {
              WHERE m.id = ?1",
             params![message_id],
             |row| {
-                let provider_str: String = row.get(4)?;
-                let folder_str: String = row.get(5)?;
+                let provider_str: String = row.get(3)?;
+                let folder_str: String = row.get(4)?;
                 Ok(MessageDetail {
                     id: row.get(0)?,
-                    protocol_number: row.get(1)?,
-                    account_id: row.get(2)?,
-                    account_email: row.get(3)?,
+                    account_id: row.get(1)?,
+                    account_email: row.get(2)?,
                     provider: Provider::from_str(&provider_str),
                     folder: FolderKind::from_str(&folder_str),
-                    from_name: row.get(6)?,
-                    from_email: row.get(7)?,
-                    to_addrs: row.get(8)?,
-                    cc_addrs: row.get(9)?,
-                    message_id_header: row.get(10)?,
-                    in_reply_to: row.get(11)?,
-                    references_header: row.get(12)?,
-                    subject: row.get(13)?,
-                    preview: row.get(14)?,
-                    date_iso: row.get(15)?,
-                    date_ts: row.get(16)?,
-                    body_text: row.get(17)?,
-                    body_html_blocked: row.get(18)?,
-                    body_html_images: row.get(19)?,
-                    has_remote_images: row.get::<_, i64>(20)? != 0,
-                    is_read_local: row.get::<_, i64>(21)? != 0,
-                    read_at_local: row.get(22)?,
-                    replied_at_local: row.get(23)?,
+                    from_name: row.get(5)?,
+                    from_email: row.get(6)?,
+                    to_addrs: row.get(7)?,
+                    cc_addrs: row.get(8)?,
+                    message_id_header: row.get(9)?,
+                    in_reply_to: row.get(10)?,
+                    references_header: row.get(11)?,
+                    subject: row.get(12)?,
+                    preview: row.get(13)?,
+                    date_iso: row.get(14)?,
+                    date_ts: row.get(15)?,
+                    body_text: row.get(16)?,
+                    body_html_blocked: row.get(17)?,
+                    body_html_images: row.get(18)?,
+                    has_remote_images: row.get::<_, i64>(19)? != 0,
+                    is_read_local: row.get::<_, i64>(20)? != 0,
+                    read_at_local: row.get(21)?,
+                    replied_at_local: row.get(22)?,
                     attachments: Vec::new(),
                 })
             },
@@ -325,78 +320,90 @@ impl Database {
     pub fn count_inbox_unread(&self) -> PautaResult<(i64, i64)> {
         let conn = self.lock()?;
         let total: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM messages WHERE folder = 'inbox' AND removed_at_server IS NULL",
+            "SELECT COUNT(*) FROM messages WHERE folder = 'inbox'",
             [],
             |r| r.get(0),
         )?;
         let unread: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM messages WHERE folder = 'inbox' AND removed_at_server IS NULL AND is_read_local = 0",
+            "SELECT COUNT(*) FROM messages WHERE folder = 'inbox' AND is_read_local = 0",
             [],
             |r| r.get(0),
         )?;
         Ok((total, unread))
     }
 
-    /// Marca como `removed_at_server` (sem apagar a linha nem reusar o protocolo)
-    /// todas as mensagens ativas da pasta cujo UID não existe mais no servidor.
-    pub fn mark_missing_uids_removed(
+    /// Apaga do cache local (numa transação, junto com os anexos) as mensagens da pasta
+    /// cujo UID não existe mais no servidor. Nada é alterado no servidor.
+    pub fn delete_missing_uids(
         &self,
         account_id: &str,
         folder: FolderKind,
         uidvalidity: u32,
         server_uids: &HashSet<u32>,
     ) -> PautaResult<usize> {
-        let conn = self.lock()?;
-        let mut stmt = conn.prepare(
-            "SELECT id, uid FROM messages
-             WHERE account_id = ?1
-               AND folder = ?2
-               AND uidvalidity = ?3
-               AND removed_at_server IS NULL",
-        )?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        let local_rows: Vec<(String, u32)> = stmt
-            .query_map(
-                params![account_id, folder.as_str(), uidvalidity as i64],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32)),
-            )?
-            .filter_map(Result::ok)
-            .collect();
-        drop(stmt);
+        let local_rows: Vec<(String, u32)> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, uid FROM messages
+                 WHERE account_id = ?1
+                   AND folder = ?2
+                   AND uidvalidity = ?3",
+            )?;
+            let rows = stmt
+                .query_map(
+                    params![account_id, folder.as_str(), uidvalidity as i64],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32)),
+                )?
+                .filter_map(Result::ok)
+                .collect();
+            rows
+        };
 
-        let now_iso = Utc::now().to_rfc3339();
-        let mut removed = 0usize;
+        let mut deleted = 0usize;
         for (msg_id, uid) in local_rows {
             if !server_uids.contains(&uid) {
-                conn.execute(
-                    "UPDATE messages SET removed_at_server = ?1 WHERE id = ?2",
-                    params![now_iso, msg_id],
-                )?;
-                removed += 1;
+                tx.execute("DELETE FROM attachments WHERE message_id = ?1", params![msg_id])?;
+                tx.execute("DELETE FROM messages WHERE id = ?1", params![msg_id])?;
+                deleted += 1;
             }
         }
-        Ok(removed)
+
+        tx.commit()?;
+        Ok(deleted)
     }
 
     /// Quando o UIDVALIDITY muda, após remarcar as mensagens conhecidas pelo dedup_key,
-    /// qualquer mensagem da pasta que ficou com UIDVALIDITY antigo é marcada como removida no servidor.
-    pub fn mark_stale_uidvalidity_removed(
+    /// apaga do cache local (junto com os anexos, numa transação) as que ficaram com UIDVALIDITY antigo.
+    pub fn delete_stale_uidvalidity_messages(
         &self,
         account_id: &str,
         folder: FolderKind,
         current_uidvalidity: u32,
     ) -> PautaResult<usize> {
-        let conn = self.lock()?;
-        let now_iso = Utc::now().to_rfc3339();
-        let count = conn.execute(
-            "UPDATE messages
-             SET removed_at_server = ?1
-             WHERE account_id = ?2
-               AND folder = ?3
-               AND uidvalidity != ?4
-               AND removed_at_server IS NULL",
-            params![now_iso, account_id, folder.as_str(), current_uidvalidity as i64],
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        tx.execute(
+            "DELETE FROM attachments
+             WHERE message_id IN (
+                 SELECT id FROM messages
+                 WHERE account_id = ?1
+                   AND folder = ?2
+                   AND uidvalidity != ?3
+             )",
+            params![account_id, folder.as_str(), current_uidvalidity as i64],
         )?;
+        let count = tx.execute(
+            "DELETE FROM messages
+             WHERE account_id = ?1
+               AND folder = ?2
+               AND uidvalidity != ?3",
+            params![account_id, folder.as_str(), current_uidvalidity as i64],
+        )?;
+
+        tx.commit()?;
         Ok(count)
     }
 
@@ -425,7 +432,7 @@ impl Database {
     }
 
     /// Hidrata o corpo completo e os anexos de uma mensagem anteriormente baixada parcialmente (> 5 MB),
-    /// preservando o mesmo número de protocolo e o estado local de leitura.
+    /// preservando o estado local de leitura.
     pub fn hydrate_partial_message(
         &self,
         message_id: &str,
@@ -474,7 +481,7 @@ impl Database {
     pub fn count_archive_messages(&self) -> PautaResult<i64> {
         let conn = self.lock()?;
         let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM messages WHERE folder = 'archive' AND removed_at_server IS NULL",
+            "SELECT COUNT(*) FROM messages WHERE folder = 'archive'",
             [],
             |r| r.get(0),
         )?;
@@ -568,18 +575,29 @@ impl Database {
         Ok(())
     }
 
-    /// Marca todas as mensagens ativas da pasta como removidas quando a caixa está vazia no servidor.
-    pub fn mark_all_folder_removed(&self, account_id: &str, folder: FolderKind) -> PautaResult<usize> {
-        let conn = self.lock()?;
-        let now_iso = Utc::now().to_rfc3339();
-        let count = conn.execute(
-            "UPDATE messages
-             SET removed_at_server = ?1
-             WHERE account_id = ?2
-               AND folder = ?3
-               AND removed_at_server IS NULL",
-            params![now_iso, account_id, folder.as_str()],
+    /// Apaga do cache local (junto com os anexos, numa transação) todas as mensagens da pasta
+    /// quando a caixa está vazia no servidor.
+    pub fn delete_all_folder_messages(&self, account_id: &str, folder: FolderKind) -> PautaResult<usize> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        tx.execute(
+            "DELETE FROM attachments
+             WHERE message_id IN (
+                 SELECT id FROM messages
+                 WHERE account_id = ?1
+                   AND folder = ?2
+             )",
+            params![account_id, folder.as_str()],
         )?;
+        let count = tx.execute(
+            "DELETE FROM messages
+             WHERE account_id = ?1
+               AND folder = ?2",
+            params![account_id, folder.as_str()],
+        )?;
+
+        tx.commit()?;
         Ok(count)
     }
 }

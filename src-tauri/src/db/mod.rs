@@ -1,12 +1,14 @@
-pub mod protocol;
+pub mod messages;
 pub mod queries;
 
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::{PautaError, PautaResult};
+
+pub const CURRENT_SCHEMA_VERSION: i32 = 2;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -39,92 +41,111 @@ impl Database {
     }
 
     fn init_schema(&self) -> PautaResult<()> {
-        let conn = self.lock()?;
+        let mut conn = self.lock()?;
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
-            PRAGMA foreign_keys = ON;
             PRAGMA busy_timeout = 5000;
+            ",
+        )?;
 
-            CREATE TABLE IF NOT EXISTS accounts (
-                id TEXT PRIMARY KEY,
-                display_name TEXT NOT NULL,
-                email TEXT NOT NULL UNIQUE,
-                provider TEXT NOT NULL,
-                imap_host TEXT NOT NULL,
-                imap_port INTEGER NOT NULL,
-                imap_tls TEXT NOT NULL,
-                smtp_host TEXT,
-                smtp_port INTEGER,
-                smtp_tls TEXT,
-                created_at TEXT NOT NULL
-            );
+        let user_version: i32 =
+            conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
 
-            CREATE TABLE IF NOT EXISTS protocol_seq (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                next_number INTEGER NOT NULL
-            );
+        let messages_exists: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'messages'",
+            [],
+            |row| row.get(0),
+        )?;
 
-            INSERT OR IGNORE INTO protocol_seq (id, next_number) VALUES (1, 1);
+        if !messages_exists {
+            // Banco novo: cria diretamente na versão atual, sem protocol_number nem protocol_seq.
+            conn.execute_batch(
+                "
+                PRAGMA foreign_keys = ON;
 
-            CREATE TABLE IF NOT EXISTS messages (
-                id TEXT PRIMARY KEY,
-                protocol_number INTEGER NOT NULL UNIQUE,
-                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-                folder TEXT NOT NULL,
-                dedup_key TEXT NOT NULL UNIQUE,
-                uid INTEGER NOT NULL,
-                uidvalidity INTEGER NOT NULL,
-                message_id_header TEXT,
-                in_reply_to TEXT,
-                references_header TEXT,
-                from_name TEXT NOT NULL,
-                from_email TEXT NOT NULL,
-                to_addrs TEXT NOT NULL,
-                cc_addrs TEXT NOT NULL,
-                subject TEXT NOT NULL,
-                preview TEXT NOT NULL,
-                date_iso TEXT NOT NULL,
-                date_ts INTEGER NOT NULL,
-                body_text TEXT,
-                body_html_blocked TEXT,
-                body_html_images TEXT,
-                has_remote_images INTEGER NOT NULL DEFAULT 0,
-                is_read_local INTEGER NOT NULL DEFAULT 0,
-                read_at_local TEXT,
-                replied_at_local TEXT,
-                removed_at_server TEXT,
-                is_partial INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL
-            );
+                CREATE TABLE IF NOT EXISTS accounts (
+                    id TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    email TEXT NOT NULL UNIQUE,
+                    provider TEXT NOT NULL,
+                    imap_host TEXT NOT NULL,
+                    imap_port INTEGER NOT NULL,
+                    imap_tls TEXT NOT NULL,
+                    smtp_host TEXT,
+                    smtp_port INTEGER,
+                    smtp_tls TEXT,
+                    created_at TEXT NOT NULL
+                );
 
-            CREATE INDEX IF NOT EXISTS idx_messages_folder_date
-                ON messages(folder, date_ts DESC);
-            CREATE INDEX IF NOT EXISTS idx_messages_account_folder
-                ON messages(account_id, folder, date_ts DESC);
-            CREATE INDEX IF NOT EXISTS idx_messages_protocol
-                ON messages(protocol_number DESC);
+                CREATE TABLE IF NOT EXISTS messages (
+                    id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                    folder TEXT NOT NULL,
+                    dedup_key TEXT NOT NULL UNIQUE,
+                    uid INTEGER NOT NULL,
+                    uidvalidity INTEGER NOT NULL,
+                    message_id_header TEXT,
+                    in_reply_to TEXT,
+                    references_header TEXT,
+                    from_name TEXT NOT NULL,
+                    from_email TEXT NOT NULL,
+                    to_addrs TEXT NOT NULL,
+                    cc_addrs TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    preview TEXT NOT NULL,
+                    date_iso TEXT NOT NULL,
+                    date_ts INTEGER NOT NULL,
+                    body_text TEXT,
+                    body_html_blocked TEXT,
+                    body_html_images TEXT,
+                    has_remote_images INTEGER NOT NULL DEFAULT 0,
+                    is_read_local INTEGER NOT NULL DEFAULT 0,
+                    read_at_local TEXT,
+                    replied_at_local TEXT,
+                    is_partial INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS attachments (
-                id TEXT PRIMARY KEY,
-                message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-                filename TEXT NOT NULL,
-                mime_type TEXT NOT NULL,
-                size_bytes INTEGER NOT NULL,
-                content BLOB NOT NULL
-            );
+                CREATE INDEX IF NOT EXISTS idx_messages_folder_date
+                    ON messages(folder, date_ts DESC, id DESC);
+                CREATE INDEX IF NOT EXISTS idx_messages_account_folder
+                    ON messages(account_id, folder, date_ts DESC, id DESC);
 
-            CREATE INDEX IF NOT EXISTS idx_attachments_message
-                ON attachments(message_id);
+                CREATE TABLE IF NOT EXISTS attachments (
+                    id TEXT PRIMARY KEY,
+                    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                    filename TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    content BLOB NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS folder_sync_state (
-                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-                folder TEXT NOT NULL,
-                uidvalidity INTEGER NOT NULL,
-                last_uid INTEGER NOT NULL,
-                PRIMARY KEY (account_id, folder)
-            );
+                CREATE INDEX IF NOT EXISTS idx_attachments_message
+                    ON attachments(message_id);
 
+                CREATE TABLE IF NOT EXISTS folder_sync_state (
+                    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                    folder TEXT NOT NULL,
+                    uidvalidity INTEGER NOT NULL,
+                    last_uid INTEGER NOT NULL,
+                    PRIMARY KEY (account_id, folder)
+                );
+
+                CREATE TABLE IF NOT EXISTS app_preferences (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
+                PRAGMA user_version = 2;
+                ",
+            )?;
+            return Ok(());
+        }
+
+        // Garante tabelas auxiliares que podem não existir em versões bem antigas.
+        conn.execute_batch(
+            "
             CREATE TABLE IF NOT EXISTS app_preferences (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -132,21 +153,164 @@ impl Database {
             ",
         )?;
 
-        // Migração aditiva segura para bancos SQLite criados antes desta revisão.
-        let existing_cols: Vec<String> = conn
-            .prepare("PRAGMA table_info(messages)")?
-            .query_map([], |r| r.get::<_, String>(1))?
-            .filter_map(Result::ok)
-            .collect();
-        if !existing_cols.iter().any(|name| name == "removed_at_server") {
-            conn.execute("ALTER TABLE messages ADD COLUMN removed_at_server TEXT", [])?;
+        if user_version < CURRENT_SCHEMA_VERSION {
+            Self::migrate_to_v2(&mut conn)?;
         }
-        if !existing_cols.iter().any(|name| name == "is_partial") {
-            conn.execute("ALTER TABLE messages ADD COLUMN is_partial INTEGER NOT NULL DEFAULT 0", [])?;
-        }
-        if !existing_cols.iter().any(|name| name == "replied_at_local") {
-            conn.execute("ALTER TABLE messages ADD COLUMN replied_at_local TEXT", [])?;
-        }
+
+        conn.execute_batch(
+            "
+            PRAGMA foreign_keys = ON;
+            CREATE INDEX IF NOT EXISTS idx_messages_folder_date
+                ON messages(folder, date_ts DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_messages_account_folder
+                ON messages(account_id, folder, date_ts DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_attachments_message
+                ON attachments(message_id);
+            ",
+        )?;
         Ok(())
+    }
+
+    /// Migração versionada (PRAGMA user_version -> 2):
+    /// remove protocol_seq, idx_messages_protocol e recria messages sem protocol_number nem removed_at_server,
+    /// preservando todas as mensagens ativas e seus anexos numa única transação.
+    fn migrate_to_v2(conn: &mut Connection) -> PautaResult<()> {
+        let existing_cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(messages)")?;
+            let cols = stmt
+                .query_map([], |r| r.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .collect();
+            cols
+        };
+
+        let has_legacy_cols = existing_cols
+            .iter()
+            .any(|c| c == "protocol_number" || c == "removed_at_server");
+        let has_replied = existing_cols.iter().any(|c| c == "replied_at_local");
+        let has_partial = existing_cols.iter().any(|c| c == "is_partial");
+        let has_removed = existing_cols.iter().any(|c| c == "removed_at_server");
+
+        // CRÍTICO: desliga foreign_keys FORA da transação para que DROP TABLE messages
+        // não dispare ON DELETE CASCADE sobre attachments durante a recriação da tabela.
+        conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+
+        let tx_res: PautaResult<()> = (|| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+            tx.execute_batch(
+                "
+                DROP INDEX IF EXISTS idx_messages_protocol;
+                DROP TABLE IF EXISTS protocol_seq;
+                ",
+            )?;
+
+            if has_legacy_cols {
+                tx.execute_batch(
+                    "
+                    DROP INDEX IF EXISTS idx_messages_folder_date;
+                    DROP INDEX IF EXISTS idx_messages_account_folder;
+
+                    CREATE TABLE messages_v2 (
+                        id TEXT PRIMARY KEY,
+                        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                        folder TEXT NOT NULL,
+                        dedup_key TEXT NOT NULL UNIQUE,
+                        uid INTEGER NOT NULL,
+                        uidvalidity INTEGER NOT NULL,
+                        message_id_header TEXT,
+                        in_reply_to TEXT,
+                        references_header TEXT,
+                        from_name TEXT NOT NULL,
+                        from_email TEXT NOT NULL,
+                        to_addrs TEXT NOT NULL,
+                        cc_addrs TEXT NOT NULL,
+                        subject TEXT NOT NULL,
+                        preview TEXT NOT NULL,
+                        date_iso TEXT NOT NULL,
+                        date_ts INTEGER NOT NULL,
+                        body_text TEXT,
+                        body_html_blocked TEXT,
+                        body_html_images TEXT,
+                        has_remote_images INTEGER NOT NULL DEFAULT 0,
+                        is_read_local INTEGER NOT NULL DEFAULT 0,
+                        read_at_local TEXT,
+                        replied_at_local TEXT,
+                        is_partial INTEGER NOT NULL DEFAULT 0,
+                        created_at TEXT NOT NULL
+                    );
+                    ",
+                )?;
+
+                let replied_expr = if has_replied { "replied_at_local" } else { "NULL" };
+                let partial_expr = if has_partial { "is_partial" } else { "0" };
+                let where_clause = if has_removed {
+                    "WHERE removed_at_server IS NULL"
+                } else {
+                    ""
+                };
+
+                let copy_sql = format!(
+                    "INSERT INTO messages_v2 (
+                        id, account_id, folder, dedup_key,
+                        uid, uidvalidity, message_id_header, in_reply_to, references_header,
+                        from_name, from_email, to_addrs, cc_addrs,
+                        subject, preview, date_iso, date_ts,
+                        body_text, body_html_blocked, body_html_images, has_remote_images,
+                        is_read_local, read_at_local, replied_at_local, is_partial, created_at
+                    )
+                    SELECT
+                        id, account_id, folder, dedup_key,
+                        uid, uidvalidity, message_id_header, in_reply_to, references_header,
+                        from_name, from_email, to_addrs, cc_addrs,
+                        subject, preview, date_iso, date_ts,
+                        body_text, body_html_blocked, body_html_images, has_remote_images,
+                        is_read_local, read_at_local, {replied_expr}, {partial_expr}, created_at
+                    FROM messages
+                    {where_clause}"
+                );
+                tx.execute(&copy_sql, [])?;
+
+                // Limpa anexos que pertenciam a mensagens já marcadas como removidas no servidor.
+                tx.execute(
+                    "DELETE FROM attachments WHERE message_id NOT IN (SELECT id FROM messages_v2)",
+                    [],
+                )?;
+
+                tx.execute_batch(
+                    "
+                    DROP TABLE messages;
+                    ALTER TABLE messages_v2 RENAME TO messages;
+                    ",
+                )?;
+            } else {
+                if !has_partial {
+                    tx.execute(
+                        "ALTER TABLE messages ADD COLUMN is_partial INTEGER NOT NULL DEFAULT 0",
+                        [],
+                    )?;
+                }
+                if !has_replied {
+                    tx.execute("ALTER TABLE messages ADD COLUMN replied_at_local TEXT", [])?;
+                }
+            }
+
+            tx.execute_batch(
+                "
+                CREATE INDEX IF NOT EXISTS idx_messages_folder_date
+                    ON messages(folder, date_ts DESC, id DESC);
+                CREATE INDEX IF NOT EXISTS idx_messages_account_folder
+                    ON messages(account_id, folder, date_ts DESC, id DESC);
+                PRAGMA user_version = 2;
+                ",
+            )?;
+
+            tx.commit()?;
+            Ok(())
+        })();
+
+        // Restaura foreign_keys mesmo em caso de erro.
+        let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+        tx_res
     }
 }

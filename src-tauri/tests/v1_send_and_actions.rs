@@ -528,7 +528,7 @@ async fn v1_smtp_failure_does_not_mark_message_replied() {
         b"From: Cliente <c@exemplo.com.br>\r\nTo: diretor@pauta.local\r\nSubject: Teste falha\r\nMessage-ID: <fail-1@exemplo.com.br>\r\nDate: Fri, 11 Dec 2026 14:00:00 -0300\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nMensagem original.",
     );
     let inserted = db
-        .upsert_message_with_protocol(&broken_acc.id, FolderKind::Inbox, 1, 10, &parsed)
+        .upsert_message(&broken_acc.id, FolderKind::Inbox, 1, 10, &parsed)
         .unwrap();
 
     let send_res = send_via_smtp(

@@ -211,7 +211,7 @@ async fn greenmail_sync_preserves_server_unseen_state_and_protocol_numbers() {
     ];
 
     // 2. Primeira sincronização em modo estritamente somente leitura.
-    let first_protocols: Vec<(String, i64)> = {
+    let first_ids: Vec<String> = {
         let db = Database::open(&db_file).unwrap();
         for acc in &accounts {
             db.insert_account(acc).unwrap();
@@ -248,7 +248,7 @@ async fn greenmail_sync_preserves_server_unseen_state_and_protocol_numbers() {
         assert!(detail.has_remote_images);
         assert!(!detail.body_html_blocked.as_deref().unwrap_or("").contains("<script"));
 
-        msgs.into_iter().map(|m| (m.id, m.protocol_number)).collect()
+        msgs.into_iter().map(|m| m.id).collect()
     };
 
     // 3. PROVA CRÍTICA v0: nenhuma mensagem foi marcada como \Seen no servidor IMAP!
@@ -262,7 +262,7 @@ async fn greenmail_sync_preserves_server_unseen_state_and_protocol_numbers() {
         );
     }
 
-    // 4. Fechar e reabrir o banco + re-sincronizar mantém os mesmos números de protocolo.
+    // 4. Fechar e reabrir o banco + re-sincronizar mantém os mesmos registros sem duplicar.
     {
         let db = Database::open(&db_file).unwrap();
         for acc in &accounts {
@@ -279,11 +279,8 @@ async fn greenmail_sync_preserves_server_unseen_state_and_protocol_numbers() {
                 sort_dir: "desc".into(),
             })
             .unwrap();
-        let after_protocols: Vec<(String, i64)> = msgs_after
-            .into_iter()
-            .map(|m| (m.id, m.protocol_number))
-            .collect();
-        assert_eq!(first_protocols, after_protocols);
+        let after_ids: Vec<String> = msgs_after.into_iter().map(|m| m.id).collect();
+        assert_eq!(first_ids, after_ids);
     }
 
     // 5. Conta offline / inacessível retorna erro amigável sem travar e preserva o cache.
@@ -423,13 +420,11 @@ async fn greenmail_deleted_message_disappears_without_reusing_protocol_number() 
             folder: FolderKind::Inbox,
             account_id: Some(acc.id.clone()),
             search: Some(batch.clone()),
-            sort_by: "protocol".into(),
+            sort_by: "date".into(),
             sort_dir: "asc".into(),
         })
         .unwrap();
     assert_eq!(before.len(), 2);
-    let del_proto = before.iter().find(|m| m.subject == del_token).unwrap().protocol_number;
-    let max_proto_before = before.iter().map(|m| m.protocol_number).max().unwrap();
 
     // Apaga a primeira mensagem no servidor (webmail) e sincroniza novamente.
     imap_delete_by_subject_raw(&host, imap_port, "diretor@pauta.local", "senha123", &del_token);
@@ -442,14 +437,14 @@ async fn greenmail_deleted_message_disappears_without_reusing_protocol_number() 
             folder: FolderKind::Inbox,
             account_id: Some(acc.id.clone()),
             search: Some(batch.clone()),
-            sort_by: "protocol".into(),
+            sort_by: "date".into(),
             sort_dir: "asc".into(),
         })
         .unwrap();
     assert_eq!(after_del.len(), 1, "Mensagem apagada no servidor deve sumir da lista");
     assert_eq!(after_del[0].subject, keep_token);
 
-    // Envia uma 3ª mensagem e confirma que o número de protocolo antigo NUNCA é reutilizado.
+    // Envia uma 3ª mensagem e confirma que entra normalmente na lista.
     smtp_send_raw(
         &host,
         smtp_port,
@@ -468,17 +463,12 @@ async fn greenmail_deleted_message_disappears_without_reusing_protocol_number() 
             folder: FolderKind::Inbox,
             account_id: Some(acc.id.clone()),
             search: Some(batch.clone()),
-            sort_by: "protocol".into(),
+            sort_by: "date".into(),
             sort_dir: "asc".into(),
         })
         .unwrap();
     assert_eq!(after_next.len(), 2);
-    let next_proto = after_next.iter().find(|m| m.subject == next_token).unwrap().protocol_number;
-    assert_ne!(next_proto, del_proto, "Número de protocolo removido jamais pode ser reutilizado");
-    assert!(
-        next_proto > max_proto_before,
-        "Próximo protocolo ({next_proto}) deve ser estritamente maior que o anterior ({max_proto_before})"
-    );
+    assert!(after_next.iter().any(|m| m.subject == next_token));
 
     // Confirma que nenhuma mensagem ficou \Seen no servidor.
     let seen = imap_search_seen_raw(&host, imap_port, "diretor@pauta.local", "senha123");
