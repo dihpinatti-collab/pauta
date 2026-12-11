@@ -1,3 +1,5 @@
+pub mod signals;
+
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};

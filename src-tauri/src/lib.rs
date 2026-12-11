@@ -7,6 +7,7 @@ pub mod error;
 pub mod links;
 pub mod mail;
 pub mod meetings;
+pub mod norms;
 pub mod secrets;
 
 #[cfg(feature = "desktop")]
