@@ -16,6 +16,7 @@ import { renderMailList, scrollSelectedRowIntoView } from "./ui/mailList";
 import { isSpoofedLinkText, renderReader } from "./ui/reader";
 import { renderSidebar } from "./ui/sidebar";
 import { renderStatusBar } from "./ui/statusBar";
+import { setupMeetings } from "./ui/meetings";
 
 let searchDebounce: number | null = null;
 let delArmTimer: number | null = null;
@@ -102,6 +103,8 @@ async function refreshAccountsAndStatus(): Promise<void> {
   updateToolbarButtons();
 }
 
+let meetingsView: ReturnType<typeof setupMeetings> | null = null;
+
 async function refreshMessages(): Promise<void> {
   state.messages = await api.listMessages({
     folder: state.folder,
@@ -117,6 +120,12 @@ async function refreshMessages(): Promise<void> {
   ) {
     state.selectedMessageId = null;
     state.selectedDetail = null;
+  }
+
+  // Na seção Reuniões a lista e a leitura pertencem a ela; a sincronização não as sobrescreve.
+  if (meetingsView?.isActive()) {
+    updateToolbarButtons();
+    return;
   }
 
   renderMailList({
@@ -139,6 +148,7 @@ async function refreshAll(): Promise<void> {
 
 async function selectFolder(folder: FolderKind): Promise<void> {
   disarmDelete();
+  meetingsView?.leave();
   state.folder = folder;
   state.selectedMessageId = null;
   state.selectedDetail = null;
@@ -152,6 +162,7 @@ async function selectFolder(folder: FolderKind): Promise<void> {
 
 async function selectAccountFilter(accountId: string | null): Promise<void> {
   disarmDelete();
+  meetingsView?.leave();
   state.folder = "inbox";
   state.accountFilter = accountId;
   renderSidebar({
@@ -342,7 +353,7 @@ function toggleSort(col: SortBy): void {
 }
 
 function moveSelection(delta: number): void {
-  if (state.messages.length === 0) return;
+  if (state.view !== "mail" || state.messages.length === 0) return;
   const currentIdx = state.messages.findIndex((m) => m.id === state.selectedMessageId);
   let nextIdx: number;
   if (currentIdx === -1) {
@@ -374,6 +385,7 @@ function setupMenus(actions: {
   openPrefs: () => void;
   openAbout: () => void;
   focusSearch: () => void;
+  agent: (action: string) => void;
 }): void {
   const closeMenus = () => {
     document.querySelectorAll<HTMLElement>(".menu-pop").forEach((d) => (d.hidden = true));
@@ -440,6 +452,8 @@ function setupMenus(actions: {
         case "show-about":
           actions.openAbout();
           break;
+        default:
+          if (action?.startsWith("agent-")) actions.agent(action);
       }
     };
   });
@@ -473,6 +487,38 @@ async function bootstrap(): Promise<void> {
     }
     composerModal.open({ kind: "new", accounts: state.accounts });
   };
+
+  meetingsView = setupMeetings({
+    onEnter: () => {
+      disarmDelete();
+      state.selectedMessageId = null;
+      state.selectedDetail = null;
+      updateToolbarButtons();
+      renderSidebar({
+        onSelectFolder: (f) => void selectFolder(f),
+        onSelectAccount: (accId) => void selectAccountFilter(accId),
+        onRemoveAccount: (accId, email) => void removeAccount(accId, email),
+      });
+    },
+    openMail: (messageId) => {
+      void (async () => {
+        await selectAccountFilter(null);
+        if (!state.messages.some((m) => m.id === messageId)) {
+          showToast("E-mail não está na Entrada (pode ter sido arquivado).");
+          return;
+        }
+        await selectMessage(messageId);
+      })();
+    },
+    openDraft: (draft) => {
+      if (state.accounts.length === 0) {
+        accountModal.open();
+        return;
+      }
+      composerModal.open({ kind: "new", accounts: state.accounts, draft });
+    },
+    toast: showToast,
+  });
 
   // Preferências (marcar como lido no servidor — desligada por padrão)
   const prefsDlg = document.getElementById("prefsDlg") as HTMLDialogElement;
@@ -550,6 +596,10 @@ async function bootstrap(): Promise<void> {
   qInput.addEventListener("input", () => {
     if (searchDebounce !== null) window.clearTimeout(searchDebounce);
     searchDebounce = window.setTimeout(() => {
+      if (meetingsView?.isActive()) {
+        meetingsView.setSearch(qInput.value);
+        return;
+      }
       state.search = qInput.value;
       void refreshMessages();
     }, 140);
@@ -561,6 +611,13 @@ async function bootstrap(): Promise<void> {
     openPrefs: () => void openPrefs(),
     openAbout,
     focusSearch,
+    agent: (action) => {
+      if (action === "agent-live") meetingsView?.toggleDrawer();
+      else if (action === "agent-meetings") void meetingsView?.enter("all");
+      else if (action === "agent-norms") meetingsView?.openNorms();
+      else if (action === "agent-training") meetingsView?.openTraining();
+      else if (action === "agent-openai") meetingsView?.openOpenAi();
+    },
   });
 
   setupShortcuts({
@@ -572,12 +629,14 @@ async function bootstrap(): Promise<void> {
       }
     },
     onFocusSearch: focusSearch,
+    onToggleAgent: () => meetingsView?.toggleDrawer(),
     onEscape: () => {
       if (isNoticeDialogOpen()) closeNoticeDialogAsCancel();
       else if (composerModal.isOpen()) composerModal.close();
       else if (accountModal.isOpen()) accountModal.close();
       else if (prefsDlg.open) closePrefs();
       else if (aboutDlg.open) closeAbout();
+      else if (meetingsView?.isDrawerOpen()) meetingsView.closeDrawer();
       else {
         disarmDelete();
         clearSearchNow();

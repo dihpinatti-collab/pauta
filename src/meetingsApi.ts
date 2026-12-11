@@ -1,0 +1,338 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Platform = "meet" | "teams" | "zoom" | "whatsapp" | "presencial";
+export type MeetingMode = "remota" | "presencial";
+export type TurnOrigin = "diretor" | "outros";
+export type QuestionState = "pendente" | "respondida" | "virou_email";
+export type NormState = "conferida" | "pendente" | "revogada";
+
+export interface MeetingSummary {
+  id: string;
+  title: string;
+  client_name: string;
+  platform: Platform;
+  mode: MeetingMode;
+  started_at: string;
+  ended_at: string | null;
+  scope: string;
+  cost_usd: number;
+  client_key: string | null;
+  expires_at: string;
+  pending_questions: number;
+  total_questions: number;
+  turns_count: number;
+}
+
+export interface QuestionSource {
+  norm_id: string;
+  title: string;
+  locator: string;
+  excerpt: string;
+  source_url: string;
+  reviewed: string;
+}
+
+export interface MeetingQuestion {
+  id: string;
+  seq: number;
+  excerpt: string;
+  at_iso: string;
+  state: QuestionState;
+  answer: string | null;
+  sources: QuestionSource[];
+}
+
+export interface MeetingTurn {
+  id: string;
+  seq: number;
+  origin: TurnOrigin;
+  at_iso: string;
+  text: string;
+}
+
+export interface MeetingDetail {
+  summary: MeetingSummary;
+  participants: { id: string; name: string; email: string | null }[];
+  consent: { recorded_at: string; participants: string; mode: MeetingMode; notice_text: string; confirmed: boolean } | null;
+  turns: MeetingTurn[];
+  questions: MeetingQuestion[];
+  minutes: { id: string; draft: string; approved: boolean; updated_at: string } | null;
+  related_emails: { id: string; from_name: string; from_email: string; subject: string; date_iso: string }[];
+}
+
+export interface CreateMeetingInput {
+  title: string;
+  client_name: string;
+  platform: Platform;
+  mode: MeetingMode;
+  scope: string;
+  client_key: string | null;
+  participants: { name: string; email: string | null }[];
+  consent_confirmed: boolean;
+  consent_notice_text: string;
+}
+
+export interface NormSummary {
+  id: string;
+  title: string;
+  subject: string;
+  source: string;
+  state: NormState;
+  published: string;
+  effective: string;
+  reviewed: string;
+  chunks_count: number;
+  is_valid_official: boolean;
+}
+
+export interface NormDetail {
+  summary: NormSummary;
+  chunks: { id: string; seq: number; locator: string; text: string }[];
+}
+
+export interface NormSearchHit {
+  norm_id: string;
+  title: string;
+  source: string;
+  locator: string;
+  text: string;
+  is_valid_official: boolean;
+}
+
+export interface TrainingItem {
+  id: string;
+  norm_id: string | null;
+  topic: string;
+  question: string;
+  reference_text: string;
+  concepts: string[];
+  is_builtin: boolean;
+  last_gaps: number | null;
+}
+
+export interface TrainingEvaluation {
+  item_id: string;
+  matched: string[];
+  missing: string[];
+  total: number;
+  reference_text: string;
+}
+
+export interface BudgetStatus {
+  month: string;
+  spent_usd: number;
+  limit_usd: number;
+  fraction: number;
+  warn: boolean;
+  blocked: boolean;
+  unlocked: boolean;
+}
+
+export interface OpenAiSettings {
+  base_url: string;
+  realtime_url: string;
+  transcribe_model: string;
+  answer_model: string;
+  embed_model: string;
+}
+
+export interface OpenAiStatus {
+  has_key: boolean;
+  masked_key: string | null;
+  settings: OpenAiSettings;
+  budget: BudgetStatus;
+}
+
+export interface LiveStatus {
+  meeting_id: string | null;
+  paused: boolean;
+}
+
+export type LiveUpdate =
+  | { kind: "partial"; origin: TurnOrigin; text: string }
+  | { kind: "turn"; turn: MeetingTurn }
+  | { kind: "question"; question: MeetingQuestion }
+  | { kind: "cost"; month_spent_usd: number; month_limit_usd: number; warn: boolean }
+  | { kind: "error"; message: string }
+  | { kind: "ended" };
+
+export interface MeetingsApi {
+  getLgpdNotice(): Promise<string>;
+  listMeetings(search: string, onlyPending: boolean): Promise<MeetingSummary[]>;
+  getMeeting(meetingId: string): Promise<MeetingDetail>;
+  createMeeting(input: CreateMeetingInput): Promise<MeetingSummary>;
+  deleteMeeting(meetingId: string): Promise<void>;
+  setQuestionState(questionId: string, value: QuestionState): Promise<void>;
+  saveMinutes(meetingId: string, draft: string, approved: boolean): Promise<unknown>;
+  getLiveStatus(): Promise<LiveStatus>;
+  startLive(meetingId: string): Promise<LiveStatus>;
+  pauseLive(paused: boolean): Promise<LiveStatus>;
+  stopLive(): Promise<void>;
+  onLive(handler: (u: LiveUpdate) => void): Promise<UnlistenFn>;
+  listNorms(): Promise<NormSummary[]>;
+  getNorm(normId: string): Promise<NormDetail>;
+  saveNorm(input: unknown): Promise<NormDetail>;
+  deleteNorm(normId: string): Promise<void>;
+  searchNorms(query: string, onlyValid: boolean): Promise<NormSearchHit[]>;
+  importNormFile(input: {
+    file_name: string; bytes: number[]; title: string; subject: string; source: string; published: string; effective: string;
+  }): Promise<NormDetail>;
+  listTraining(): Promise<TrainingItem[]>;
+  submitTraining(itemId: string, answer: string): Promise<TrainingEvaluation>;
+  getOpenAiStatus(): Promise<OpenAiStatus>;
+  setOpenAiKey(key: string): Promise<OpenAiStatus>;
+  deleteOpenAiKey(): Promise<OpenAiStatus>;
+  setOpenAiSettings(settings: OpenAiSettings): Promise<OpenAiStatus>;
+  setMonthlyLimit(limitUsd: number): Promise<BudgetStatus>;
+  unlockBudget(): Promise<BudgetStatus>;
+}
+
+const realApi: MeetingsApi = {
+  getLgpdNotice: () => invoke("get_lgpd_notice"),
+  listMeetings: (search, onlyPending) => invoke("list_meetings", { search: search || null, onlyPending }),
+  getMeeting: (meetingId) => invoke("get_meeting", { meetingId }),
+  createMeeting: (input) => invoke("create_meeting", { input }),
+  deleteMeeting: (meetingId) => invoke("delete_meeting", { meetingId }),
+  setQuestionState: (questionId, value) => invoke("set_question_state", { questionId, value }),
+  saveMinutes: (meetingId, draft, approved) => invoke("save_minutes", { meetingId, draft, approved }),
+  getLiveStatus: () => invoke("get_live_status"),
+  startLive: (meetingId) => invoke("start_live_meeting", { meetingId }),
+  pauseLive: (paused) => invoke("pause_live_meeting", { paused }),
+  stopLive: () => invoke("stop_live_meeting"),
+  onLive: (handler) => listen<LiveUpdate>("pauta://meeting-live", (e) => handler(e.payload)),
+  listNorms: () => invoke("list_norms"),
+  getNorm: (normId) => invoke("get_norm", { normId }),
+  saveNorm: (input) => invoke("save_norm", { input }),
+  deleteNorm: (normId) => invoke("delete_norm", { normId }),
+  searchNorms: (query, onlyValid) => invoke("search_norms", { query, onlyValid }),
+  importNormFile: (input) => invoke("import_norm_file", { input }),
+  listTraining: () => invoke("list_training"),
+  submitTraining: (itemId, answer) => invoke("submit_training_answer", { itemId, answer }),
+  getOpenAiStatus: () => invoke("get_openai_status"),
+  setOpenAiKey: (key) => invoke("set_openai_key", { key }),
+  deleteOpenAiKey: () => invoke("delete_openai_key"),
+  setOpenAiSettings: (settings) => invoke("set_openai_settings", { settings }),
+  setMonthlyLimit: (limitUsd) => invoke("set_monthly_limit", { limitUsd }),
+  unlockBudget: () => invoke("unlock_budget"),
+};
+
+/* Simulação usada APENAS fora do Tauri (verificação visual no navegador). */
+function createMock(): MeetingsApi {
+  const today = new Date();
+  const at = (daysAgo: number, hh: number, mm: number) =>
+    new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysAgo, hh, mm).toISOString();
+  const notice =
+    "Esta reunião será transcrita ao vivo. O áudio será enviado aos servidores da OpenAI (EUA) durante a chamada e a transcrição fica guardada cifrada neste computador por 90 dias.";
+  const cite: QuestionSource = {
+    norm_id: "n1",
+    title: "LC 214/2025",
+    locator: "art. 381",
+    excerpt: "[Trecho de exemplo da base legal — no app vem da norma conferida.]",
+    source_url: "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm",
+    reviewed: "2026-12-10",
+  };
+  const details: MeetingDetail[] = [
+    {
+      summary: {
+        id: "m1", title: "Transição CBS 2027 e cláusula de reajuste", client_name: "Cliente Exemplo Ltda",
+        platform: "teams", mode: "remota", started_at: at(0, 14, 0), ended_at: at(0, 14, 42),
+        scope: "Revisar a cláusula 7.2 do contrato de fornecimento e créditos de uso e consumo.",
+        cost_usd: 0.84, client_key: "clienteexemplo.com.br", expires_at: at(-90, 14, 0),
+        pending_questions: 1, total_questions: 2, turns_count: 4,
+      },
+      participants: [{ id: "p1", name: "Marina Lopes", email: "marina@clienteexemplo.com.br" }],
+      consent: { recorded_at: at(0, 14, 0), participants: "Marina Lopes", mode: "remota", notice_text: notice, confirmed: true },
+      turns: [
+        { id: "t1", seq: 1, origin: "outros", at_iso: at(0, 14, 2), text: "Queremos alinhar a cláusula 7.2 antes de assinar." },
+        { id: "t2", seq: 2, origin: "diretor", at_iso: at(0, 14, 4), text: "Vamos separar o impacto da transição e a regra de crédito." },
+        { id: "t3", seq: 3, origin: "outros", at_iso: at(0, 14, 18), text: "Temos crédito de CBS sobre o estoque de abertura?" },
+        { id: "t4", seq: 4, origin: "outros", at_iso: at(0, 14, 26), text: "Precisamos ajustar o preço líquido já na renovação de janeiro?" },
+      ],
+      questions: [
+        { id: "q1", seq: 1, excerpt: "Temos crédito de CBS sobre o estoque de abertura?", at_iso: at(0, 14, 18), state: "respondida",
+          answer: "Pode haver crédito sobre o estoque de abertura, observados inventário e escrituração [1].", sources: [cite] },
+        { id: "q2", seq: 2, excerpt: "Precisamos ajustar o preço líquido já na renovação de janeiro?", at_iso: at(0, 14, 26), state: "pendente",
+          answer: null, sources: [] },
+      ],
+      minutes: { id: "a1", draft: "Escopo: revisão da cláusula 7.2.\nPendências: enviar minuta revisada (Diretor).", approved: false, updated_at: at(0, 15, 0) },
+      related_emails: [
+        { id: "e1", from_name: "Marina Lopes", from_email: "marina@clienteexemplo.com.br", subject: "Contrato — cláusula 7.2", date_iso: at(1, 9, 10) },
+      ],
+    },
+    {
+      summary: {
+        id: "m2", title: "Impacto do split payment no capital de giro", client_name: "Varejo Sul Ltda",
+        platform: "presencial", mode: "presencial", started_at: at(1, 16, 0), ended_at: at(1, 16, 50),
+        scope: "Simular a retenção na liquidação financeira.", cost_usd: 0.52, client_key: null, expires_at: at(-89, 16, 0),
+        pending_questions: 0, total_questions: 0, turns_count: 0,
+      },
+      participants: [{ id: "p2", name: "Paulo Mendes", email: null }],
+      consent: { recorded_at: at(1, 16, 0), participants: "Paulo Mendes", mode: "presencial", notice_text: notice, confirmed: true },
+      turns: [], questions: [], minutes: null, related_emails: [],
+    },
+  ];
+  const norms: NormSummary[] = [
+    { id: "n1", title: "LC 214/2025 — IBS, CBS e Imposto Seletivo", subject: "Reforma", source: cite.source_url, state: "conferida",
+      published: "2025-01-16", effective: "2025-01-16", reviewed: "2026-12-10", chunks_count: 4, is_valid_official: true },
+    { id: "n2", title: "EC 132/2023 — Reforma Tributária", subject: "Reforma", source: "https://www.planalto.gov.br/ccivil_03/constituicao/emendas/emc/emc132.htm",
+      state: "pendente", published: "2023-12-20", effective: "2023-12-20", reviewed: "", chunks_count: 3, is_valid_official: false },
+  ];
+  const training: TrainingItem[] = [
+    { id: "tr1", norm_id: "n1", topic: "Estoque de abertura", question: "O contribuinte pode apurar crédito de CBS sobre o estoque existente na extinção do PIS e da Cofins?",
+      reference_text: "LC 214/2025, art. 381", concepts: ["estoque", "inventario", "escrituracao"], is_builtin: true, last_gaps: null },
+  ];
+  const budget: BudgetStatus = { month: "2026-12", spent_usd: 14.2, limit_usd: 50, fraction: 0.284, warn: false, blocked: false, unlocked: false };
+  const settings: OpenAiSettings = {
+    base_url: "https://api.openai.com/v1", realtime_url: "wss://api.openai.com/v1/realtime?intent=transcription",
+    transcribe_model: "gpt-live-transcribe", answer_model: "gpt-5.4-mini", embed_model: "text-embedding-3-small",
+  };
+  const find = (id: string) => details.find((d) => d.summary.id === id)!;
+  const fail = (msg: string) => Promise.reject(msg);
+  return {
+    getLgpdNotice: async () => notice,
+    listMeetings: async (search, onlyPending) =>
+      details
+        .map((d) => d.summary)
+        .filter((m) => !onlyPending || m.pending_questions > 0)
+        .filter((m) => !search || `${m.client_name} ${m.title} ${m.scope}`.toLowerCase().includes(search.toLowerCase())),
+    getMeeting: async (id) => find(id),
+    createMeeting: () => fail("Prévia no navegador: criar reunião só no app."),
+    deleteMeeting: () => fail("Prévia no navegador."),
+    setQuestionState: async (qid, value) => {
+      for (const d of details) for (const q of d.questions) if (q.id === qid) q.state = value;
+    },
+    saveMinutes: async (id, draft, approved) => {
+      find(id).minutes = { id: "a", draft, approved, updated_at: new Date().toISOString() };
+    },
+    getLiveStatus: async () => ({ meeting_id: null, paused: false }),
+    startLive: () => fail("Prévia no navegador: a captura de áudio só funciona no app."),
+    pauseLive: async (paused) => ({ meeting_id: null, paused }),
+    stopLive: async () => {},
+    onLive: async () => () => {},
+    listNorms: async () => norms,
+    getNorm: async (id) => ({ summary: norms.find((n) => n.id === id)!, chunks: [] }),
+    saveNorm: () => fail("Prévia no navegador."),
+    deleteNorm: () => fail("Prévia no navegador."),
+    searchNorms: async () => [],
+    importNormFile: () => fail("Prévia no navegador: importação só no app."),
+    listTraining: async () => training,
+    submitTraining: async (itemId, answer) => {
+      const it = training.find((t) => t.id === itemId)!;
+      const norm = answer.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+      const matched = it.concepts.filter((c) => norm.includes(c));
+      return { item_id: itemId, matched, missing: it.concepts.filter((c) => !matched.includes(c)), total: it.concepts.length, reference_text: it.reference_text };
+    },
+    getOpenAiStatus: async () => ({ has_key: false, masked_key: null, settings, budget }),
+    setOpenAiKey: () => fail("Prévia no navegador: a chave só é guardada no app."),
+    deleteOpenAiKey: async () => ({ has_key: false, masked_key: null, settings, budget }),
+    setOpenAiSettings: async () => ({ has_key: false, masked_key: null, settings, budget }),
+    setMonthlyLimit: async (v) => ({ ...budget, limit_usd: v }),
+    unlockBudget: async () => budget,
+  };
+}
+
+const isTauriRuntime =
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>);
+
+export const meetingsApi: MeetingsApi = isTauriRuntime ? realApi : createMock();

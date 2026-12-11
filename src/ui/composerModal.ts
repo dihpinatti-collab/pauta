@@ -4,7 +4,7 @@ import { providerLabel } from "./marks";
 export type ComposeMode =
   | { kind: "reply"; message: MessageDetail }
   | { kind: "forward"; message: MessageDetail }
-  | { kind: "new"; accounts: Account[] };
+  | { kind: "new"; accounts: Account[]; draft?: { to: string; subject: string; body: string } };
 
 export function setupComposerModal(onSent: (toastText: string) => Promise<void>): {
   open: (mode: ComposeMode) => void;
@@ -118,10 +118,12 @@ export function setupComposerModal(onSent: (toastText: string) => Promise<void>)
             `<option value="${a.id}">${providerLabel(a.provider)} · ${a.email}</option>`
         )
         .join("");
-      toInput.value = "";
-      subjInput.value = "";
-      noteEl.textContent =
-        "Sai pela conta escolhida acima. Nada é enviado sem o seu clique em Enviar.";
+      toInput.value = mode.draft?.to ?? "";
+      subjInput.value = mode.draft?.subject ?? "";
+      bodyArea.value = mode.draft?.body ?? "";
+      noteEl.textContent = mode.draft
+        ? "Rascunho montado a partir da reunião. Revise antes; nada é enviado sem o seu clique em Enviar."
+        : "Sai pela conta escolhida acima. Nada é enviado sem o seu clique em Enviar.";
     }
 
     updateSendButtonState();

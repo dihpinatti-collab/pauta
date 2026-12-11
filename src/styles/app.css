@@ -450,7 +450,8 @@ svg.i {
   color: var(--ink-3);
   opacity: 0.6;
 }
-.side li button[aria-current="true"] {
+.side li button[aria-current="true"],
+.side li button[aria-current="true"]:hover:not(:disabled) {
   background: var(--stamp-deep);
   color: #fff;
 }
