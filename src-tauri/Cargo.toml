@@ -1,7 +1,7 @@
 [package]
 name = "pauta"
-version = "0.1.0"
-description = "Pauta — Caixa de entrada consolidada em livro de protocolo para Windows 11"
+version = "0.3.0"
+description = "Pauta — Caixa de entrada consolidada e reuniões para Windows 11"
 authors = ["Pauta"]
 edition = "2021"
 
@@ -29,9 +29,10 @@ async-imap = { version = "0.10", default-features = false, features = ["runtime-
 lettre = { version = "0.11", default-features = false, features = ["tokio1-native-tls", "smtp-transport", "builder", "hostname"] }
 native-tls = "0.2"
 tokio-native-tls = "0.3"
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
 mail-parser = "0.9"
 oauth2 = { version = "4.4", default-features = false, features = ["reqwest"] }
-reqwest = { version = "0.11", default-features = false, features = ["native-tls", "json"] }
+reqwest = { version = "0.11", default-features = false, features = ["native-tls", "json", "stream"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 ammonia = "4.0"
 chrono = { version = "0.4", features = ["serde"] }
@@ -40,10 +41,17 @@ thiserror = "2.0"
 uuid = { version = "1.11", features = ["v4"] }
 url = "2.5"
 rand = "0.8"
+regex = "1"
+unicode-normalization = "0.1"
+base64 = "0.22"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+quick-xml = "0.37"
+pdf-extract = "0.7"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6", features = ["windows-native"] }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+wasapi = "0.16"
 
 [target.'cfg(not(windows))'.dependencies]
 keyring = "3.6"

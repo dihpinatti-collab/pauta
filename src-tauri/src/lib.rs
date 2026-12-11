@@ -6,6 +6,7 @@ pub mod db;
 pub mod error;
 pub mod links;
 pub mod mail;
+pub mod meetings;
 pub mod secrets;
 
 #[cfg(feature = "desktop")]
@@ -32,6 +33,8 @@ use crate::secrets::TokenCache;
 pub fn run() {
     let path = db_path().expect("Não foi possível preparar %APPDATA%\\Pauta");
     let database = Arc::new(Database::open(&path).expect("Falha ao abrir banco SQLite do Pauta"));
+    // Retenção automática de 90 dias executada imediatamente na abertura do app.
+    let _ = database.purge_expired_meetings();
     let statuses = new_status_map();
     let token_cache = TokenCache::new();
 
@@ -61,6 +64,15 @@ pub fn run() {
                     .await;
                     let _ = handle.emit("pauta://sync-updated", ());
                     tokio::time::sleep(Duration::from_secs(120)).await;
+                }
+            });
+
+            // Retenção automática de 90 dias para reuniões a cada 6 horas.
+            let db_retention = Arc::clone(&database);
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+                    let _ = db_retention.purge_expired_meetings();
                 }
             });
 
