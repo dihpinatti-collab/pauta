@@ -2,6 +2,8 @@
 
 O **Pauta** reúne em uma única caixa de entrada desktop os e-mails de três contas (Hotmail/Outlook pessoal, Gmail e IMAP corporativo/próprio), mostrando cada mensagem exatamente como chegou — sem IA no conteúdo, sem resumo automático, sem telemetria e sem servidor próprio.
 
+Desde a `0.4.0`, a seção **Reuniões** é *local-first*: o áudio é gravado cifrado neste computador, a transcrição pode ser feita aqui mesmo (whisper.cpp) e a Ata pode ser escrita pelo Claude da sua assinatura via MCP (`docs/MCP.md`). A OpenAI vira opção, não requisito.
+
 - **Versão atual (`main`):** `v1` (`0.2.0`) consolidada — leitura somente-leitura na sincronização (`EXAMINE` + `BODY.PEEK`), envio explícito via SMTP (`Responder`, `Encaminhar` com anexos e `Novo e-mail`), `Arquivar`/`Excluir` seguros (`UID MOVE` / `UIDPLUS` sem `EXPUNGE` global), diálogos nativos do app, caixa de entrada com indicador de não lido e carimbo de recebimento (data, hora e conta), sem numeração sequencial inventada.
 - **Histórico de branches:** `main` → `fix/v0-revisao` → `feat/v1-envio` → `fix/v1-revisao` → avanço em `main` via fast-forward.
 
@@ -164,8 +166,15 @@ Seção própria, ao lado da Entrada: lista de reuniões, ficha com Escopo, Perg
 
 ### Como funciona
 - **Dois canais:** Eu (microfone do diretor) e Outros (áudio do computador). Só falas do canal Outros viram pergunta do cliente.
-- **Aviso obrigatório:** a reunião só é criada com a caixa de aviso marcada. O texto diz que o áudio vai à OpenAI (EUA) e que a transcrição fica cifrada por 90 dias.
-- **Transcrição:** Realtime API, `session.update` tipo `transcription`, PCM 24 kHz, idioma `pt` e dica de vocabulário tributário. O fim de cada fala vem do silêncio local. Um filtro descarta no canal Outros o eco da fala do diretor.
+- **Aviso obrigatório:** a reunião só é criada com o aviso confirmado ("Avisei, gravar"). O texto muda com o motor: com o local, diz que o áudio não sai do computador; com a OpenAI, que o áudio também vai à OpenAI (EUA). Os dois dizem que áudio e transcrição ficam cifrados por 90 dias e podem ser excluídos.
+- **Gravação local:** sempre ligada. O áudio de cada canal vai primeiro para a gravação cifrada e só depois para a transcrição, que nunca segura a captura. Se a transcrição cair (rede, créditos, chave), a reunião continua gravando; ao final, **Transcrever depois** (aba Transcrição) refaz as falas a partir da gravação.
+- **Motores de transcrição** (Preferências › Transcrição), atrás da interface `TranscriptionEngine`:
+  - **Local (whisper.cpp, `whisper-rs`)**: idioma `pt`, `initial_prompt` com o vocabulário tributário, sem custo e sem enviar áudio. Precisa do modelo baixado (base 148 MB, small 488 MB, medium 1,5 GB) e de um build com a feature `whisper` (veja abaixo).
+  - **OpenAI Realtime**: `session.update` tipo `transcription`, PCM 24 kHz, idioma `pt` e dica de vocabulário. Cerca de US$ 1,02 por hora por canal ao vivo.
+  - O fim de cada fala vem do silêncio local. Um filtro descarta no canal Outros o eco da fala do diretor.
+- **Economia:** "Transcrever ao vivo só a outra parte" manda ao vivo só o canal Outros; o canal Eu é transcrito da gravação no fim da reunião e encaixado pelo horário.
+- **Erros e quedas:** toda falha da transcrição aparece com o motivo, num aviso persistente acima dos diálogos. Quedas reconectam com espera crescente (1 s a 20 s); chave recusada ou conta sem créditos desligam só a transcrição, nunca a reunião. A chave é conferida ao salvar e antes de gravar (`GET /v1/models/{modelo}`). Reunião que caiu fica "Interrompida — motivo".
+- **Ata pelo Claude:** o servidor MCP `pauta-mcp` (stdio) lê reuniões, transcrições e normas e só grava rascunho de ata. Instalação: `docs/MCP.md`.
 - **Perguntas:** a classificação é local e sem custo. Pergunta repetida não é respondida de novo. A busca usa só normas **conferidas**, de domínio oficial (lista fechada), revisadas há no máximo 120 dias e já vigentes. Sem base válida, a pergunta fica pendente e nada vai à OpenAI.
 - **Respostas:** Responses API com `store: false`. A IA recebe só os trechos numerados. Toda citação `[n]` é conferida contra o trecho; resposta sem citação conferida é descartada. A resposta é sempre sugestão (selo "Não revisado").
 - **Pergunta para e-mail:** monta um rascunho no compositor. Nada sai sem o clique em **Enviar**.
@@ -173,11 +182,24 @@ Seção própria, ao lado da Entrada: lista de reuniões, ficha com Escopo, Perg
 - **Base de normas:** importa PDF, DOCX, XLSX, TXT e MD com limite real de bytes. Tudo entra **pendente**. Só depois de conferir o texto na fonte o diretor marca "Conferi hoje". A base de exemplo própria (LC 214/2025, EC 132/2023, orientação RFB) também entra pendente, porque os trechos são resumos e não texto literal. O `seed.json` do Diego Copilot só pode ser importado depois da autorização do autor.
 - **Treinamento:** exercícios ligados à base, com correção local por conceitos. Os de mais lacunas aparecem primeiro.
 
+### Motor local: build com whisper
+O instalador padrão sai **sem** o motor local (feature `whisper` desligada), porque o `whisper-rs` compila o whisper.cpp e precisa de CMake e do `libclang` (LLVM) no build. Para gerar um build com ele:
+
+```powershell
+winget install LLVM.LLVM Kitware.CMake
+$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+npm run tauri build -- --features whisper
+```
+
+O CI compila e testa a feature num passo que não bloqueia o instalador. Quando esse passo estiver verde de forma estável, a feature pode entrar no build padrão.
+
 ### Status honesto
-- **Testado (Docker, sem chamada real):** 94/94 testes unitários Rust. Incluem teto e persistência do gasto, chave cifrada, `store: false`, protocolo Realtime contra servidor WebSocket falso, filtro de eco, pipeline de perguntas (diretor ignorado, repetição, base inválida sem custo, citação inventada descartada), motor ao vivo com dois canais, pausa e recusa no teto, normas, importadores e treinamento.
+- **Testado (Windows, sem chamada real):** 133 testes unitários Rust em `cargo test --no-default-features --lib`, mais os de antes (Docker: 94/94). Incluem teto e persistência do gasto, chave cifrada, `store: false`, protocolo Realtime contra servidor WebSocket falso, filtro de eco, pipeline de perguntas (diretor ignorado, repetição, base inválida sem custo, citação inventada descartada), motor ao vivo com dois canais, pausa e recusa no teto, normas, importadores e treinamento.
 - **Compilação desktop:** `cargo check --features desktop` OK em Docker Linux com as bibliotecas do Tauri.
 - **Telas:** conferidas no navegador (`npm run dev`, dados de exemplo).
 - **Captura ligada à reunião ao vivo:** **Iniciar reunião** abre o microfone e a saída do PC (WASAPI loopback) e envia cada canal à transcrição. Na reunião presencial só há microfone, e o áudio dele vai para o canal Outros, para as perguntas do cliente serem detectadas.
+- **Novos testes da 0.4.0:** servidor que fecha logo após abrir vira erro com o motivo, reconecta e a reunião não cai; falha permanente desliga só a transcrição; gravação continua durante a queda e "Transcrever depois" refaz as falas; reunião só gravada guarda o motivo; duração e status "Interrompida"; motor local sem a feature recusa com mensagem clara; MCP com banco em memória.
+- **Não testado:** o motor local com um modelo de verdade (latência e qualidade em CPU) e a gravação com dispositivos reais. Roteiro: `docs/HOMOLOGACAO-WINDOWS.md`.
 - **Não testado:** o ramo Windows da captura (`wasapi`) não compila no Docker Linux. Ele só é compilado no workflow `windows-latest` e só funciona de fato no Windows 11, com dispositivos reais.
 
 ### Homologação real (só com autorização do diretor; gasta crédito da OpenAI)
