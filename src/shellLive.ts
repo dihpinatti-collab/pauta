@@ -9,14 +9,17 @@ import {
   type MeetingQuestion,
 } from "./meetingsApi";
 
+/** `confidential` vem do backend (gravação sigilosa: só grava, sem transcrição ao vivo). */
+export type ShellSnapshot = LiveSnapshot & { confidential?: boolean };
+
 export interface LiveView {
-  snap: LiveSnapshot;
+  snap: ShellSnapshot;
   questions: MeetingQuestion[];
   clock(): string;
   label(): string;
 }
 
-const EMPTY: LiveSnapshot = { meeting_id: null, paused: false, stopping: false, client: "", started_at: 0, paused_ms: 0 };
+const EMPTY: ShellSnapshot = { meeting_id: null, paused: false, stopping: false, client: "", started_at: 0, paused_ms: 0 };
 
 /** Assina o estado ao vivo e chama `render` a cada mudança e a cada segundo. */
 export function watchLive(render: (v: LiveView) => void): LiveView {
@@ -27,7 +30,7 @@ export function watchLive(render: (v: LiveView) => void): LiveView {
     clock: () => formatClock(liveElapsed(view.snap, receivedAt)),
     label: () => (view.snap.stopping ? "Encerrando…" : view.snap.paused ? "Pausada" : "Gravando"),
   };
-  const apply = async (s: LiveSnapshot) => {
+  const apply = async (s: ShellSnapshot) => {
     const changed = s.meeting_id !== view.snap.meeting_id;
     view.snap = s;
     receivedAt = Date.now();
@@ -72,4 +75,25 @@ export function questionHtml(q: MeetingQuestion | null): string {
     ${q.answer ? `<p class="a">${esc(q.answer)}</p>` : `<p class="muted">Buscando resposta…</p>`}
     ${src ? `<p class="src">Fonte: ${esc(src.title)}, ${esc(src.locator)}</p>` : ""}
     ${q.answer ? `<button class="btn" type="button" data-copy>Copiar com citação</button>` : ""}`;
+}
+
+/** Botão "armado": o 1º clique mostra "Confirmar" por 3 s; o 2º, dentro do prazo, executa. */
+export function armedButton(btn: HTMLButtonElement, onConfirm: () => void, ms = 3000) {
+  const label = btn.textContent || "Encerrar";
+  let timer = 0;
+  const disarm = () => {
+    window.clearTimeout(timer);
+    btn.classList.remove("armed");
+    btn.textContent = label;
+  };
+  btn.addEventListener("click", () => {
+    if (btn.classList.contains("armed")) {
+      disarm();
+      onConfirm();
+      return;
+    }
+    btn.classList.add("armed");
+    btn.textContent = "Confirmar";
+    timer = window.setTimeout(disarm, ms);
+  });
 }

@@ -8,38 +8,22 @@
 </head>
 <body class="flyout">
 <main>
-  <header class="state">
-    <span class="dot" id="dot" aria-hidden="true"></span>
-    <b id="label">Nada gravando</b>
-    <span class="num" id="clock"></span>
-  </header>
-  <p class="client" id="client"></p>
-
-  <section id="idle">
-    <button class="btn" type="button" data-new="presencial">Nova gravação · Na sala</button>
-    <button class="btn" type="button" data-new="remota">Nova gravação · Chamada neste PC</button>
-    <p class="muted">O aviso de gravação aparece na janela do Pauta antes de começar.</p>
-  </section>
-
   <section id="live" hidden>
-    <div class="row">
+    <header class="top">
+      <span class="dot" id="dot" aria-hidden="true"></span>
+      <b id="client"></b>
+      <span class="num clock" id="clock"></span>
+    </header>
+    <p class="sub" id="sub"></p>
+    <div class="acts">
       <button class="btn" type="button" id="pause">Pausar</button>
       <button class="btn danger" type="button" id="stop">Encerrar</button>
     </div>
-    <h2>Última pergunta do cliente</h2>
-    <div class="question" id="question"></div>
   </section>
-
-  <footer><span class="jobs" id="jobs"></span><button class="btn" type="button" id="open">Abrir o Pauta</button></footer>
-
-  <div class="confirm" id="confirm" role="alertdialog" aria-labelledby="confirmTitle" hidden>
-    <b id="confirmTitle">Encerrar a reunião?</b>
-    <p>A gravação para agora. O que ainda não foi transcrito fica na gravação local.</p>
-    <div class="row">
-      <button class="btn" type="button" id="confirmNo">Continuar gravando</button>
-      <button class="btn danger" type="button" id="confirmYes">Encerrar</button>
-    </div>
-  </div>
+  <section id="idle">
+    <button class="btn primary wide" type="button" id="new">Nova gravação</button>
+  </section>
+  <footer class="foot"><span id="jobs">Nada na fila</span><button class="btn link" type="button" id="open">Abrir o Pauta</button></footer>
 </main>
 <script type="module" src="/src/flyout.ts"></script>
 </body>
