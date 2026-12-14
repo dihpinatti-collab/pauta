@@ -39,6 +39,16 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features whisper transcription
       - name: Compilar o executável
         run: npm run tauri build -- --no-bundle --features whisper
+      - name: Conferir que o pauta.exe não depende do Visual C++ Redistributable
+        # O whisper.cpp é C++: sem runtime estático (.cargo/config.toml) o exe passa a exigir
+        # MSVCP140.dll e trava na abertura em PCs sem o redistribuível (e no Windows Sandbox).
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dump = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $deps = & $dump.FullName /dependents src-tauri/target/release/pauta.exe | Out-String
+          $deps
+          if ($deps -match '(?i)(msvcp|vcruntime)\d+[_\d]*\.dll') { throw "pauta.exe depende de $($Matches[0]) (Visual C++ Redistributable)" }
 
       # Assinatura gratuita da SignPath Foundation (ver CODE_SIGNING_POLICY.md).
       # Só em tag v* e só quando os segredos SIGNPATH_* estão cadastrados; sem eles, o build segue sem assinar.

@@ -1,0 +1,9 @@
+# Runtime C/C++ estático no Windows: o pauta.exe não depende de VCRUNTIME140.dll nem
+# de MSVCP140.dll (Visual C++ Redistributable), que faltam em muitos PCs e no Windows
+# Sandbox. Sem isso, o whisper.cpp (C++) faz o app travar na abertura com "DLL ausente".
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+# O whisper-rs-sys repassa variáveis CMAKE_* ao CMake do whisper.cpp: /MT em vez de /MD.
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"

@@ -194,6 +194,8 @@ npm run tauri build -- --features whisper
 
 Sem a feature (`npm run tauri build` puro), o app funciona igual, mas Preferências › Transcrição oferece só a OpenAI.
 
+O `.cargo/config.toml` da raiz liga o runtime C/C++ estático (`+crt-static` e `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`). Sem isso, o whisper.cpp faz o `pauta.exe` exigir `MSVCP140.dll` (Visual C++ Redistributable) e o app trava na abertura em PCs sem ele, como o Windows Sandbox. O CI confere as dependências do exe com `dumpbin /dependents`.
+
 ### Status honesto
 - **Testado (Windows, sem chamada real):** 133 testes unitários Rust em `cargo test --no-default-features --lib`, mais os de antes (Docker: 94/94). Incluem teto e persistência do gasto, chave cifrada, `store: false`, protocolo Realtime contra servidor WebSocket falso, filtro de eco, pipeline de perguntas (diretor ignorado, repetição, base inválida sem custo, citação inventada descartada), motor ao vivo com dois canais, pausa e recusa no teto, normas, importadores e treinamento.
 - **Compilação desktop:** `cargo check --features desktop` OK em Docker Linux com as bibliotecas do Tauri.
