@@ -377,7 +377,12 @@ A cool, airy blue-grey system: sky-mist desk, translucent pale chrome, white pap
 
 One window on a desk. A 26px glass menu bar spans the top of the screen, above the desk. The desk pads the window by 16px (20px at the bottom). Inside the window, top to bottom: the 28px title bar, the toolbar (8px by 12px padding), the body, and the 26px status bar.
 
-The body is four columns: source list (224px fixed), mail ledger (46% of the body, minimum 420px), reading pane (fills the rest), and a 30px vertical Agent tab at the right edge. The drawer opens to 400px over the reading pane, anchored to the tab, and never reflows the ledger.
+The app opens in Reuniões. The body is the source list (224px fixed) plus one area that depends on the section:
+- **Reuniões, list:** the meeting ledger takes the whole width beside the source list. There is no reading pane.
+- **Reuniões, a meeting open:** the ledger is replaced by one meeting screen, full width, on opaque paper (28px by 40px padding). There is no drawer and no vertical tab.
+- **E-mail:** mail ledger (46% of the body, minimum 420px) and reading pane (fills the rest).
+
+The toolbar is a three-part grid: actions on the left, the step control centred, the search on the right.
 
 The ledger is a five-column grid: unread dot (26px), account mark (28px), sender (120 to 170px), subject with preview (fluid), time (64px, right-aligned). Rows are 34px. Day groups ("Hoje — quinta, 11 de dezembro") are sticky bars.
 
@@ -410,7 +415,7 @@ Hybrid, and strictly divided. Chrome is glass: translucent fills with `saturate(
 
 **The Mist Shadow Rule.** Shadows are tinted blue-grey (`rgba(52,78,104,…)`, or `rgba(70,100,127,…)` under the primary button) and diffuse. Never black, never a hard offset.
 
-**The Flat Paper Rule.** Paper surfaces carry no shadow. Only the window, drawer, dialog and toast float.
+**The Flat Paper Rule.** Paper surfaces carry no shadow. Only the window, dialog and toast float.
 
 ## Shapes
 
@@ -437,15 +442,17 @@ Classic application menu bar in glass. 26px, Menu Bar Glass with the chrome blur
 ### Buttons
 - **Shape:** gently rounded (7px), 28px tall, 12px side padding, 6px icon gap, 16px line icons at 1.5 stroke.
 - **Default:** white to Button Face Low gradient, Chrome Edge border, Control raised. Hover turns the face white. Active sinks to Button Pressed with Control pressed. Background and shadow ease over 0.15s. Disabled drops to 55% opacity in Ink 3.
-- **Primary:** a Primary Top to Deep Stamp Blue gradient, Deep Stamp Blue border, white text, Primary raised. Hover flattens to Primary Hover and active to Deep Stamp Blue. One primary per region: "Responder" in the toolbar (in Reuniões, "Nova reunião"), "Responder com fonte" and "Perguntar" in the drawer, "Enviar" and "Conectar" in the dialogs.
-- **Danger, armed:** "Excluir" sits isolated after an etched separator, with red text on the default face. The first click arms it: red fill, red-deep border, white text, label "Confirmar exclusão" for 3 seconds. The second click executes. Selecting another mail disarms it.
+- **Primary:** a Primary Top to Deep Stamp Blue gradient, Deep Stamp Blue border, white text, Primary raised. Hover flattens to Primary Hover and active to Deep Stamp Blue. One primary per screen: "Nova gravação" on the meeting list, "Gravar" in Preparar, "Aprovar ata" in Revisar, "Responder" on the mail toolbar, "Enviar" and "Conectar" in the dialogs.
+- **Link:** secondary actions inside paper ("Transcrever de novo", "Cancelar", "Copiar com citação", "Responder por e-mail", "Editar") are plain Deep Stamp Blue text at 12.5px, underlined on hover, with no box.
+- **Segmented control:** a 2px-padded well of Chrome Edge at 7px radius; the pressed segment is a white face with a soft raise and weight 600. Used for the meeting steps (Preparar | Gravar | Revisar) and for "Na sala | Chamada neste PC".
+- **Danger, armed:** "Excluir" (mail) and "Encerrar" (recording) have red text on the default face. The first click arms it: red fill, red-deep border, white text, label "Confirmar exclusão" / "Confirmar" for 3 seconds. The second click executes.
 - **Toolbar order:** primary, secondary actions, separator, danger, then the search field pushed right.
 
 ### Search field
 280px, 85% white, 7px radius, a Chrome Edge border with Field inset, and a 16px search icon. A "/" key hint sits in a 3px-radius mono chip on Paper Alt. Focus draws a 2px stamp-ink outline 1px out around the whole field.
 
 ### Source list (sidebar)
-224px, transparent over the window glass, 12px vertical padding, a 1px Chrome Line on the right. Group labels are uppercase 11px. Items are 28px (accounts 40px, with the address on a second 11px line in Ink 3), with 8px padding and a 6px radius. Hover is 60% white. Selected is a Deep Stamp Blue fill with white text and counts, and the address in Stamp Mist. Unread counts sit at the right in numerals. The foot holds a full-width "Adicionar conta…" button above a Chrome Line.
+224px, transparent over the window glass, 12px vertical padding, a 1px Chrome Line on the right. Top to bottom: the live row "Gravando 12:04" (red dot, red text, numeral clock; only while recording, grey when paused), the REUNIÕES group (Todas, Perguntas pendentes) and the E-MAIL group (Entrada). Accounts, Enviados, Arquivados, Lixeira and the "Adicionar conta…" link appear indented under Entrada only while the E-mail section is active. Group labels are uppercase 11px; this is the only uppercase in the app outside the stamp and the seal. Items are 28px (accounts 40px, with the address on a second 11px line in Ink 3), with 8px padding and a 6px radius. Hover is 60% white. Selected is a Deep Stamp Blue fill with white text and counts. Counts sit at the right in numerals.
 
 ### Mail ledger
 The signature list, on opaque paper. A 26px Paper Alt header with Rule column dividers. Sortable headers (Remetente, Hora) show a small filled triangle only when active, and the active header goes to Ink at weight 600. Sticky day-group bars in Paper Alt at 92% with an 8px blur. Rows:
@@ -460,42 +467,36 @@ Opaque white paper with 24px by 32px padding. A head block holds the subject (He
 
 **The receipt stamp:** a 1.5px stamp-ink border at a 4px radius, a 2px white gap and a fine inner line in stamp ink at 55%, on Stamp Wash at 55%, rotated -2deg and multiplied over the paper. Uppercase mono reads "Recebido", then the arrival time ("14:27") at 15px, then the date and account. A dashed rule separates "Lido 14:32".
 
-### Agent drawer
-- **Agent tab:** a 30px strip on the window's right edge, transparent over the glass, a 1px Chrome Line on the left. Vertical text reads "Agente · Ctrl+J" above a red live dot with the Live halo when recording. Hover goes to 60% white.
-- **Drawer:** 400px of Drawer Glass with the chrome blur that slides open over the reading pane (width transition 0.24s), with a 1px Chrome Line and the Drawer cast. The header holds "Agente", the monthly OpenAI spend indicator (mono Caption `US$ 14,20 / US$ 50,00`, turning amber and bold at ≥80%, urgent red at cap) and a close button.
-- **Tabs:** classic folder tabs ("Ao vivo", "Perguntar", "Base legal"). 1px Chrome Edge with no bottom border, 4px top corners, overlapping by 1px. Inactive tabs are Unselected Tab. The selected tab is Selected Tab and bold, and merges into the panel.
-- **Consent & meters:** mandatory LGPD consent checkbox (stating live transcription, audio sent to OpenAI US servers, 90-day encrypted storage) above mic/output selectors, dual channel meters (`Microfone (Diretor)` / `Saída PC (Outros)`) and the verified headphone note (loopback works and echo disappears).
-- **Recording row:** white box, 8px radius, Rule border, red live dot, "Gravando · Teams" with a numeral clock, and Pausar/Retomar + Encerrar buttons. Paused turns the dot Chrome Line.
-- **Transcript:** white box, 8px radius, max 168px, scrolling. The timestamp is mono 11px, the speaker bold (`Diretor` vs `Outros`). The detected question is highlighted in Stamp Wash.
-- **Detected questions:** a 44px time column plus the question, separated by rules.
+### Meeting ledger
+Full width on paper. Sticky groups "Hoje", "Próximas" and "Anteriores" in sentence case. Rows are 36px buttons in five columns: platform mark (40px), client (150 to 200px, weight 600), subject (fluid, Ink 2), one state (170px) and the date and time (120px, mono, right-aligned; only the time under Hoje). The state column shows at most one thing, in this order: "Gravando 12:04" in red with the dot, "Transcrevendo 40%", "2 perguntas" in amber, a lock and "Sigilosa", a check and "Ata aprovada" in green, otherwise nothing. No badges, no uppercase. Platform marks follow the Shape-Not-Hue Rule: filled triangle = Google Meet, overlapping squares = Teams, framed lens = Zoom, speech outline = WhatsApp, dot-in-ring = Presencial.
 
-### Meetings section (Reuniões)
-An analogous ledger below Pastas in the sidebar ("Reuniões": Todas as reuniões, Perguntas pendentes), strictly without protocol numbers.
-- **Platform marks (The Shape-Not-Hue Rule extended):** 12px marks in `stamp` ink, never colour: filled triangle = Google Meet, overlapping squares = Microsoft Teams, framed lens = Zoom, geometric speech outline = WhatsApp, concentric dot-in-ring = Presencial.
-- **Meeting ledger:** 5 columns (`26px` pending-question dot, `28px` platform mark, `120–175px` client, fluid title + scope, `114px` mono time + duration). At ≤820px, 2-line rows matching the mail ledger.
-- **Meeting reading pane:** opaque white paper with the `"Gravada"` stamp (time `15px`, date, platform, duration), metadata list (`Cliente`, `Participantes`, `Consentimento`, `Custo`), paper tabs (`Escopo`, `Perguntas do cliente` with state badges `Respondida` in Done / `Pendente` in Warn / `Virou e-mail` in Stamp Deep + `"Virar e-mail"` button, `Transcrição` `Diretor` × `Outros`, `Ata`), and the `"E-mails deste cliente"` linked list (plus reciprocal `"Reuniões com este cliente"` in the mail reading pane).
-- **Norms & Training dialogs:** accessible from the `Agente` menu item in the menu bar, using Dialog Glass (`520px+`), paper list `.laws` with 120-day validity states (`Conferida`, `Pendente`, `Revogada`), and `.qcard` training cards with local grading + optional AI grading.
+### Meeting screen
+Opening a meeting replaces the ledger with one screen. The toolbar holds a chevron back button on the left and the step control in the centre: Preparar | Gravar | Revisar. Future steps are disabled; Gravar carries the red dot while live.
+- **Head:** the title at 20px (click to rename) and one metadata line: platform mark, client, platform, date and time in mono, and a lock with "Sigilosa" when it applies. In Revisar the "Gravada" receipt stamp sits on the right (time 15px, date, duration) and strikes once, when the recording ends. An interrupted meeting shows "Interrompida" in the stamp and the reason in red under the metadata.
+- **Preparar:** one column up to 640px. Escopo, participants and the client's e-mails as a ruled list. A new recording ("Nova gravação", Ctrl+N) has Assunto and Cliente fields in the head and one strip below a rule: "Onde" (segmented), "Sigilosa: só local", the mandatory LGPD consent with the notice text, and the primary "Gravar", enabled only after the consent.
+- **Gravar:** a strip with the red dot, a 28px mono clock, the state ("Transcrevendo ao vivo", "Pausada", "Só gravando · sigilosa"), Pausar/Retomar and the armed Encerrar. Below, two columns: the running transcript with no box (mono time, "Cliente" in Deep Stamp Blue, "Eu" in Ink 3), following the end; and the client's questions, newest first, separated by rules.
+- **Revisar:** left, "Transcrição" with the count and engine, the "Transcrever de novo" link, the progress line while a job runs ("Parakeet: 14 de 35 falas · faltam ~18 s", "Cancelar", a 3px meter), a search and the turns. Right, "Perguntas pendentes" and "Ata" (the draft as text, an "Editar" link that opens the autosaving editor, and the primary "Aprovar ata").
 
 ### Citation block and "Não revisado" seal
-**The answer** is a white box with a Rule border and an 8px radius. **The citation** inside it has a 1px border in stamp ink at 45% on Stamp Wash, at a 6px radius. The reference line is in mono 11px stamp ink, and the literal excerpt is in typographic quotes, upright. Below sits a row: the seal on the left and "Copiar com citação" on the right.
+**A question** is not a card: the question in weight 600 with its mono time, the answer as plain text, separated from the next one by a rule. **The citation** under the answer is the only tinted block on the screen: a 1px border in stamp ink at 40% on Stamp Wash, at a 6px radius. The reference line is in mono 11px stamp ink, and the literal excerpt is in typographic quotes, upright. Below sits a row: the seal on the left and the links ("Copiar com citação", "Responder por e-mail") on the right.
 
 **The seal:** uppercase mono 11px in Caution Amber, with a 1.5px amber border, 2px by 6px padding, square, rotated -1.5deg. It reads "Não revisado".
 
-**The refusal:** when there is no source, a white box with a 1px dashed Chrome Edge border. Bold Ink lead "Sem fonte na base." followed by Ink 2 explanation. No answer text.
+**The refusal:** when there is no source, one Ink 3 line ("Sem resposta com fonte…") in place of the answer, with no seal and no box.
 
 ### Dialog
-Modal in Dialog Glass with the chrome blur, a 1px translucent border, a 10px radius and the Dialog float, over a misty blurred backdrop. It reuses the title bar. The body has 20px by 24px padding with an Ink 2 lead sentence. Dialogs: "Responder" (De line, Para and Assunto fields, a 14px textarea at 6px radius, "Enviar"), "Adicionar conta", "Preferências", "Sobre", the notice dialog (confirmations, alerts, shortcuts), and the Agente dialogs "Base de normas", "Treinamento" and "OpenAI e custos". Every dialog closes with "Cancelar" (or "Fechar" when there is no action), and Enter in a one-line field runs the primary button. Provider choice is three white cards at 8px radius with a Chrome Edge border; the checked card gets a stamp-ink border and inset ring on Stamp Wash. Fields are a 96px label column plus a 28px input at 6px radius with Field inset. Errors show in red 12px under the input. The foot is right-aligned, Cancel then primary, over a Chrome Line, with 12px by 24px padding.
+Modal in Dialog Glass with the chrome blur, a 1px translucent border, a 10px radius and the Dialog float, over a misty blurred backdrop. It reuses the title bar. The body has 20px by 24px padding with an Ink 2 lead sentence. Dialogs: "Responder" (De line, Para and Assunto fields, a 14px textarea at 6px radius, "Enviar"), "Adicionar conta", "Preferências", "Sobre", the notice dialog (confirmations, alerts, shortcuts), and the Reuniões dialogs "Fila de trabalhos", "Base de normas" (search plus management), "Treinamento", "OpenAI e custos", "Transcrever de novo" and Preferências › "Transcrição". Engine choices are one white list with rules: the recommended engine pre-checked with a "Recomendado" note, unavailable engines disabled with the reason, and the download size on the right. Every dialog closes with "Cancelar" (or "Fechar" when there is no action), and Enter in a one-line field runs the primary button. Provider choice is three white cards at 8px radius with a Chrome Edge border; the checked card gets a stamp-ink border and inset ring on Stamp Wash. Fields are a 96px label column plus a 28px input at 6px radius with Field inset. Errors show in red 12px under the input. The foot is right-aligned, Cancel then primary, over a Chrome Line, with 12px by 24px padding.
 
 ### Status bar
-26px, transparent over the window glass, a 1px Chrome Line on top, Caption in Ink 2, 14px side padding. Left: the count of mails and new mails. Right: per-account sync state, then the sample-data note in Caution Amber.
+26px, transparent over the window glass, a 1px Chrome Line on top, Caption in Ink 2, 14px side padding. Left: the count (meetings, or mails and new mails). Right, only when it applies: per-account sync state (E-mail section), the running job ("Transcrevendo Cliente 40%" with a 56px meter; it opens the Fila de trabalhos), and the demonstration note in Caution Amber.
 
 ### Toast
 Fixed bottom-centre, 44px from the bottom. Toast Ink fill, white 13px text, 8px by 14px padding, 8px radius, with the Toast shadow. Lasts 2.6s and confirms a sent or connected action in plain words.
 
 ### Motion
-One easing for everything: `cubic-bezier(.16,1,.3,1)`, an exponential ease-out. Stamp press 0.32s: from 1.35x scale, blurred and transparent, to set. Arrival flash 0.5s. Archive slide 0.22s. Drawer 0.24s. Button state 0.15s. Row hover 0.12s. `prefers-reduced-motion` removes every animation and transition.
+One easing for everything: `cubic-bezier(.16,1,.3,1)`, an exponential ease-out. Stamp press 0.32s: from 1.35x scale, blurred and transparent, to set. Arrival flash 0.5s. Archive slide 0.22s. Button state 0.15s. Row hover 0.12s. `prefers-reduced-motion` removes every animation and transition.
 
-**The One Strike Rule.** The stamp strikes once, the first time an unread mail is opened. Re-opening a read mail shows the stamp already set, with no animation.
+**The One Strike Rule.** The stamp strikes once: the first time an unread mail is opened, and when a recording ends. Re-opening shows the stamp already set, with no animation.
 
 **The Cited-or-Refused Rule.** Every agent answer carries a citation block and the "Não revisado" seal. Without a source the agent shows the dashed refusal and nothing else.
 
@@ -504,7 +505,7 @@ One easing for everything: `cubic-bezier(.16,1,.3,1)`, an exponential ease-out. 
 ### Do:
 - **Do** use stamp ink for every selected, unread, primary, focused or official mark, and for nothing else: `stamp` for marks, outlines and tints, `stamp-deep` for fills under white text.
 - **Do** set times, dates and counts as mono numerals with tabular figures. **Don't** invent protocol or sequence numbers for mail or meetings.
-- **Do** keep glass on chrome: window body, menu bar, drawer, dialog and toast, with `saturate(1.5) blur(28px)`.
+- **Do** keep glass on chrome: window body, menu bar, dialog and toast, with `saturate(1.5) blur(28px)`.
 - **Do** keep paper panes opaque and flat, and separate their parts with hairline rules (`rule`, `row-rule`).
 - **Do** draw structure with 1px lines and give raised controls a 1px white top highlight.
 - **Do** take every radius from the scale: 10px window and dialog, 8px containers, 7px buttons and search, 6px items and inputs, 4px tabs and stamp, 3px boxes and key hints.
@@ -519,7 +520,7 @@ One easing for everything: `cubic-bezier(.16,1,.3,1)`, an exponential ease-out. 
 - **Don't** introduce a second accent hue, or use red, green or amber for anything but state.
 - **Don't** put white text on `stamp`; fill with `stamp-deep` instead.
 - **Don't** make paper or reading surfaces translucent, or blur what sits behind them.
-- **Don't** put shadows inside paper panes or on rows, or use black or hard-offset shadows. Only the window, drawer, dialog and toast float.
+- **Don't** put shadows inside paper panes or on rows, or use black or hard-offset shadows. Only the window, dialog and toast float.
 - **Don't** round anything into a pill, or go past 10px. Circles are reserved for status dots.
 - **Don't** enlarge type past the 20px subject line, or add a display face.
 - **Don't** repeat the stamp animation on mail that has already been read.
@@ -527,4 +528,9 @@ One easing for everything: `cubic-bezier(.16,1,.3,1)`, an exponential ease-out. 
 
 ## Sections
 
-Entrada and Reuniões are equal sections of one window. The toolbar, the search box, the status bar, the window title and the keyboard shortcuts follow the active section; actions of the other section are hidden, not disabled. In Reuniões the toolbar shows "Nova reunião" (primary), "Excluir" and the search. "Excluir" is the same button in both sections: mail goes to the Lixeira after a second click; a meeting has no Lixeira, so it asks for confirmation naming the meeting. A new meeting is created in the reading pane of Reuniões; the Agente drawer only accompanies the live recording and searches the norms base ("Ao vivo" and "Base legal" tabs). At 820px and below, an "Entrada | Reuniões" switcher in the toolbar replaces the hidden sidebar.
+Reuniões and E-mail are sections of one window; the app opens in Reuniões. The toolbar, the search, the status bar, the window title and the keyboard shortcuts follow the active section, and actions of the other section are hidden, not disabled. Titles inside paper are sentence case, 13px, weight 600.
+
+- **Menu bar:** Arquivo (Nova gravação Ctrl+N, Novo e-mail…, Adicionar conta…, Sincronizar agora, Preferências… Ctrl+,, Sair), Editar (Buscar, Limpar busca), Reuniões (Todas, Perguntas pendentes, Fila de trabalhos, Base de normas…, Treinamento…, OpenAI e custos…, Excluir esta reunião…), E-mail (Entrada, ordenação), Janela and Ajuda.
+- **Reuniões:** the toolbar shows "Nova gravação" (primary) and the search. Opening a meeting switches to the meeting screen; the chevron goes back. Deleting a meeting (menu or Delete) asks for confirmation naming it, because there is no Lixeira for meetings.
+- **E-mail:** "Responder" (primary), Encaminhar, Arquivar, Novo, Sincronizar, the armed "Excluir" and the search.
+- At 820px and below, a "Reuniões | E-mail" switcher in the toolbar replaces the hidden sidebar.

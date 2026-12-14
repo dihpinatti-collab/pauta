@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pauta — Entrada</title>
+  <title>Pauta — Reuniões</title>
   <link rel="stylesheet" href="/src/styles/tokens.css" />
   <link rel="stylesheet" href="/src/styles/app.css" />
   <link rel="stylesheet" href="/src/styles/meetings.css" />
@@ -30,6 +30,11 @@
   <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8 13 3.6v4c0 3-2.2 5.3-5 6.6-2.8-1.3-5-3.6-5-6.6v-4z"/><path d="m5.8 8 1.6 1.6 3-3.2"/></symbol>
   <symbol id="i-book" viewBox="0 0 16 16"><path d="M2.5 3h4.2A1.8 1.8 0 0 1 8 4.8V13a1.8 1.8 0 0 0-1.3-.6H2.5z"/><path d="M13.5 3H9.3A1.8 1.8 0 0 0 8 4.8V13a1.8 1.8 0 0 1 1.3-.6h4.2z"/></symbol>
   <symbol id="i-pend" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.5l2 1.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
   <symbol id="p-meet" viewBox="0 0 10 10"><polygon points="2,1.5 9,5 2,8.5" fill="currentColor" stroke="none"/></symbol>
   <symbol id="p-teams" viewBox="0 0 10 10"><rect x="1" y="2.5" width="5" height="5" fill="currentColor" stroke="none"/><rect x="5" y="1" width="4" height="4" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
   <symbol id="p-zoom" viewBox="0 0 10 10"><rect x="1" y="2" width="8" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="5" r="1.4" fill="currentColor" stroke="none"/></symbol>
@@ -47,12 +52,13 @@
   <div class="menu-wrap">
     <button class="m" role="menuitem" type="button" data-menu="arquivo">Arquivo</button>
     <div class="menu-pop" data-dropdown="arquivo" hidden>
+      <button type="button" data-action="new-meeting">Nova gravação<span class="num">Ctrl+N</span></button>
       <button type="button" data-action="new-email">Novo e-mail…</button>
-      <button type="button" data-action="new-meeting">Nova gravação…</button>
+      <hr />
       <button type="button" data-action="add-account">Adicionar conta…</button>
       <button type="button" data-action="sync-now">Sincronizar agora</button>
       <hr />
-      <button type="button" data-action="open-prefs">Preferências…</button>
+      <button type="button" data-action="open-prefs">Preferências…<span class="num">Ctrl+,</span></button>
       <hr />
       <button type="button" data-action="quit">Sair</button>
     </div>
@@ -61,30 +67,33 @@
   <div class="menu-wrap">
     <button class="m" role="menuitem" type="button" data-menu="editar">Editar</button>
     <div class="menu-pop" data-dropdown="editar" hidden>
-      <button type="button" data-action="focus-search">Buscar nas contas ( / )</button>
-      <button type="button" data-action="clear-search">Limpar busca (Esc)</button>
+      <button type="button" data-action="focus-search">Buscar<span class="num">/</span></button>
+      <button type="button" data-action="clear-search">Limpar busca<span class="num">Esc</span></button>
     </div>
   </div>
 
   <div class="menu-wrap">
-    <button class="m" role="menuitem" type="button" data-menu="caixa">Caixa</button>
-    <div class="menu-pop" data-dropdown="caixa" hidden>
-      <button type="button" data-action="sort-date">Ordenar por Hora</button>
-      <button type="button" data-action="sort-sender">Ordenar por Remetente</button>
+    <button class="m" role="menuitem" type="button" data-menu="reunioes">Reuniões</button>
+    <div class="menu-pop" data-dropdown="reunioes" hidden>
+      <button type="button" data-action="meet-all">Todas</button>
+      <button type="button" data-action="meet-pending">Perguntas pendentes</button>
+      <button type="button" data-action="meet-queue">Fila de trabalhos</button>
       <hr />
-      <button type="button" data-action="filter-all">Todas as contas</button>
+      <button type="button" data-action="meet-norms">Base de normas…</button>
+      <button type="button" data-action="meet-training">Treinamento…</button>
+      <button type="button" data-action="meet-openai">OpenAI e custos…</button>
+      <hr />
+      <button type="button" data-action="meet-delete" disabled>Excluir esta reunião…</button>
     </div>
   </div>
 
   <div class="menu-wrap">
-    <button class="m" role="menuitem" type="button" data-menu="agente">Reuniões</button>
-    <div class="menu-pop" data-dropdown="agente" hidden>
-      <button type="button" data-action="agent-live">Gaveta da reunião (Ctrl+J)</button>
-      <button type="button" data-action="agent-meetings">Todas as reuniões</button>
+    <button class="m" role="menuitem" type="button" data-menu="email">E-mail</button>
+    <div class="menu-pop" data-dropdown="email" hidden>
+      <button type="button" data-action="mail-inbox">Entrada</button>
       <hr />
-      <button type="button" data-action="agent-norms">Base de normas…</button>
-      <button type="button" data-action="agent-training">Treinamento…</button>
-      <button type="button" data-action="agent-openai">OpenAI e custos…</button>
+      <button type="button" data-action="sort-date">Ordenar por hora</button>
+      <button type="button" data-action="sort-sender">Ordenar por remetente</button>
     </div>
   </div>
 
@@ -112,72 +121,56 @@
 </header>
 
 <div class="desk">
-  <main class="window" aria-label="Pauta — Entrada">
+  <main class="window" aria-label="Pauta — Reuniões">
     <div class="titlebar" data-tauri-drag-region>
       <button class="close" id="win-close" type="button" title="Fechar" aria-label="Fechar janela"></button>
-      <h1 id="winTitle" data-tauri-drag-region>Entrada — todas as contas</h1>
+      <h1 id="winTitle" data-tauri-drag-region>Reuniões</h1>
       <button class="close zoom" id="win-max" type="button" title="Maximizar / Restaurar" aria-label="Maximizar janela"></button>
     </div>
 
-    <div class="toolbar" id="toolbar" role="toolbar" aria-label="Ações do e-mail">
-      <div class="secswitch" role="group" aria-label="Seção">
-        <button type="button" id="secMail" aria-pressed="true">Entrada</button>
-        <button type="button" id="secMeet" aria-pressed="false">Reuniões</button>
+    <div class="toolbar" id="toolbar" role="toolbar" aria-label="Ações">
+      <div class="tb-l">
+        <div class="secswitch" role="group" aria-label="Seção">
+          <button type="button" id="secMeet" aria-pressed="true">Reuniões</button>
+          <button type="button" id="secMail" aria-pressed="false">E-mail</button>
+        </div>
+        <button class="btn icon" id="meetBack" type="button" data-view="meeting" hidden aria-label="Voltar a Reuniões" title="Reuniões"><svg class="i"><use href="#i-chev"/></svg></button>
+        <button class="btn primary" id="newMeeting" type="button" data-view="meetings" title="Nova gravação (Ctrl+N)"><svg class="i"><use href="#i-mic"/></svg>Nova gravação</button>
+        <button class="btn back" id="back" type="button" data-view="mail" hidden><svg class="i"><use href="#i-back"/></svg>Lista</button>
+        <button class="btn primary" id="reply" type="button" data-view="mail" hidden disabled><svg class="i"><use href="#i-reply"/></svg>Responder</button>
+        <button class="btn hide-s" id="fwd" type="button" data-view="mail" hidden disabled><svg class="i"><use href="#i-fwd"/></svg>Encaminhar</button>
+        <button class="btn" id="archive" type="button" data-view="mail" hidden disabled title="Arquivar (E)"><svg class="i"><use href="#i-archive"/></svg><span class="hide-s">Arquivar</span></button>
+        <button class="btn hide-s" id="newEmail" type="button" data-view="mail" hidden title="Novo e-mail"><svg class="i"><use href="#i-plus"/></svg>Novo</button>
+        <button class="btn" id="syncBtn" type="button" data-view="mail" hidden title="Sincronizar contas"><svg class="i"><use href="#i-sync"/></svg><span class="hide-s" id="syncLabel">Sincronizar</span></button>
+        <button class="btn danger hide-s" id="del" type="button" data-view="mail" hidden disabled title="Clique duas vezes para mover para a Lixeira"><svg class="i"><use href="#i-trash"/></svg><span id="delLabel">Excluir</span></button>
       </div>
-      <button class="btn back" id="back" type="button"><svg class="i"><use href="#i-back"/></svg>Lista</button>
-      <button class="btn primary" id="reply" type="button" data-view="mail" disabled><svg class="i"><use href="#i-reply"/></svg>Responder</button>
-      <button class="btn hide-s" id="fwd" type="button" data-view="mail" disabled><svg class="i"><use href="#i-fwd"/></svg>Encaminhar</button>
-      <button class="btn" id="archive" type="button" data-view="mail" disabled title="Arquivar (E)"><svg class="i"><use href="#i-archive"/></svg><span class="hide-s">Arquivar</span></button>
-      <button class="btn hide-s" id="newEmail" type="button" data-view="mail" title="Novo e-mail"><svg class="i"><use href="#i-plus"/></svg>Novo</button>
-      <button class="btn primary" id="newMeeting" type="button" data-view="meetings" hidden title="Nova gravação"><svg class="i"><use href="#i-mic"/></svg>Nova gravação</button>
-      <button class="btn" id="syncBtn" type="button" data-view="mail" title="Sincronizar contas"><svg class="i"><use href="#i-sync"/></svg><span class="hide-s" id="syncLabel">Sincronizar</span></button>
-      <span class="sep hide-s" data-view="mail" aria-hidden="true"></span>
-      <button class="btn danger hide-s" id="del" type="button" disabled title="Clique duas vezes para mover para a Lixeira"><svg class="i"><use href="#i-trash"/></svg><span id="delLabel">Excluir</span></button>
-      <label class="search">
-        <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
-        <input id="q" type="search" size="1" placeholder="Buscar nas contas" aria-label="Buscar e-mails" autocomplete="off" />
-        <span class="kbd hide-s">/</span>
-      </label>
+      <div class="tb-c">
+        <div class="seg" id="stepSeg" role="group" aria-label="Etapa" data-view="meeting" hidden>
+          <button type="button" data-step="preparar" aria-pressed="false">Preparar</button>
+          <button type="button" data-step="gravar" aria-pressed="false"><span class="live" aria-hidden="true" hidden></span>Gravar</button>
+          <button type="button" data-step="revisar" aria-pressed="false">Revisar</button>
+        </div>
+      </div>
+      <div class="tb-r">
+        <label class="search" data-view="meetings mail">
+          <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="q" type="search" size="1" placeholder="Buscar nas reuniões" aria-label="Buscar reuniões" autocomplete="off" />
+          <span class="kbd hide-s">/</span>
+        </label>
+      </div>
     </div>
 
     <div class="body" id="body">
-      <nav class="side" aria-label="Contas e pastas">
+      <nav class="side" aria-label="Seções">
         <ul id="liveNav" class="live-nav" hidden>
-          <li><button type="button" id="liveNavBtn" title="Abrir a reunião que está gravando"><span class="rec-dot" aria-hidden="true"></span><span class="label" id="liveNavLabel"></span></button></li>
+          <li><button type="button" id="liveNavBtn" title="Abrir a reunião que está gravando"><span class="live" aria-hidden="true"></span><span class="label" id="liveNavLabel">Gravando</span><span class="count" id="liveNavClock" data-liveclock></span></button></li>
         </ul>
-        <h2>Contas</h2>
-        <ul id="accts"></ul>
-
-        <h2>Pastas</h2>
-        <ul id="folders">
-          <li>
-            <button type="button" data-folder="sent">
-              <svg class="i"><use href="#i-sent"/></svg>
-              <span class="label">Enviados</span>
-            </button>
-          </li>
-          <li>
-            <button type="button" data-folder="archive">
-              <svg class="i"><use href="#i-box"/></svg>
-              <span class="label">Arquivados</span>
-              <span class="count" id="archCount">0</span>
-            </button>
-          </li>
-          <li>
-            <button type="button" data-folder="trash">
-              <svg class="i"><use href="#i-trash"/></svg>
-              <span class="label">Lixeira</span>
-            </button>
-          </li>
-        </ul>
-
         <h2>Reuniões</h2>
         <ul id="meetNav">
           <li>
             <button type="button" data-meetings="all">
               <svg class="i"><use href="#i-mic"/></svg>
-              <span class="label">Todas as reuniões</span>
-              <span class="count" id="meetCount"></span>
+              <span class="label">Todas</span>
             </button>
           </li>
           <li>
@@ -189,69 +182,69 @@
           </li>
         </ul>
 
-        <h2>Consulta</h2>
-        <ul id="consultNav">
+        <h2>E-mail</h2>
+        <ul id="mailNav">
           <li>
-            <button type="button" data-consult="norms">
-              <svg class="i"><use href="#i-book"/></svg>
-              <span class="label">Normas</span>
+            <button type="button" id="navInbox">
+              <svg class="i"><use href="#i-inbox"/></svg>
+              <span class="label">Entrada</span>
+              <span class="count" id="inboxCount"></span>
             </button>
           </li>
         </ul>
-
-        <div class="foot">
-          <button class="btn" id="addAcct" type="button">
-            <svg class="i"><use href="#i-plus"/></svg>Adicionar conta…
-          </button>
+        <div class="mail-sub" id="mailSub" hidden>
+          <ul id="accts"></ul>
+          <ul id="folders">
+            <li>
+              <button type="button" data-folder="sent">
+                <svg class="i"><use href="#i-sent"/></svg>
+                <span class="label">Enviados</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" data-folder="archive">
+                <svg class="i"><use href="#i-box"/></svg>
+                <span class="label">Arquivados</span>
+                <span class="count" id="archCount">0</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" data-folder="trash">
+                <svg class="i"><use href="#i-trash"/></svg>
+                <span class="label">Lixeira</span>
+              </button>
+            </li>
+          </ul>
+          <div class="foot">
+            <button class="link" id="addAcct" type="button">Adicionar conta…</button>
+          </div>
         </div>
       </nav>
 
-      <section class="list" aria-label="Caixa de entrada">
-        <div class="list-head" id="mailHead" role="row">
+      <section class="list" aria-label="Reuniões">
+        <div class="list-head" id="mailHead" role="row" hidden>
           <span aria-hidden="true"></span>
           <button type="button" aria-label="Conta" disabled></button>
           <button type="button" aria-sort="none" data-sort="sender">Remetente<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
           <button type="button" class="c-subj" aria-sort="none" disabled>Assunto</button>
           <button type="button" aria-sort="descending" data-sort="date">Hora<svg class="tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M0 2h8L4 7z"/></svg></button>
         </div>
-        <div class="list-head meet-head" id="meetHead" role="row" hidden>
-          <span aria-hidden="true"></span>
-          <button type="button" aria-label="Plataforma" disabled></button>
-          <button type="button" disabled>Cliente</button>
-          <button type="button" class="c-subj" disabled>Escopo</button>
-          <button type="button" aria-sort="descending" disabled>Data · Dur.</button>
-        </div>
-        <div class="rows scroll" id="rows" role="listbox" aria-label="E-mails" tabindex="0"></div>
+        <div class="rows scroll" id="rows" role="listbox" aria-label="Reuniões" tabindex="0"></div>
       </section>
 
       <article class="read" id="read" aria-live="polite">
         <div class="none">Selecione um e-mail.</div>
       </article>
 
-      <aside class="drawer" id="drawer" aria-label="Reunião">
-        <div class="drawer-in">
-          <div class="dhead"><strong>Reunião</strong>
-            <button class="btn x" id="closeDrawer" type="button" aria-label="Fechar a gaveta da reunião"><svg class="i"><use href="#i-x"/></svg></button></div>
-          <div class="panel" id="drawerPanel">
-            <div id="drawerMain"></div>
-            <h3 class="dsec">Fila</h3>
-            <div id="jobsBox" class="jobs-box"><p class="muted">Nenhum trabalho na fila</p></div>
-          </div>
-        </div>
-      </aside>
-
-      <button class="tab-agent" id="tabAgent" type="button" aria-controls="drawer" aria-expanded="false" title="Reunião (Ctrl+J)">
-        <span class="live" aria-hidden="true" hidden></span>
-        <span>Reunião · Ctrl+J</span>
-      </button>
+      <section class="meet scroll" id="meetView" aria-label="Reunião" hidden></section>
     </div>
 
     <footer class="status" role="status" aria-live="polite">
-      <span id="stat">0 e-mails · 0 novos</span>
+      <span id="stat"></span>
       <span class="grow"></span>
-      <span id="statEngine" class="hide-s" title="Motor de transcrição" hidden></span>
-      <span class="quota-chip num" id="quota" title="Gasto mensal da OpenAI" hidden></span>
-      <span id="status-accounts" class="hide-s">Nenhuma conta conectada</span>
+      <span id="status-accounts" class="hide-s" hidden></span>
+      <button class="qbtn" id="statJob" type="button" title="Fila de trabalhos" hidden></button>
+      <span class="st-note" id="demoNote" hidden>Modo de demonstração · dados de exemplo</span>
     </footer>
   </main>
 </div>

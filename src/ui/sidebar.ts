@@ -7,20 +7,22 @@ export function renderSidebar(callbacks: {
   onSelectAccount: (accountId: string | null) => void;
   onRemoveAccount: (accountId: string, email: string) => void;
 }): void {
+  // Entrada é a caixa de todas as contas. Contas e pastas só aparecem com a seção E-mail ativa.
+  const inMail = state.view === "mail";
+  const sub = document.getElementById("mailSub");
+  if (sub) sub.hidden = !inMail;
+  const inbox = document.getElementById("navInbox");
+  if (inbox) {
+    if (inMail && state.folder === "inbox" && state.accountFilter === null) inbox.setAttribute("aria-current", "true");
+    else inbox.removeAttribute("aria-current");
+    inbox.onclick = () => callbacks.onSelectAccount(null);
+  }
+  const inboxCount = document.getElementById("inboxCount");
+  if (inboxCount) inboxCount.textContent = state.counts.unread > 0 ? String(state.counts.unread) : "";
+
   const acctList = document.getElementById("accts");
   if (acctList) {
-    const isAllInbox = state.view === "mail" && state.folder === "inbox" && state.accountFilter === null;
-    const totalUnread = state.counts.unread > 0 ? String(state.counts.unread) : "";
-
-    let html = `
-      <li>
-        <button type="button" ${isAllInbox ? 'aria-current="true"' : ""} data-acct="all">
-          <svg class="i"><use href="#i-inbox"/></svg>
-          <span class="label">Todas as contas</span>
-          <span class="count">${totalUnread}</span>
-        </button>
-      </li>
-    `;
+    let html = "";
 
     for (const acc of state.accounts) {
       const isActive = state.view === "mail" && state.folder === "inbox" && state.accountFilter === acc.id;
@@ -63,7 +65,7 @@ export function renderSidebar(callbacks: {
     acctList.querySelectorAll<HTMLButtonElement>("[data-acct]").forEach((btn) => {
       btn.onclick = () => {
         const val = btn.dataset.acct;
-        callbacks.onSelectAccount(val === "all" ? null : val || null);
+        callbacks.onSelectAccount(val || null);
       };
     });
 
@@ -103,7 +105,7 @@ export function renderSidebar(callbacks: {
       const acc = state.accounts.find((a) => a.id === state.accountFilter);
       titleEl.textContent = `Entrada — ${acc ? acc.display_name || providerLabel(acc.provider) : "conta"}`;
     } else {
-      titleEl.textContent = "Entrada — todas as contas";
+      titleEl.textContent = "Entrada";
     }
   }
 }

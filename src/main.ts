@@ -43,9 +43,7 @@ function updateToolbarButtons(): void {
   (document.getElementById("reply") as HTMLButtonElement | null)!.disabled = !hasMsg;
   (document.getElementById("fwd") as HTMLButtonElement | null)!.disabled = !hasMsg;
   (document.getElementById("archive") as HTMLButtonElement | null)!.disabled = !canArchive;
-  (document.getElementById("del") as HTMLButtonElement | null)!.disabled = meetingsView?.isActive()
-    ? !meetingsView.hasSelection()
-    : !canDelete;
+  (document.getElementById("del") as HTMLButtonElement | null)!.disabled = !canDelete;
 
   const newBtn = document.getElementById("newEmail") as HTMLButtonElement | null;
   if (newBtn) newBtn.disabled = state.accounts.length === 0;
@@ -124,6 +122,7 @@ async function refreshMessages(): Promise<void> {
     onOpenAttachment: (attId) => void handleOpenAttachment(attId),
     onOpenLink: (href, text) => void handleOpenLink(href, text),
   });
+  renderStatusBar();
   updateToolbarButtons();
 }
 
@@ -381,7 +380,7 @@ function setupMenus(actions: {
   openPrefs: () => void;
   openAbout: () => void;
   focusSearch: () => void;
-  agent: (action: string) => void;
+  meetings: (action: string) => void;
 }): void {
   const closeMenus = () => {
     document.querySelectorAll<HTMLElement>(".menu-pop").forEach((d) => (d.hidden = true));
@@ -442,7 +441,7 @@ function setupMenus(actions: {
         case "sort-sender":
           toggleSort("sender");
           break;
-        case "filter-all":
+        case "mail-inbox":
           void selectAccountFilter(null);
           break;
         case "win-min":
@@ -469,14 +468,15 @@ function setupMenus(actions: {
               { label: "/", value: "Buscar na seção aberta" },
               { label: "Esc", value: "Limpar a busca ou fechar a janela aberta" },
               { label: "E", value: "Arquivar o e-mail (só na Entrada)" },
-              { label: "Delete", value: "Excluir o item selecionado (pede confirmação)" },
-              { label: "Ctrl+J", value: "Abrir ou fechar a gaveta Reunião" },
+              { label: "Delete", value: "Excluir o e-mail ou a reunião aberta (pede confirmação)" },
+              { label: "Ctrl+N", value: "Nova gravação" },
+              { label: "Ctrl+,", value: "Preferências" },
             ],
             safeLabel: "Fechar",
           });
           break;
         default:
-          if (action?.startsWith("agent-")) actions.agent(action);
+          if (action?.startsWith("meet-")) actions.meetings(action);
       }
     };
   });
@@ -619,7 +619,8 @@ async function bootstrap(): Promise<void> {
 
   // Bandeja, flyout e Ctrl+Alt+G: abrem aqui o diálogo de nova reunião (com o aviso LGPD).
   void meetingsApi.onOpenNewMeeting((mode) => meetingsView?.openNewMeeting(mode ?? undefined));
-  void meetingsApi.onOpenDrawer(() => meetingsView?.openDrawer());
+  // "Fila" no menu da bandeja abre a Fila de trabalhos.
+  void meetingsApi.onOpenDrawer(() => meetingsView?.openQueue());
   // "Sair" na bandeja com gravação em andamento.
   void meetingsApi.onConfirmQuit(async () => {
     const ok = await openNoticeDialog({
@@ -636,12 +637,7 @@ async function bootstrap(): Promise<void> {
   document.getElementById("addAcct")?.addEventListener("click", () => accountModal.open());
 
   // Excluir exige 2º clique (armado por 3 segundos) e move para Lixeira
-  // Na seção Reuniões, o mesmo botão exclui a reunião (com confirmação, porque não há Lixeira).
   document.getElementById("del")?.addEventListener("click", () => {
-    if (meetingsView?.isActive()) {
-      meetingsView.deleteSelected();
-      return;
-    }
     if (!state.selectedMessageId) return;
     if (delArmTimer === null) {
       document.getElementById("del")?.classList.add("armed");
@@ -683,12 +679,14 @@ async function bootstrap(): Promise<void> {
     openPrefs: () => void openPrefs(),
     openAbout,
     focusSearch,
-    agent: (action) => {
-      if (action === "agent-live") meetingsView?.toggleDrawer();
-      else if (action === "agent-meetings") void meetingsView?.enter("all");
-      else if (action === "agent-norms") meetingsView?.openNorms();
-      else if (action === "agent-training") meetingsView?.openTraining();
-      else if (action === "agent-openai") meetingsView?.openOpenAi();
+    meetings: (action) => {
+      if (action === "meet-all") void meetingsView?.enter("all");
+      else if (action === "meet-pending") void meetingsView?.enter("pending");
+      else if (action === "meet-queue") meetingsView?.openQueue();
+      else if (action === "meet-norms") meetingsView?.openNorms();
+      else if (action === "meet-training") meetingsView?.openTraining();
+      else if (action === "meet-openai") meetingsView?.openOpenAi();
+      else if (action === "meet-delete") meetingsView?.deleteCurrent();
     },
   });
 
@@ -705,8 +703,13 @@ async function bootstrap(): Promise<void> {
       }
     },
     onFocusSearch: focusSearch,
-    onToggleAgent: () => meetingsView?.toggleDrawer(),
+    onNewRecording: () => meetingsView?.openNewMeeting(),
+    onPrefs: () => void openPrefs(),
     onDelete: () => {
+      if (meetingsView?.isMeetingOpen()) {
+        meetingsView.deleteCurrent();
+        return;
+      }
       const del = document.getElementById("del") as HTMLButtonElement | null;
       if (del && !del.disabled) del.click();
     },
@@ -716,7 +719,6 @@ async function bootstrap(): Promise<void> {
       else if (accountModal.isOpen()) accountModal.close();
       else if (prefsDlg.open) closePrefs();
       else if (aboutDlg.open) closeAbout();
-      else if (meetingsView?.isDrawerOpen()) meetingsView.closeDrawer();
       else {
         disarmDelete();
         clearSearchNow();
@@ -727,11 +729,10 @@ async function bootstrap(): Promise<void> {
   window.setInterval(() => renderStatusBar(), 30_000);
 
   try {
+    // O Pauta abre em Reuniões.
+    await meetingsView.enter("all");
     state.appInfo = await api.getAppInfo();
     await refreshAll();
-    if (!("__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>)) && state.messages.length > 0) {
-      await selectMessage(state.messages[0].id, false);
-    }
     await api.onSyncUpdated(() => {
       void refreshAll();
     });
