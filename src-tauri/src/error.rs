@@ -32,6 +32,10 @@ pub enum PautaError {
 
     #[error("{0}")]
     BudgetBlocked(String),
+
+    /// A gravação não tem voz nenhuma: a mensagem já explica, sem prefixo técnico.
+    #[error("{0}")]
+    NoVoice(String),
 }
 
 impl Serialize for PautaError {

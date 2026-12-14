@@ -509,7 +509,7 @@ pub async fn transcribe_recording(
     }
     if all.is_empty() {
         return match only {
-            None => Err(crate::error::PautaError::NotFound(
+            None => Err(crate::error::PautaError::NoVoice(
                 "Nenhuma voz foi captada nesta reunião, então não há o que transcrever. Confira o microfone e a saída de áudio do Windows antes da próxima.".into(),
             )),
             Some(_) => Ok(0),
