@@ -515,6 +515,7 @@ function createPreviewMock() {
     },
     openAttachment: async (): Promise<OpenAttachmentResponse> => ({ kind: "opened", path: "preview" }),
     revealAttachmentInFolder: async () => {},
+    openLogsFolder: async () => {},
     openExternalLink: async () => {},
     onSyncUpdated: async (): Promise<UnlistenFn> => () => {},
     window: {
@@ -566,6 +567,7 @@ export const api = mockApi ?? {
     invoke<OpenAttachmentResponse>("open_attachment", { attachmentId, confirmed }),
   revealAttachmentInFolder: (savedPath: string) =>
     invoke<void>("reveal_attachment_in_folder", { savedPath }),
+  openLogsFolder: () => invoke<void>("open_logs_folder"),
   openExternalLink: (url: string) =>
     invoke<void>("open_external_link", { url }),
   onSyncUpdated: (handler: () => void): Promise<UnlistenFn> =>

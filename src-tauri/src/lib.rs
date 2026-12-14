@@ -9,6 +9,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod links;
+pub mod logging;
 pub mod live;
 pub mod mail;
 pub mod meetings;
@@ -60,6 +61,9 @@ pub fn run() {
     let statuses = new_status_map();
     let token_cache = TokenCache::new();
 
+    log::info!("Pauta {} iniciado", env!("CARGO_PKG_VERSION"));
+    log::info!("Banco de dados: {}", path.display());
+
     let state = AppState {
         db: Arc::clone(&database),
         statuses: Arc::clone(&statuses),
@@ -67,6 +71,27 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .clear_targets()
+                .target(tauri_plugin_log::Target::new(
+                    tauri_plugin_log::TargetKind::LogDir {
+                        file_name: Some("pauta".into()),
+                    },
+                ))
+                .level(log::LevelFilter::Info)
+                .max_file_size(5 * 1024 * 1024)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
+                .format(|out, message, record| {
+                    out.finish(format_args!(
+                        "{} [{}] {}",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                        record.level(),
+                        crate::logging::redact_secrets(&message.to_string())
+                    ))
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         .manage(state)
         .manage(commands_meetings::LiveState::default())
@@ -79,12 +104,19 @@ pub fn run() {
             // Sincronização automática na abertura e a cada 2 minutos.
             tauri::async_runtime::spawn(async move {
                 loop {
-                    let _ = sync_all_accounts(
+                    let results = sync_all_accounts(
                         Arc::clone(&db_bg),
                         Arc::clone(&statuses_bg),
                         Arc::clone(&token_cache_bg),
                     )
                     .await;
+                    for st in results.iter().filter(|s| s.state == "error") {
+                        log::warn!(
+                            "Falha na sincronização da conta {}: {}",
+                            st.label,
+                            st.detail.as_deref().unwrap_or("sem detalhe")
+                        );
+                    }
                     let _ = handle.emit("pauta://sync-updated", ());
                     tokio::time::sleep(Duration::from_secs(120)).await;
                 }
@@ -153,6 +185,7 @@ pub fn run() {
             commands::delete_message,
             commands::open_attachment,
             commands::reveal_attachment_in_folder,
+            commands::open_logs_folder,
             commands::open_external_link,
             commands_meetings::get_lgpd_notice,
             commands_meetings::list_meetings,

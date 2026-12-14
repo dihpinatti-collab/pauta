@@ -450,6 +450,11 @@ function setupMenus(actions: {
         case "win-max":
           void api.window.toggleMaximize();
           break;
+        case "open-logs":
+          api.openLogsFolder().catch((err) =>
+            showAlertDialog("Pasta de logs", typeof err === "string" ? err : String(err)),
+          );
+          break;
         case "show-about":
           actions.openAbout();
           break;
