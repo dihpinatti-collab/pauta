@@ -204,6 +204,8 @@ dialog.rec-dlg { width: min(440px, calc(100vw - 32px)); }
 .meet-row.recording .subj b { color: var(--urgent); }
 .stamp.recording { color: var(--urgent); border-color: var(--urgent); }
 .stamp.recording .rec-dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
+.stamp.recording .live-ctl { display: flex; gap: 6px; margin: 8px 0 4px; }
+.stamp.recording .live-ctl .btn { font-size: 12px; padding: 4px 10px; }
 
 /* Título editável e contexto reconhecido */
 .title-edit { all: unset; cursor: text; border-radius: 4px; }

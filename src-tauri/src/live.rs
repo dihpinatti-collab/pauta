@@ -40,6 +40,8 @@ pub enum LiveUpdate {
     /// A transcrição ao vivo voltou depois de uma queda.
     Reconnected { origin: TurnOrigin },
     Ended,
+    /// Depois do fim: o canal Eu foi transcrito a partir da gravação.
+    Backfilled { turns: usize },
 }
 
 /// Pausar (descarta o áudio, nada é enviado) e encerrar.
@@ -73,6 +75,10 @@ pub struct LiveConfig {
     pub retry_max: Duration,
     /// Tempo de conexão estável depois de uma queda para considerar a transcrição de volta.
     pub recovered_after: Duration,
+    /// Depois de "Encerrar", quanto a transcrição ainda pode levar para entregar as últimas
+    /// falas. Passou disso, o resto fica só na gravação ("Transcrever depois"): um motor
+    /// local atrasado não segura o fim da reunião.
+    pub stop_grace: Duration,
 }
 
 impl LiveConfig {
@@ -105,6 +111,7 @@ impl LiveConfig {
             retry_min: Duration::from_secs(1),
             retry_max: Duration::from_secs(20),
             recovered_after: Duration::from_secs(3),
+            stop_grace: Duration::from_secs(3),
         }
     }
 }
@@ -242,7 +249,7 @@ pub async fn run_live<U>(
     control: Arc<LiveControl>,
     answerer: Answerer,
     on_update: U,
-) -> PautaResult<()>
+) -> PautaResult<Option<tokio::task::JoinHandle<()>>>
 where
     U: Fn(LiveUpdate) + Send + Sync + 'static,
 {
@@ -313,8 +320,23 @@ where
         Ok(())
     };
 
+    let mut stop_check = tokio::time::interval(Duration::from_millis(200));
+    let mut stop_deadline: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
+            _ = stop_check.tick() => {
+                if control.stopped.load(Ordering::SeqCst) {
+                    let deadline = *stop_deadline.get_or_insert_with(|| tokio::time::Instant::now() + cfg.stop_grace);
+                    if tokio::time::Instant::now() >= deadline {
+                        let pending = channel_tasks.iter().filter(|t| !t.is_finished()).count();
+                        if pending > 0 {
+                            log::info!("encerrar: transcrição ao vivo atrasada cortada; o resto fica na gravação");
+                            channel_tasks.iter().for_each(|t| t.abort());
+                        }
+                        break;
+                    }
+                }
+            },
             ev = ev_rx.recv() => match ev {
                 None => break,
                 Some((origin, ChannelSignal::Reconnected)) => on_update(LiveUpdate::Reconnected { origin }),
@@ -375,29 +397,37 @@ where
             reason.get_or_insert(msg);
         }
     }
-    // Só a outra parte foi ao vivo: agora transcreve o canal Eu a partir da gravação.
-    if let (Some(engine), Some(dir)) = (&cfg.director_at_end, &cfg.recording_dir) {
-        let track = dir.join(track_name(TurnOrigin::Diretor));
-        let done = transcribe_track(&db, &meeting_id, &track, TurnOrigin::Diretor, engine.as_ref(), t0_utc, cfg.utterance_gap_ms)
-            .await
-            .and_then(|n| db.renumber_turns_by_time(&meeting_id).map(|_| n));
-        match done {
-            Ok(_) => {}
-            Err(e) => {
-                let msg = format!("As falas do canal Eu não foram transcritas ({e}). Use \"Transcrever depois\".");
-                on_update(LiveUpdate::Error { message: msg.clone() });
-                reason.get_or_insert(msg);
-            }
-        }
-    }
     bill(&db, &mut billed_bytes)?;
     let s = db.budget_status()?;
     on_update(LiveUpdate::Cost { month_spent_usd: s.spent_usd, month_limit_usd: s.limit_usd, warn: s.warn });
     // O fim fica gravado antes de avisar a interface: senão a lista recarrega e ainda
     // mostra a reunião "ao vivo".
-    db.finish_meeting_with_reason(&meeting_id, &chrono::Utc::now().to_rfc3339(), reason.as_deref())?;
+    let ended_at = chrono::Utc::now().to_rfc3339();
+    db.finish_meeting_with_reason(&meeting_id, &ended_at, reason.as_deref())?;
     on_update(LiveUpdate::Ended);
-    Ok(())
+
+    // Só a outra parte foi ao vivo: o canal Eu é transcrito da gravação depois do fim,
+    // sem segurar o "Encerrar" (num motor local pode levar minutos).
+    if let (Some(engine), Some(dir)) = (cfg.director_at_end, cfg.recording_dir) {
+        let gap = cfg.utterance_gap_ms;
+        Ok(Some(tokio::spawn(async move {
+            let track = dir.join(track_name(TurnOrigin::Diretor));
+            let done = transcribe_track(&db, &meeting_id, &track, TurnOrigin::Diretor, engine.as_ref(), t0_utc, gap)
+                .await
+                .and_then(|n| db.renumber_turns_by_time(&meeting_id).map(|_| n));
+            match done {
+                Ok(n) => on_update(LiveUpdate::Backfilled { turns: n }),
+                Err(e) => {
+                    let msg = format!("As falas do canal Eu não foram transcritas ({e}). Use \"Transcrever depois\".");
+                    log::warn!("{msg}");
+                    let _ = db.finish_meeting_with_reason(&meeting_id, &ended_at, Some(reason.as_deref().unwrap_or(&msg)));
+                    on_update(LiveUpdate::Error { message: msg });
+                }
+            }
+        })))
+    } else {
+        Ok(None)
+    }
 }
 
 // ---------- Transcrever depois ----------
@@ -745,12 +775,68 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         drop(d_tx);
         drop(o_tx);
-        task.await.unwrap().unwrap();
+        // O fim sai antes; o canal Eu é transcrito numa tarefa à parte, devolvida aqui.
+        let backfill = task.await.unwrap().unwrap().expect("transcrição do canal Eu depois do fim");
+        backfill.await.unwrap();
         let d = db.get_meeting_detail(&mid).unwrap();
         let texts: Vec<&str> = d.turns.iter().map(|t| t.text.as_str()).collect();
         assert_eq!(texts, vec!["eu 1", "outros 1", "eu 2"]);
         assert_eq!(d.turns.iter().map(|t| t.seq).collect::<Vec<_>>(), vec![1, 2, 3]);
         assert!(d.summary.end_reason.is_none());
+    }
+
+    /// Motor que leva 30 s por fala: imita o whisper local atrasado numa CPU fraca.
+    struct SlowEngine;
+    impl TranscriptionEngine for SlowEngine {
+        fn label(&self) -> &'static str {
+            "lento"
+        }
+        fn billed(&self) -> bool {
+            false
+        }
+        fn run_live<'a>(
+            &'a self,
+            audio: &'a mut mpsc::Receiver<Vec<u8>>,
+            events: mpsc::Sender<RealtimeEvent>,
+        ) -> crate::transcription::BoxFuture<'a, PautaResult<()>> {
+            Box::pin(async move {
+                while audio.recv().await.is_some() {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    let _ = events.send(RealtimeEvent::Final { item_id: "x".into(), text: "atrasada".into() }).await;
+                }
+                Ok(())
+            })
+        }
+        fn transcribe_batch<'a>(&'a self, u: &'a [crate::audio::recording::Frame]) -> crate::transcription::BoxFuture<'a, PautaResult<Vec<String>>> {
+            Box::pin(async move { Ok(vec![String::new(); u.len()]) })
+        }
+    }
+
+    /// "Encerrar" com a transcrição atrasada: a reunião termina em poucos segundos, sem
+    /// esperar a fila; o áudio fica na gravação.
+    #[tokio::test]
+    async fn stop_does_not_wait_for_a_slow_engine() {
+        let (db, mid) = setup();
+        let rec = tempfile::tempdir().unwrap();
+        let engine: Arc<dyn TranscriptionEngine> = Arc::new(SlowEngine);
+        let mut cfg = LiveConfig::with_engines(Some(engine.clone()), Some(engine));
+        cfg.recording_dir = Some(rec.path().to_path_buf());
+        cfg.stop_grace = Duration::from_millis(300);
+        let (d_tx, d_rx) = mpsc::channel(16);
+        let (o_tx, o_rx) = mpsc::channel(16);
+        let control = Arc::new(LiveControl::default());
+        let task = tokio::spawn(run_live(db.clone(), mid.clone(), cfg, d_rx, o_rx, control.clone(), no_answer(), |_| {}));
+        o_tx.send(vec![2u8; 4_800]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let asked = Instant::now();
+        control.stopped.store(true, Ordering::SeqCst);
+        tokio::time::timeout(Duration::from_secs(3), task).await.expect("encerrou sem esperar o motor").unwrap().unwrap();
+        assert!(asked.elapsed() < Duration::from_secs(2));
+        let d = db.get_meeting_detail(&mid).unwrap();
+        assert!(d.summary.ended_at.is_some());
+        assert!(d.turns.is_empty(), "a fala atrasada não entra depois do fim");
+        assert_eq!(read_track(&rec.path().join("outros")).unwrap().len(), 1, "o áudio ficou na gravação");
+        drop((d_tx, o_tx));
     }
 
     /// Sem transcrição ao vivo (sem chave), a reunião só grava e fica marcada com o motivo.

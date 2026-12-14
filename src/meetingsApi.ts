@@ -183,7 +183,9 @@ export type LiveUpdate =
   | { kind: "cost"; month_spent_usd: number; month_limit_usd: number; warn: boolean }
   | { kind: "error"; message: string }
   | { kind: "reconnected"; origin: TurnOrigin }
-  | { kind: "ended" };
+  | { kind: "ended" }
+  /** Só a outra parte foi ao vivo: o canal Eu foi transcrito da gravação depois do fim. */
+  | { kind: "backfilled"; turns: number };
 
 export interface ContextSuggestion {
   title: string | null;

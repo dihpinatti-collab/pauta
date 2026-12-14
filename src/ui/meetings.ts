@@ -79,6 +79,10 @@ export function setupMeetings(hooks: MeetingsHooks) {
   let liveId: string | null = null;
   let livePaused = false;
   let liveStart = 0;
+  // Tempo pausado não conta no relógio; "Encerrando" vale do clique até o fim chegar.
+  let pausedMs = 0;
+  let pausedAt = 0;
+  let liveStopping = false;
   let liveTurns: { origin: string; at: string; text: string }[] = [];
   let livePartial: { origin: string; text: string } | null = null;
   let liveQuestions: MeetingQuestion[] = [];
@@ -333,7 +337,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
           <dt>Apagar em</dt><dd class="num">${new Date(m.expires_at).toLocaleDateString("pt-BR")}</dd>
         </dl></div>
         ${m.id === liveId
-          ? `<div class="stamp recording" aria-label="Gravando agora"><span class="rec-dot" aria-hidden="true"></span>${livePaused ? "Pausada" : "Gravando"}<b class="num" data-liveclock>${liveClock()}</b>`
+          ? `<div class="stamp recording" aria-label="Gravando agora"><span class="rec-dot" aria-hidden="true"></span>${liveStateLabel()}<b class="num" data-liveclock>${liveClock()}</b><span class="live-ctl">${liveButtons()}</span>`
           : `<div class="stamp${m.end_reason ? " interrupted" : ""}" aria-label="Carimbo de gravação">${stampLabel(m)}<b>${hhmm(m.started_at)}</b>`}${new Date(m.started_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })}<br>${PNAME[m.platform]}<span class="lido">${duration(m, liveId)}</span></div>
       </div>
       ${m.end_reason ? `<p class="end-reason" role="note"><b>Interrompida</b> — ${esc(m.end_reason)}</p>` : ""}
@@ -361,6 +365,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       };
     });
     $("#titleEdit").onclick = () => editTitle(m.id, m.title);
+    bindLiveButtons(readEl);
     if (tab === "transcricao" && m.id !== liveId) void renderRecordingInfo(m.id, detail.turns.length);
     void renderSuggestions(m.id);
     const mt = document.getElementById("minutesText") as HTMLTextAreaElement | null;
@@ -524,8 +529,84 @@ export function setupMeetings(hooks: MeetingsHooks) {
     }
   }
 
+  function liveElapsedMs() {
+    const now = pausedAt || Date.now();
+    return now - liveStart - pausedMs;
+  }
+
+  function resetLiveClock(paused = false) {
+    liveStart = Date.now();
+    pausedMs = 0;
+    pausedAt = paused ? liveStart : 0;
+    liveStopping = false;
+  }
+
+  function liveStateLabel() {
+    return liveStopping ? "Encerrando…" : livePaused ? "Pausada" : "Gravando";
+  }
+
+  /** Controles da reunião ao vivo, iguais na gaveta do Agente e na tela da reunião. */
+  function liveButtons() {
+    const off = liveStopping ? " disabled" : "";
+    return `<button class="btn" type="button" data-live-pause${off}><svg class="i"><use href="#i-pause"/></svg>${livePaused ? "Retomar" : "Pausar"}</button>
+      <button class="btn danger" type="button" data-live-stop${off}>Encerrar</button>`;
+  }
+
+  function bindLiveButtons(root: ParentNode) {
+    root.querySelectorAll<HTMLButtonElement>("[data-live-pause]").forEach((b) => (b.onclick = () => void toggleLivePause()));
+    root.querySelectorAll<HTMLButtonElement>("[data-live-stop]").forEach((b) => (b.onclick = () => void stopLiveMeeting()));
+  }
+
+  function rerenderLive() {
+    if (drawer.classList.contains("open")) void renderLivePanel();
+    if (active && selected === liveId) void loadDetail();
+  }
+
+  async function toggleLivePause() {
+    if (!liveId || liveStopping) return;
+    const want = !livePaused;
+    // A tela muda na hora; o comando só troca uma flag e volta em seguida.
+    applyPause(want);
+    rerenderLive();
+    const s = await mapi.pauseLive(want).catch((e) => (showErr(e), null));
+    if (!s || s.paused !== want) {
+      applyPause(!want);
+      rerenderLive();
+    }
+  }
+
+  function applyPause(paused: boolean) {
+    if (paused && !pausedAt) pausedAt = Date.now();
+    if (!paused && pausedAt) {
+      pausedMs += Date.now() - pausedAt;
+      pausedAt = 0;
+    }
+    livePaused = paused;
+  }
+
+  async function stopLiveMeeting() {
+    if (!liveId || liveStopping) return;
+    const ok = await openNoticeDialog({
+      title: "Encerrar reunião",
+      lead: "A gravação para agora. O que ainda não foi transcrito fica na gravação local; use \"Transcrever depois\" se faltar alguma fala.",
+      details: [],
+      safeLabel: "Continuar gravando",
+      actionLabel: "Encerrar",
+      actionStyle: "danger",
+    });
+    if (!ok || !liveId) return;
+    liveStopping = true;
+    if (!pausedAt) pausedAt = Date.now();
+    rerenderLive();
+    await mapi.stopLive().catch((e) => {
+      liveStopping = false;
+      showErr(e);
+      rerenderLive();
+    });
+  }
+
   function liveClock() {
-    const s = Math.max(0, Math.floor((Date.now() - liveStart) / 1000));
+    const s = Math.max(0, Math.floor(liveElapsedMs() / 1000));
     const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
     const ss = String(s % 60).padStart(2, "0");
     return s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
@@ -577,14 +658,13 @@ export function setupMeetings(hooks: MeetingsHooks) {
       };
       return;
     }
-    const elapsed = Math.floor((Date.now() - liveStart) / 1000);
+    const elapsed = Math.max(0, Math.floor(liveElapsedMs() / 1000));
     const clock = `${String(Math.floor(elapsed / 3600)).padStart(2, "0")}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
     const title = list.find((m) => m.id === liveId)?.client_name ?? "";
     panel.innerHTML = `
       <div class="rec"><span class="live${livePaused ? " paused" : ""}" aria-hidden="true"></span>
-        <div class="t"><b>${livePaused ? "Pausada" : "Gravando"}</b><small>${esc(title)} · <span class="num" id="liveClock">${clock}</span></small></div>
-        <button class="btn" type="button" id="livePause"><svg class="i"><use href="#i-pause"/></svg>${livePaused ? "Retomar" : "Pausar"}</button>
-        <button class="btn danger" type="button" id="liveStop">Encerrar</button></div>
+        <div class="t"><b>${liveStateLabel()}</b><small>${esc(title)} · <span class="num" id="liveClock">${clock}</span></small></div>
+        ${liveButtons()}</div>
       ${liveError ? `<p class="err-line">${esc(liveError)}</p>` : ""}
       <h3 class="dsec">Transcrição ao vivo</h3>
       <div class="transcript" id="liveTranscript">${
@@ -612,22 +692,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       }`;
     const tr = document.getElementById("liveTranscript");
     if (tr) tr.scrollTop = tr.scrollHeight;
-    $("#livePause").onclick = async () => {
-      const s = await mapi.pauseLive(!livePaused).catch((e) => (showErr(e), null));
-      if (s) livePaused = s.paused;
-      void renderLivePanel();
-    };
-    $("#liveStop").onclick = async () => {
-      const ok = await openNoticeDialog({
-        title: "Encerrar reunião",
-        lead: "A transcrição para e o áudio deixa de ser enviado. As falas e perguntas já gravadas ficam na reunião.",
-        details: [],
-        safeLabel: "Continuar gravando",
-        actionLabel: "Encerrar",
-        actionStyle: "danger",
-      });
-      if (ok) await mapi.stopLive();
-    };
+    bindLiveButtons(panel);
     panel.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
       b.onclick = async () => {
         const q = liveQuestions.find((x) => x.id === b.dataset.copy)!;
@@ -755,7 +820,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       const st = await mapi.startLive(created.id);
       liveId = st.meeting_id;
       livePaused = false;
-      liveStart = Date.now();
+      resetLiveClock();
       liveTurns = [];
       liveQuestions = [];
       livePartial = null;
@@ -824,6 +889,10 @@ export function setupMeetings(hooks: MeetingsHooks) {
         quota = { spent: u.month_spent_usd, limit: u.month_limit_usd, warn: u.warn };
         renderQuota();
         break;
+      case "backfilled":
+        hooks.toast(u.turns ? `Falas do canal Eu transcritas: ${u.turns}.` : "O canal Eu não tinha falas reconhecíveis.");
+        if (active) void refresh();
+        break;
       case "reconnected":
         liveError = "";
         hideErrorToast();
@@ -836,6 +905,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
         break;
       case "ended":
         liveId = null;
+        livePaused = false;
+        liveStopping = false;
         livePartial = null;
         tabAgent.querySelector(".live")?.setAttribute("hidden", "");
         if (liveError) hooks.toast(`Reunião interrompida: ${liveError}`, "error");
@@ -1218,7 +1289,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (s.meeting_id) {
       liveId = s.meeting_id;
       livePaused = s.paused;
-      liveStart = Date.now();
+      resetLiveClock(s.paused);
       tabAgent.querySelector(".live")?.removeAttribute("hidden");
     }
   });

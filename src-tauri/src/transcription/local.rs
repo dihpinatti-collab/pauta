@@ -82,7 +82,9 @@ impl LocalWhisperEngine {
             params.set_print_realtime(false);
             params.set_print_special(false);
             params.set_print_timestamps(false);
-            let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8) as i32;
+            // Metade dos núcleos: com todos ocupados a janela do app para de responder
+            // (cliques em Pausar e Encerrar ficavam sem efeito no teste do Sandbox).
+            let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(1, 6) as i32;
             params.set_n_threads(threads);
             state.full(params, &samples).map_err(|e| PautaError::Internal(format!("whisper: {e}")))?;
             let mut text = String::new();
