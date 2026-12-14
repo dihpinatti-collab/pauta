@@ -415,7 +415,10 @@ function createMock(): MeetingsApi {
       find(id).summary.client_name = name;
       find(id).summary.client_key = key;
     },
-    getLgpdNotice: async () => notice,
+    getLgpdNotice: async () =>
+      tSettings.engine === "local"
+        ? "Esta reunião será gravada e transcrita neste computador. O áudio fica gravado cifrado neste computador e não é enviado a nenhum serviço externo. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento."
+        : "Esta reunião será gravada e transcrita. O áudio fica gravado cifrado neste computador e também é enviado aos servidores da OpenAI (EUA) para a transcrição. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.",
     listMeetings: async (search, onlyPending) =>
       details
         .map((d) => d.summary)

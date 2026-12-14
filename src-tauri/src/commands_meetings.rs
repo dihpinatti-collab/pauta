@@ -12,7 +12,7 @@ use crate::commands::AppState;
 use crate::error::{PautaError, PautaResult};
 use crate::live::{run_live, AnswerFuture, Answerer, LiveConfig, LiveControl};
 use crate::meetings::{
-    CreateMeetingInput, MeetingDetail, MeetingMinutes, MeetingMode, MeetingSummary, QuestionState, LGPD_NOTICE_TEXT,
+    CreateMeetingInput, MeetingDetail, MeetingMinutes, MeetingMode, MeetingSummary, QuestionState,
 };
 use crate::norms::importers::{extract_norm_file, parse_seed_json_file, MAX_FILE_BYTES};
 use crate::norms::training::{NewTrainingItem, TrainingEvaluation, TrainingItem};
@@ -34,9 +34,11 @@ pub struct LiveState {
 
 // ---------- Reuniões ----------
 
+/// Aviso de gravação conforme o motor escolhido (local não envia áudio; OpenAI envia).
 #[tauri::command]
-pub fn get_lgpd_notice() -> String {
-    LGPD_NOTICE_TEXT.to_string()
+pub fn get_lgpd_notice(state: State<'_, AppState>) -> PautaResult<String> {
+    let engine = state.db.get_transcription_settings()?.engine;
+    Ok(crate::meetings::lgpd_notice_text(engine).to_string())
 }
 
 #[tauri::command]

@@ -650,11 +650,22 @@ export function setupMeetings(hooks: MeetingsHooks) {
       setDrawer(true);
       return;
     }
-    const [notice, status, detected] = await Promise.all([
+    const [notice, status, detected, tinfo] = await Promise.all([
       mapi.getLgpdNotice().catch(() => ""),
       mapi.getOpenAiStatus().catch(() => null),
       mapi.detectCallPlatform().catch(() => null),
+      mapi.getTranscriptionInfo().catch(() => null),
     ]);
+    // A gravação local sempre começa; sem motor pronto, a transcrição fica para depois.
+    const engineWarn = !tinfo
+      ? ""
+      : tinfo.settings.engine === "local"
+        ? tinfo.model.downloaded
+          ? ""
+          : "O modelo de transcrição local ainda não foi baixado: a reunião só grava e a transcrição fica para depois. Baixe em Preferências › Transcrição."
+        : status && !status.has_key
+          ? "Chave da OpenAI não cadastrada: a reunião só grava e a transcrição fica para depois. Informe em Agente › OpenAI e custos."
+          : "";
     const d = recDialog();
     let mode: MeetingMode = "remota";
     let timer: number | null = null;
@@ -679,7 +690,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
                 : "Entre na chamada neste computador. Seu microfone e o som do computador gravam em canais separados."
           }</p>
           <p class="rec-notice"><svg class="i"><use href="#i-shield"/></svg><span>${esc(notice)}</span></p>
-          ${status && !status.has_key ? `<p class="err-line">Chave da OpenAI não cadastrada: a gravação não começa. Informe em Agente › OpenAI e custos.</p>` : ""}
+          ${engineWarn ? `<p class="err-line">${esc(engineWarn)}</p>` : ""}
         </div>
         <div class="dfoot"><button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="recOk">Avisei, gravar</button></div>`;
       d.querySelectorAll<HTMLButtonElement>("[data-x]").forEach((x) => (x.onclick = () => d.close()));

@@ -15,7 +15,22 @@ use crate::secrets::{protect_string, unprotect_string};
 
 pub const DEFAULT_RETENTION_DAYS: i64 = 90;
 
-pub const LGPD_NOTICE_TEXT: &str = "Esta reunião será transcrita ao vivo. O áudio será enviado aos servidores da OpenAI (EUA) durante a reunião e a transcrição ficará guardada cifrada neste computador por 90 dias, podendo ser excluída a qualquer momento.";
+/// Aviso de gravação lido aos participantes quando a transcrição é feita neste computador.
+pub const LGPD_NOTICE_LOCAL: &str = "Esta reunião será gravada e transcrita neste computador. O áudio fica gravado cifrado neste computador e não é enviado a nenhum serviço externo. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.";
+
+/// Aviso quando o motor escolhido é a OpenAI: o áudio também sai do computador.
+pub const LGPD_NOTICE_OPENAI: &str = "Esta reunião será gravada e transcrita. O áudio fica gravado cifrado neste computador e também é enviado aos servidores da OpenAI (EUA) para a transcrição. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.";
+
+/// Texto padrão (motor local). Use `lgpd_notice_text` para o motor em uso.
+pub const LGPD_NOTICE_TEXT: &str = LGPD_NOTICE_LOCAL;
+
+/// O aviso muda com o motor: só fala em envio à OpenAI quando ela é usada.
+pub fn lgpd_notice_text(engine: crate::transcription::EngineKind) -> &'static str {
+    match engine {
+        crate::transcription::EngineKind::Local => LGPD_NOTICE_LOCAL,
+        crate::transcription::EngineKind::Openai => LGPD_NOTICE_OPENAI,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1147,6 +1162,19 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM meeting_minutes WHERE meeting_id = ?1", params![m_old.id], |r| r.get(0))
             .unwrap();
         assert_eq!(orphan_turns + orphan_qs + orphan_consents + orphan_min, 0);
+    }
+
+    #[test]
+    fn lgpd_notice_follows_the_engine_and_covers_audio_retention() {
+        use crate::transcription::EngineKind;
+        let local = lgpd_notice_text(EngineKind::Local);
+        let cloud = lgpd_notice_text(EngineKind::Openai);
+        assert!(!local.contains("OpenAI"), "motor local não envia áudio a ninguém");
+        assert!(cloud.contains("OpenAI"));
+        for t in [local, cloud] {
+            assert!(t.contains("gravado cifrado neste computador"));
+            assert!(t.contains("O áudio e a transcrição ficam guardados por 90 dias"));
+        }
     }
 
     #[test]
