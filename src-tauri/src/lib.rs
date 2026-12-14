@@ -150,7 +150,7 @@ pub fn run() {
 
             let main_window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("Pauta — Entrada")
+                    .title("Pauta")
                     .inner_size(1440.0, 900.0)
                     .min_inner_size(820.0, 600.0)
                     .decorations(false)
