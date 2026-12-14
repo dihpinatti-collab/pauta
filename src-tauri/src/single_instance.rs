@@ -74,6 +74,7 @@ mod imp {
             // SAFETY: o handle do evento continua aberto pelo resto do processo.
             let r = unsafe { WaitForSingleObject(p.event as _, INFINITE) };
             if r != 0 {
+                log::warn!("instância única: espera pelo aviso falhou ({r})");
                 return;
             }
             show();

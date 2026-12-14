@@ -61,9 +61,33 @@ pub struct ShellState {
 pub fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
+        force_visible(&w);
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+}
+
+/// Confere no próprio Windows se a janela está visível e, se não estiver, a mostra.
+/// Devolve `true` quando estava escondida. Reforço do `show()` do Tauri: se o estado
+/// guardado por ele não bater com o do Windows, a janela aparece mesmo assim.
+#[cfg(windows)]
+pub fn force_visible(w: &tauri::WebviewWindow) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_SHOW};
+    let Ok(h) = w.hwnd() else { return false };
+    let h = h.0 as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: `h` é a janela viva desta `WebviewWindow`.
+    unsafe {
+        if IsWindowVisible(h) != 0 {
+            return false;
+        }
+        ShowWindow(h, SW_SHOW);
+    }
+    true
+}
+
+#[cfg(not(windows))]
+pub fn force_visible(_w: &tauri::WebviewWindow) -> bool {
+    false
 }
 
 /// Abre a janela principal no diálogo de nova reunião, com o modo já escolhido.

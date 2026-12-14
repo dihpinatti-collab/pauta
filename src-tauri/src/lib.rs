@@ -170,29 +170,20 @@ pub fn run() {
             // Fechar a janela principal só a esconde: o Pauta segue na bandeja. "Sair" (no
             // menu da bandeja) encerra de verdade.
             let main_hide = main_window.clone();
-            let hidden_by_user = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let hidden_flag = Arc::clone(&hidden_by_user);
             main_window.on_window_event(move |e| {
                 if let WindowEvent::CloseRequested { api, .. } = e {
                     api.prevent_close();
-                    hidden_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    // No log: "a janela sumiu" quase sempre é este fechar para a bandeja.
+                    log::info!("janela principal: pedido de fechar, vai para a bandeja");
                     let _ = main_hide.hide();
-                }
-            });
-            // No PC de teste a janela principal às vezes subia escondida (só a bandeja), sem
-            // causa achada. Se ninguém a fechou e ela não apareceu, mostra e registra.
-            let watch = main_window.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(4));
-                if !hidden_by_user.load(std::sync::atomic::Ordering::SeqCst) && !watch.is_visible().unwrap_or(true) {
-                    log::warn!("a janela principal não apareceu na abertura; mostrando");
-                    let _ = watch.show();
-                    let _ = watch.set_focus();
                 }
             });
             // Abrir o Pauta de novo traz esta janela para a frente.
             let reopen = app.handle().clone();
-            instance.on_second_launch(move || tray::show_main(&reopen));
+            instance.on_second_launch(move || {
+                log::info!("o Pauta foi aberto de novo: mostrando a janela principal");
+                tray::show_main(&reopen);
+            });
             tray::setup(app)?;
 
             // Aplica Mica/Acrylic nativo do Windows 11 somente na moldura; fallback para --chrome-solid.
