@@ -539,6 +539,23 @@ impl Database {
         Ok(conn.execute("DELETE FROM meeting_turns WHERE meeting_id = ?1", params![meeting_id])?)
     }
 
+    /// Reordena as falas pelo horário (para encaixar falas transcritas depois, a partir
+    /// da gravação, entre as que vieram ao vivo).
+    pub fn renumber_turns_by_time(&self, meeting_id: &str) -> PautaResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ids: Vec<String> = {
+            let mut st = tx.prepare("SELECT id FROM meeting_turns WHERE meeting_id = ?1 ORDER BY at_iso ASC, seq ASC")?;
+            let rows = st.query_map(params![meeting_id], |r| r.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE meeting_turns SET seq = ?1 WHERE id = ?2", params![i as i64 + 1, id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn meeting_exists(&self, meeting_id: &str) -> PautaResult<bool> {
         let conn = self.lock()?;
         Ok(conn.query_row("SELECT COUNT(*) > 0 FROM meetings WHERE id = ?1", params![meeting_id], |r| r.get(0))?)

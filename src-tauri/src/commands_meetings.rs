@@ -261,7 +261,14 @@ pub async fn start_live_meeting(
     let control = Arc::new(LiveControl::default());
     *live.current.lock().unwrap() = Some((meeting_id.clone(), control.clone()));
 
+    let live_only_others = state.db.get_transcription_settings()?.live_only_others;
     let mut cfg = match engine {
+        // Economia: só a outra parte ao vivo; o canal Eu é transcrito da gravação no fim.
+        Ok(e) if live_only_others => {
+            let mut c = LiveConfig::with_engines(None, Some(e.clone()));
+            c.director_at_end = Some(e);
+            c
+        }
         Ok(e) => LiveConfig::with_engines(Some(e.clone()), Some(e)),
         Err(reason) => {
             let mut c = LiveConfig::with_engines(None, None);

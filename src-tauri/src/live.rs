@@ -59,6 +59,11 @@ pub struct LiveConfig {
     pub sent_bytes: Arc<AtomicU64>,
     /// Pasta da gravação local desta reunião (uma trilha por canal). `None` = não grava.
     pub recording_dir: Option<PathBuf>,
+    /// "Transcrever ao vivo só a outra parte": o canal Eu não vai ao vivo e é transcrito
+    /// com este motor, a partir da gravação, quando a reunião termina.
+    pub director_at_end: Option<Arc<dyn TranscriptionEngine>>,
+    /// Pausa que separa duas falas na gravação.
+    pub utterance_gap_ms: u64,
     /// Transcrição ao vivo já desligada desde o início (sem chave, chave recusada…).
     pub transcription_off_reason: Option<String>,
     /// De quanto em quanto tempo o áudio enviado entra no teto (e o teto é conferido).
@@ -93,6 +98,8 @@ impl LiveConfig {
             others,
             sent_bytes: Arc::new(AtomicU64::new(0)),
             recording_dir: None,
+            director_at_end: None,
+            utterance_gap_ms: 700,
             transcription_off_reason: None,
             budget_tick: Duration::from_secs(30),
             retry_min: Duration::from_secs(1),
@@ -254,6 +261,7 @@ where
     let (ev_tx, mut ev_rx) = mpsc::channel::<ChannelEvent>(256);
 
     let t0 = Instant::now();
+    let t0_utc = chrono::Utc::now();
     let mut channel_tasks = Vec::new();
     let mut forward_tasks = Vec::new();
     for (origin, audio, engine_cfg) in [
@@ -367,6 +375,21 @@ where
             reason.get_or_insert(msg);
         }
     }
+    // Só a outra parte foi ao vivo: agora transcreve o canal Eu a partir da gravação.
+    if let (Some(engine), Some(dir)) = (&cfg.director_at_end, &cfg.recording_dir) {
+        let track = dir.join(track_name(TurnOrigin::Diretor));
+        let done = transcribe_track(&db, &meeting_id, &track, TurnOrigin::Diretor, engine.as_ref(), t0_utc, cfg.utterance_gap_ms)
+            .await
+            .and_then(|n| db.renumber_turns_by_time(&meeting_id).map(|_| n));
+        match done {
+            Ok(_) => {}
+            Err(e) => {
+                let msg = format!("As falas do canal Eu não foram transcritas ({e}). Use \"Transcrever depois\".");
+                on_update(LiveUpdate::Error { message: msg.clone() });
+                reason.get_or_insert(msg);
+            }
+        }
+    }
     bill(&db, &mut billed_bytes)?;
     let s = db.budget_status()?;
     on_update(LiveUpdate::Cost { month_spent_usd: s.spent_usd, month_limit_usd: s.limit_usd, warn: s.warn });
@@ -378,6 +401,34 @@ where
 }
 
 // ---------- Transcrever depois ----------
+
+/// Transcreve uma trilha gravada e ACRESCENTA as falas (horário = início + posição na
+/// gravação). Devolve quantas falas entraram.
+async fn transcribe_track(
+    db: &Database,
+    meeting_id: &str,
+    track: &std::path::Path,
+    origin: TurnOrigin,
+    engine: &dyn TranscriptionEngine,
+    t0: chrono::DateTime<chrono::Utc>,
+    gap_ms: u64,
+) -> PautaResult<usize> {
+    let utts = utterances(&read_track(track)?, gap_ms);
+    if utts.is_empty() {
+        return Ok(0);
+    }
+    let texts = engine.transcribe_batch(&utts).await?;
+    let mut n = 0;
+    for (u, text) in utts.iter().zip(texts) {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let at = (t0 + chrono::Duration::milliseconds(u.start_ms as i64)).to_rfc3339();
+        db.append_meeting_turn(meeting_id, origin, &at, &text)?;
+        n += 1;
+    }
+    Ok(n)
+}
 
 /// "Transcrever depois": transcreve a gravação local da reunião e SUBSTITUI as falas.
 /// As falas só são trocadas se as duas trilhas forem transcritas sem erro.
@@ -639,6 +690,67 @@ mod tests {
         assert_eq!(got.iter().filter(|(o, _)| *o == TurnOrigin::Outros).count(), 2);
         assert!(!got.iter().any(|(_, t)| t == "fala antiga"));
         assert!(db.budget_status().unwrap().spent_usd > 0.0, "o envio à API é cobrado");
+    }
+
+    /// Motor de teste: ao vivo, uma fala por trecho recebido; em lote, "eu N".
+    struct FakeEngine;
+    impl TranscriptionEngine for FakeEngine {
+        fn label(&self) -> &'static str {
+            "teste"
+        }
+        fn billed(&self) -> bool {
+            false
+        }
+        fn run_live<'a>(
+            &'a self,
+            audio: &'a mut mpsc::Receiver<Vec<u8>>,
+            events: mpsc::Sender<RealtimeEvent>,
+        ) -> crate::transcription::BoxFuture<'a, PautaResult<()>> {
+            Box::pin(async move {
+                let mut n = 0;
+                while audio.recv().await.is_some() {
+                    n += 1;
+                    let _ = events.send(RealtimeEvent::Final { item_id: n.to_string(), text: format!("outros {n}") }).await;
+                }
+                Ok(())
+            })
+        }
+        fn transcribe_batch<'a>(
+            &'a self,
+            utts: &'a [crate::audio::recording::Frame],
+        ) -> crate::transcription::BoxFuture<'a, PautaResult<Vec<String>>> {
+            Box::pin(async move { Ok((1..=utts.len()).map(|i| format!("eu {i}")).collect()) })
+        }
+    }
+
+    /// "Só a outra parte ao vivo": o canal Eu não vai ao vivo, fica na gravação e é
+    /// transcrito no fim, encaixado entre as falas ao vivo pelo horário.
+    #[tokio::test]
+    async fn live_only_others_transcribes_director_at_the_end_in_time_order() {
+        let (db, mid) = setup();
+        let rec = tempfile::tempdir().unwrap();
+        let engine: Arc<dyn TranscriptionEngine> = Arc::new(FakeEngine);
+        let mut cfg = LiveConfig::with_engines(None, Some(engine.clone()));
+        cfg.director_at_end = Some(engine);
+        cfg.recording_dir = Some(rec.path().to_path_buf());
+        cfg.utterance_gap_ms = 100;
+        let (d_tx, d_rx) = mpsc::channel(16);
+        let (o_tx, o_rx) = mpsc::channel(16);
+        let task = tokio::spawn(run_live(db.clone(), mid.clone(), cfg, d_rx, o_rx, Arc::new(LiveControl::default()), no_answer(), |_| {}));
+        d_tx.send(vec![1u8; 4_800]).await.unwrap(); // eu fala primeiro
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        o_tx.send(vec![2u8; 4_800]).await.unwrap(); // a outra parte responde
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        d_tx.send(vec![3u8; 4_800]).await.unwrap(); // eu de novo
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(d_tx);
+        drop(o_tx);
+        task.await.unwrap().unwrap();
+        let d = db.get_meeting_detail(&mid).unwrap();
+        let texts: Vec<&str> = d.turns.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, vec!["eu 1", "outros 1", "eu 2"]);
+        assert_eq!(d.turns.iter().map(|t| t.seq).collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert!(d.summary.end_reason.is_none());
     }
 
     /// Sem transcrição ao vivo (sem chave), a reunião só grava e fica marcada com o motivo.
