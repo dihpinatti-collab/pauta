@@ -23,5 +23,13 @@ export default defineConfig({
     target: "es2022",
     outDir: "dist",
     emptyOutDir: true,
+    // Várias páginas: a janela principal, o flyout da bandeja e a barra mínima.
+    rollupOptions: {
+      input: {
+        main: "index.html",
+        flyout: "flyout.html",
+        minibar: "minibar.html",
+      },
+    },
   },
 });

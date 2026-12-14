@@ -17,6 +17,7 @@ import { isSpoofedLinkText, renderReader } from "./ui/reader";
 import { renderSidebar } from "./ui/sidebar";
 import { renderStatusBar } from "./ui/statusBar";
 import { setupMeetings } from "./ui/meetings";
+import { meetingsApi } from "./meetingsApi";
 import { initToasts, showToast } from "./ui/toast";
 
 let searchDebounce: number | null = null;
@@ -554,6 +555,7 @@ async function bootstrap(): Promise<void> {
   // Preferências (marcar como lido no servidor — desligada por padrão)
   const prefsDlg = document.getElementById("prefsDlg") as HTMLDialogElement;
   const prefCheckbox = document.getElementById("prefMarkReadServer") as HTMLInputElement;
+  const prefMinibar = document.getElementById("prefShowMinibar") as HTMLInputElement;
   const closePrefs = () => {
     if (prefsDlg.open) prefsDlg.close();
   };
@@ -561,13 +563,18 @@ async function bootstrap(): Promise<void> {
     try {
       const prefs = await api.getPreferences();
       prefCheckbox.checked = prefs.mark_read_on_server;
+      prefMinibar.checked = prefs.show_minibar;
     } catch {
       prefCheckbox.checked = false;
+      prefMinibar.checked = true;
     }
     if (!prefsDlg.open) prefsDlg.showModal();
   };
   prefCheckbox.addEventListener("change", () => {
     void api.setMarkReadOnServer(prefCheckbox.checked);
+  });
+  prefMinibar.addEventListener("change", () => {
+    void api.setShowMinibar(prefMinibar.checked);
   });
   document.getElementById("prefsClose")?.addEventListener("click", closePrefs);
   document.getElementById("prefsOk")?.addEventListener("click", closePrefs);
@@ -609,6 +616,21 @@ async function bootstrap(): Promise<void> {
   });
   document.getElementById("secMeet")?.addEventListener("click", () => void meetingsView?.enter("all"));
   document.getElementById("newMeeting")?.addEventListener("click", () => meetingsView?.openNewMeeting());
+
+  // Bandeja, flyout e Ctrl+Alt+G: abrem aqui o diálogo de nova reunião (com o aviso LGPD).
+  void meetingsApi.onOpenNewMeeting((mode) => meetingsView?.openNewMeeting(mode ?? undefined));
+  // "Sair" na bandeja com gravação em andamento.
+  void meetingsApi.onConfirmQuit(async () => {
+    const ok = await openNoticeDialog({
+      title: "Sair do Pauta",
+      lead: "Há uma gravação em andamento. Sair encerra a gravação; o que já foi gravado fica salvo neste computador.",
+      details: [],
+      safeLabel: "Continuar gravando",
+      actionLabel: "Encerrar e sair",
+      actionStyle: "danger",
+    });
+    if (ok) await meetingsApi.quitApp().catch(() => {});
+  });
   document.getElementById("syncBtn")?.addEventListener("click", () => void triggerSync());
   document.getElementById("addAcct")?.addEventListener("click", () => accountModal.open());
 

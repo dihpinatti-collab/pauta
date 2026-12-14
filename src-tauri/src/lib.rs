@@ -11,6 +11,7 @@ pub mod error;
 pub mod links;
 pub mod logging;
 pub mod live;
+pub mod live_state;
 pub mod mail;
 pub mod mcp;
 pub mod meetings;
@@ -18,6 +19,8 @@ pub mod norms;
 pub mod openai;
 pub mod secrets;
 pub mod transcription;
+#[cfg(feature = "desktop")]
+pub mod tray;
 
 #[cfg(feature = "desktop")]
 use std::sync::Arc;
@@ -25,7 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(feature = "desktop")]
-use tauri::{webview::NewWindowResponse, Emitter, WebviewUrl, WebviewWindowBuilder};
+use tauri::{webview::NewWindowResponse, Emitter, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 #[cfg(feature = "desktop")]
 use crate::commands::AppState;
@@ -91,6 +94,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_positioner::init())
         .manage(state)
         .manage(commands_meetings::LiveState::default())
         .setup(move |app| {
@@ -146,6 +150,17 @@ pub fn run() {
                     .on_new_window(|_url, _features| NewWindowResponse::Deny)
                     .build()?;
 
+            // Fechar a janela principal só a esconde: o Pauta segue na bandeja. "Sair" (no
+            // menu da bandeja) encerra de verdade.
+            let main_hide = main_window.clone();
+            main_window.on_window_event(move |e| {
+                if let WindowEvent::CloseRequested { api, .. } = e {
+                    api.prevent_close();
+                    let _ = main_hide.hide();
+                }
+            });
+            tray::setup(app)?;
+
             // Aplica Mica/Acrylic nativo do Windows 11 somente na moldura; fallback para --chrome-solid.
             #[cfg(target_os = "windows")]
             {
@@ -179,6 +194,12 @@ pub fn run() {
             commands::get_inbox_counts,
             commands::get_preferences,
             commands::set_mark_read_on_server,
+            commands::set_show_minibar,
+            commands_meetings::get_live_state,
+            tray::show_main_window,
+            tray::open_new_recording,
+            tray::hide_minibar,
+            tray::quit_app,
             commands::send_reply,
             commands::send_forward,
             commands::send_new_email,

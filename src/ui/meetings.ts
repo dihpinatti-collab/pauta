@@ -1,6 +1,7 @@
 import {
   meetingsApi as mapi,
   type CreateMeetingInput,
+  type LiveSnapshot,
   type LiveUpdate,
   type MeetingDetail,
   type MeetingMode,
@@ -779,7 +780,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
    * com Cancelar. Só ao fim da contagem a reunião é criada e o áudio começa a ser enviado.
    * Título, cliente e participantes chegam depois, como sugestões (ver renderSuggestions).
    */
-  async function openNewMeeting() {
+  async function openNewMeeting(preset?: MeetingMode) {
     if (liveId) {
       hooks.toast("Já há uma gravação em andamento. Encerre-a na gaveta Reunião (Ctrl+J) antes de começar outra.");
       setDrawer(true);
@@ -802,7 +803,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
           ? "Chave da OpenAI não cadastrada: a reunião só grava e a transcrição fica para depois. Informe em Reuniões › OpenAI e custos."
           : "";
     const d = recDialog();
-    let mode: MeetingMode = "remota";
+    let mode: MeetingMode = preset ?? "remota";
     let timer: number | null = null;
     const stop = () => {
       if (timer !== null) window.clearInterval(timer);
@@ -1350,15 +1351,23 @@ export function setupMeetings(hooks: MeetingsHooks) {
   }, 1000);
 
   void mapi.onLive(onLive);
-  void mapi.getLiveStatus().then((s) => {
-    if (s.meeting_id) {
-      liveId = s.meeting_id;
-      livePaused = s.paused;
-      resetLiveClock(s.paused);
-      tabAgent.querySelector(".live")?.removeAttribute("hidden");
-      renderLiveNav();
-    }
-  });
+
+  // Estado ao vivo do backend: pausa e encerramento feitos na bandeja, no flyout ou na
+  // barra mínima aparecem aqui também. O fim continua tratado pelo "ended" de onLive.
+  const syncLive = (s: LiveSnapshot) => {
+    if (!s.meeting_id) return;
+    liveId = s.meeting_id;
+    livePaused = s.paused;
+    liveStopping = s.stopping;
+    liveStart = s.started_at;
+    pausedMs = s.paused_ms;
+    pausedAt = s.paused || s.stopping ? Date.now() : 0;
+    tabAgent.querySelector(".live")?.removeAttribute("hidden");
+    rerenderLive();
+    renderLiveNav();
+  };
+  void mapi.onLiveState(syncLive);
+  void mapi.getLiveState().then(syncLive);
   void loadQuota();
   void loadEngine();
   void updateCounts();
@@ -1419,7 +1428,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     move,
     deleteSelected: () => void deleteSelected(),
     hasSelection: () => Boolean(detail),
-    openNewMeeting: () => void openNewMeeting(),
+    openNewMeeting: (mode?: MeetingMode) => void openNewMeeting(mode),
     toggleDrawer: () => setDrawer(!drawer.classList.contains("open")),
     closeDrawer: () => setDrawer(false),
     isDrawerOpen: () => drawer.classList.contains("open"),

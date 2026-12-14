@@ -176,6 +176,37 @@ export interface LiveStatus {
   paused: boolean;
 }
 
+/** Retrato do estado ao vivo, emitido pelo backend em `pauta://live-state`. */
+export interface LiveSnapshot {
+  meeting_id: string | null;
+  paused: boolean;
+  /** Encerramento pedido: o Pauta está salvando e transcrevendo o fim. */
+  stopping: boolean;
+  client: string;
+  /** Início da gravação em ms desde 1970. */
+  started_at: number;
+  /** Tempo pausado até o retrato, contando a pausa em curso. */
+  paused_ms: number;
+}
+
+/** Tempo gravado (sem as pausas) de um retrato recebido em `receivedAt` (ms). */
+export function liveElapsed(s: LiveSnapshot, receivedAt: number, now = Date.now()): number {
+  const end = s.paused || s.stopping ? receivedAt : now;
+  return Math.max(0, end - s.started_at - s.paused_ms);
+}
+
+export function formatClock(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}` : `${p(Math.floor(s / 60))}:${p(s % 60)}`;
+}
+
+/** Texto de "Copiar com citação", igual ao da gaveta do Agente. */
+export function citationText(q: MeetingQuestion): string {
+  const refs = q.sources.map((s) => `${s.title}, ${s.locator} (${s.source_url})`).join("; ");
+  return `${q.answer ?? ""}\n\nFonte: ${refs}`;
+}
+
 export type LiveUpdate =
   | { kind: "partial"; origin: TurnOrigin; text: string }
   | { kind: "turn"; turn: MeetingTurn }
@@ -223,6 +254,16 @@ export interface MeetingsApi {
   downloadLocalModel(): Promise<TranscriptionInfo>;
   onModelDownload(handler: (p: { done: number; total: number }) => void): Promise<UnlistenFn>;
   onLive(handler: (u: LiveUpdate) => void): Promise<UnlistenFn>;
+  getLiveState(): Promise<LiveSnapshot>;
+  onLiveState(handler: (s: LiveSnapshot) => void): Promise<UnlistenFn>;
+  /** Bandeja e atalhos: abrir a janela principal, nova gravação (só abre o diálogo), sair. */
+  showMainWindow(): Promise<void>;
+  openNewRecording(mode: MeetingMode | null): Promise<void>;
+  hideMinibar(): Promise<void>;
+  quitApp(): Promise<void>;
+  onOpenNewMeeting(handler: (mode: MeetingMode | null) => void): Promise<UnlistenFn>;
+  onConfirmQuit(handler: () => void): Promise<UnlistenFn>;
+  onConfirmStop(handler: () => void): Promise<UnlistenFn>;
   listNorms(): Promise<NormSummary[]>;
   getNorm(normId: string): Promise<NormDetail>;
   saveNorm(input: unknown): Promise<NormDetail>;
@@ -266,6 +307,15 @@ const realApi: MeetingsApi = {
   downloadLocalModel: () => invoke("download_local_model"),
   onModelDownload: (handler) => listen<{ done: number; total: number }>("pauta://model-download", (e) => handler(e.payload)),
   onLive: (handler) => listen<LiveUpdate>("pauta://meeting-live", (e) => handler(e.payload)),
+  getLiveState: () => invoke("get_live_state"),
+  onLiveState: (handler) => listen<LiveSnapshot>("pauta://live-state", (e) => handler(e.payload)),
+  showMainWindow: () => invoke("show_main_window"),
+  openNewRecording: (mode) => invoke("open_new_recording", { mode }),
+  hideMinibar: () => invoke("hide_minibar"),
+  quitApp: () => invoke("quit_app"),
+  onOpenNewMeeting: (handler) => listen<MeetingMode | null>("pauta://open-new-meeting", (e) => handler(e.payload)),
+  onConfirmQuit: (handler) => listen("pauta://confirm-quit", () => handler()),
+  onConfirmStop: (handler) => listen("pauta://confirm-stop", () => handler()),
   listNorms: () => invoke("list_norms"),
   getNorm: (normId) => invoke("get_norm", { normId }),
   saveNorm: (input) => invoke("save_norm", { input }),
@@ -357,6 +407,13 @@ function createMock(): MeetingsApi {
   const fail = (msg: string) => Promise.reject(msg);
   // Gravação simulada: uma conversa roteirizada para ver o fluxo sem microfone nem OpenAI.
   let liveHandler: ((u: LiveUpdate) => void) | null = null;
+  let stateHandler: ((s: LiveSnapshot) => void) | null = null;
+  let mockState: LiveSnapshot = { meeting_id: null, paused: false, stopping: false, client: "", started_at: 0, paused_ms: 0 };
+  let mockPausedAt = 0;
+  const emitState = () => {
+    const now = Date.now();
+    stateHandler?.({ ...mockState, paused_ms: mockState.paused_ms + (mockPausedAt ? now - mockPausedAt : 0) });
+  };
   let tSettings: TranscriptionSettings = { engine: "local", local_model: "small", live_only_others: false };
   let tDownloaded = false;
   let dlHandler: ((p: { done: number; total: number }) => void) | null = null;
@@ -472,15 +529,40 @@ function createMock(): MeetingsApi {
           liveHandler?.(ev);
         }, ms),
       );
+      mockState = { meeting_id: id, paused: false, stopping: false, client: find(id).summary.client_name, started_at: Date.now(), paused_ms: 0 };
+      mockPausedAt = 0;
+      emitState();
       return { meeting_id: id, paused: false };
     },
-    pauseLive: async (paused) => ({ meeting_id: liveId, paused }),
+    pauseLive: async (paused) => {
+      const now = Date.now();
+      if (paused && !mockPausedAt) mockPausedAt = now;
+      if (!paused && mockPausedAt) (mockState.paused_ms += now - mockPausedAt), (mockPausedAt = 0);
+      mockState.paused = paused;
+      emitState();
+      return { meeting_id: liveId, paused };
+    },
     stopLive: async () => {
       liveTimers.forEach((t) => window.clearTimeout(t));
       if (liveId) find(liveId).summary.ended_at = new Date().toISOString();
       liveId = null;
       liveHandler?.({ kind: "ended" });
+      mockState = { meeting_id: null, paused: false, stopping: false, client: "", started_at: 0, paused_ms: 0 };
+      mockPausedAt = 0;
+      emitState();
     },
+    getLiveState: async () => ({ ...mockState, paused_ms: mockState.paused_ms + (mockPausedAt ? Date.now() - mockPausedAt : 0) }),
+    onLiveState: async (h) => {
+      stateHandler = h;
+      return () => (stateHandler = null);
+    },
+    showMainWindow: async () => {},
+    openNewRecording: async () => {},
+    hideMinibar: async () => {},
+    quitApp: async () => {},
+    onOpenNewMeeting: async () => () => {},
+    onConfirmQuit: async () => () => {},
+    onConfirmStop: async () => () => {},
     getRecordingInfo: async (id) => (id === "m2" ? { has_recording: true, seconds: 1840 } : { has_recording: false, seconds: 0 }),
     transcribeRecording: async () => {
       throw "Modo de demonstração: a transcrição da gravação só roda no app instalado.";

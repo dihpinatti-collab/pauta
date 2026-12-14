@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Pauta · gravação</title>
+  <link rel="stylesheet" href="/src/styles/tokens.css" />
+  <link rel="stylesheet" href="/src/styles/shell.css" />
+</head>
+<body class="minibar">
+<div class="bar" data-tauri-drag-region>
+  <span class="dot" id="dot" aria-hidden="true" data-tauri-drag-region></span>
+  <b id="label" data-tauri-drag-region>Gravando</b>
+  <span class="num" id="clock" data-tauri-drag-region></span>
+  <button class="btn" type="button" id="pause">Pausar</button>
+  <button class="btn danger" type="button" id="stop">Encerrar</button>
+  <button class="btn link" type="button" id="count" aria-expanded="false">0 perguntas</button>
+  <button class="btn icon" type="button" id="hide" title="Esconder a barra nesta reunião" aria-label="Esconder a barra nesta reunião">×</button>
+</div>
+<div class="panel" id="panel" hidden>
+  <div class="question" id="question"></div>
+  <div class="confirm inline" id="confirm" role="alertdialog" aria-labelledby="confirmTitle" hidden>
+    <b id="confirmTitle">Encerrar a reunião?</b>
+    <p>A gravação para agora.</p>
+    <div class="row">
+      <button class="btn" type="button" id="confirmNo">Continuar gravando</button>
+      <button class="btn danger" type="button" id="confirmYes">Encerrar</button>
+    </div>
+  </div>
+</div>
+<script type="module" src="/src/minibar.ts"></script>
+</body>
+</html>
