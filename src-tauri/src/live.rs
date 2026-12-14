@@ -35,6 +35,9 @@ pub enum LiveUpdate {
     Partial { origin: TurnOrigin, text: String },
     Turn { turn: MeetingTurn },
     Question { question: MeetingQuestion },
+    /// Pergunta do cliente com base na norma: a resposta está sendo buscada. A pergunta
+    /// pronta chega depois em `Question`, com o mesmo `at_iso`.
+    Searching { excerpt: String, at_iso: String },
     Cost { month_spent_usd: f64, month_limit_usd: f64, warn: bool },
     Error { message: String },
     /// Nenhuma voz captada desde o início: microfone ou saída de áudio errados.
@@ -377,7 +380,13 @@ where
                             (db.clone(), recent.clone(), answerer.clone(), on_update.clone(), meeting_id.clone());
                         tokio::spawn(async move {
                             let mut guard = recent.lock().await;
-                            let outcome = handle_final_turn(&db, &mut guard, &mid, origin, &text, &at, |input| answerer(input)).await;
+                            let searching = (on_update.clone(), text.clone(), at.clone());
+                            let outcome = handle_final_turn(&db, &mut guard, &mid, origin, &text, &at, |input| {
+                                let (notify, excerpt, at_iso) = searching;
+                                notify(LiveUpdate::Searching { excerpt, at_iso });
+                                answerer(input)
+                            })
+                            .await;
                             drop(guard);
                             match outcome {
                                 Ok(TurnOutcome::Question { question_id, .. }) => {
@@ -1217,8 +1226,13 @@ mod tests {
         assert!((s.spent_usd - 3.0 / 60.0 * 0.017).abs() < 1e-9, "áudio cobrado: {}", s.spent_usd);
         assert!((d.summary.cost_usd - expected).abs() < 1e-9, "custo da reunião: {}", d.summary.cost_usd);
         let ups = updates.lock().unwrap();
-        assert!(ups.iter().any(|u| matches!(u, LiveUpdate::Question { .. })));
-        assert!(matches!(ups.iter().rev().find(|u| !matches!(u, LiveUpdate::Question { .. })), Some(LiveUpdate::Ended)));
+        let searching = ups.iter().position(|u| matches!(u, LiveUpdate::Searching { .. })).expect("avisa que está buscando");
+        let question = ups.iter().position(|u| matches!(u, LiveUpdate::Question { .. })).expect("a pergunta chega");
+        assert!(searching < question, "o aviso de busca vem antes da pergunta pronta");
+        assert!(matches!(
+            ups.iter().rev().find(|u| !matches!(u, LiveUpdate::Question { .. } | LiveUpdate::Searching { .. })),
+            Some(LiveUpdate::Ended)
+        ));
     }
 
     #[tokio::test]

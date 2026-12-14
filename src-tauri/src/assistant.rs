@@ -195,6 +195,210 @@ pub fn record_audio_cost(db: &Database, meeting_id: &str, seconds: f64) -> Pauta
     Ok(cost)
 }
 
+// ---------- Aprofundar a resposta (✦ no painel) ----------
+
+/// Trechos buscados para o aprofundamento: um pouco mais que a resposta curta.
+pub const DEEPEN_SOURCES: usize = 6;
+
+pub const DEEPEN_INSTRUCTIONS: &str = "Você apoia um consultor tributário durante uma reunião com cliente. \
+Aprofunde a resposta sugerida usando só os trechos numerados. Escreva em português do Brasil, sem markdown, exatamente neste formato:\n\
+POR QUÊ:\n\
+De 1 a 3 frases curtas: a causa, a regra que leva a ela e a consequência para o cliente.\n\
+QUEM FAZ O QUÊ:\n\
+- Agente: ação, com prazo só se o trecho trouxer\n\
+(de 1 a 4 linhas; agentes como o cliente, o fornecedor, o fisco, o escritório)\n\
+SEM BASE:\n\
+- ponto relevante que os trechos não cobrem\n\
+(de 0 a 2 linhas; omita a seção se não houver)\n\
+Em POR QUÊ e QUEM FAZ O QUÊ, cite cada frase ou linha com o número do trecho entre colchetes, por exemplo [1]. \
+Não invente artigos, prazos, alíquotas nem números que não estejam nos trechos.";
+
+/// Uma linha de "Quem faz o quê".
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct DeepAction {
+    pub agent: String,
+    pub action: String,
+}
+
+/// Aprofundamento de uma resposta: só o que passou na conferência das citações.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Deepening {
+    pub why: Vec<String>,
+    pub who: Vec<DeepAction>,
+    /// Pontos que a base não cobre (sem citação, por definição).
+    pub gaps: Vec<String>,
+    pub sources: Vec<QuestionSource>,
+    pub cost_usd: f64,
+}
+
+pub fn build_deepen_input(question: &str, answer: &str, hits: &[NormSearchHit]) -> String {
+    let mut s = format!("Pergunta do cliente: {question}\nResposta sugerida: {answer}\n\nTrechos da base legal:\n");
+    for (i, h) in hits.iter().enumerate() {
+        s.push_str(&format!("[{}] {} — {}\n{}\n\n", i + 1, h.title, h.locator, h.text));
+    }
+    s
+}
+
+fn strip_citations(s: &str) -> String {
+    let re = Regex::new(r"\s*\[\d{1,2}\]").expect("regex fixa");
+    re.replace_all(s, "").trim().to_string()
+}
+
+/// Frases de um parágrafo, cada uma com o ponto final e as citações que vierem logo depois.
+fn sentences(par: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for ch in par.chars() {
+        cur.push(ch);
+        if matches!(ch, '.' | '!' | '?') {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur);
+    }
+    // "texto. [1]" deixa a citação sozinha no começo da frase seguinte: devolve-a à anterior.
+    let mut merged: Vec<String> = Vec::new();
+    for s in out {
+        let t = s.trim_start();
+        if t.starts_with('[') && !merged.is_empty() {
+            let cites: String = t.chars().take_while(|c| *c == '[' || *c == ']' || c.is_ascii_digit() || *c == ' ').collect();
+            merged.last_mut().unwrap().push_str(&format!(" {}", cites.trim()));
+            let rest = t[cites.len()..].trim();
+            if !rest.is_empty() {
+                merged.push(rest.to_string());
+            }
+        } else if !t.is_empty() {
+            merged.push(t.to_string());
+        }
+    }
+    merged
+}
+
+/// Índices citados num trecho, se todos existem e cada um confere com o texto citado.
+fn checked_cites(text: &str, question: &str, hits: &[NormSearchHit]) -> Option<Vec<usize>> {
+    let idx = cited_indexes(text);
+    if idx.is_empty() || idx.iter().any(|n| *n > hits.len()) {
+        return None;
+    }
+    let ok = idx.iter().all(|n| {
+        let h = &hits[n - 1];
+        h.is_valid_official && verify_cited_chunk(text, question, &h.text)
+    });
+    ok.then_some(idx)
+}
+
+/// Lê a resposta da IA. Frase ou linha sem citação conferida é descartada; nada sobra = `None`.
+pub fn parse_deepening(reply: &str, question: &str, hits: &[NormSearchHit]) -> Option<Deepening> {
+    #[derive(PartialEq)]
+    enum Sec {
+        None,
+        Why,
+        Who,
+        Gap,
+    }
+    let mut sec = Sec::None;
+    let (mut why_text, mut who_lines, mut gap_lines) = (String::new(), Vec::new(), Vec::new());
+    for line in reply.lines() {
+        let t = line.trim();
+        let up = t.to_uppercase();
+        if up.starts_with("POR QUÊ") || up.starts_with("POR QUE") {
+            sec = Sec::Why;
+            continue;
+        }
+        if up.starts_with("QUEM FAZ") {
+            sec = Sec::Who;
+            continue;
+        }
+        if up.starts_with("SEM BASE") {
+            sec = Sec::Gap;
+            continue;
+        }
+        if t.is_empty() {
+            continue;
+        }
+        match sec {
+            Sec::Why => {
+                why_text.push(' ');
+                why_text.push_str(t);
+            }
+            Sec::Who => who_lines.push(t.trim_start_matches(['-', '•', '*', ' ']).to_string()),
+            Sec::Gap => gap_lines.push(t.trim_start_matches(['-', '•', '*', ' ']).to_string()),
+            Sec::None => {}
+        }
+    }
+
+    let mut used: Vec<usize> = Vec::new();
+    let mut keep = |text: &str| -> bool {
+        match checked_cites(text, question, hits) {
+            Some(idx) => {
+                for n in idx {
+                    if !used.contains(&n) {
+                        used.push(n);
+                    }
+                }
+                true
+            }
+            None => false,
+        }
+    };
+    let why: Vec<String> = sentences(&why_text).into_iter().filter(|s| keep(s)).map(|s| strip_citations(&s)).collect();
+    let who: Vec<DeepAction> = who_lines
+        .iter()
+        .filter(|l| keep(l))
+        .filter_map(|l| {
+            let clean = strip_citations(l);
+            let (agent, action) = clean.split_once(':')?;
+            let (agent, action) = (agent.trim(), action.trim());
+            (!agent.is_empty() && !action.is_empty()).then(|| DeepAction { agent: agent.to_string(), action: action.to_string() })
+        })
+        .collect();
+    if why.is_empty() && who.is_empty() {
+        return None;
+    }
+    let gaps = gap_lines.iter().map(|g| strip_citations(g)).filter(|g| !g.is_empty() && !g.starts_with('(')).take(2).collect();
+    let sources = used.iter().map(|n| source_from_hit(&hits[n - 1])).collect();
+    Some(Deepening { why, who, gaps, sources, cost_usd: 0.0 })
+}
+
+/// Aprofunda a resposta de uma pergunta já respondida. `ask` é a chamada paga (teto e
+/// custo por conta de quem a fornece); só é chamada com base válida.
+pub async fn deepen_question<F, Fut>(db: &Database, meeting_id: &str, question_id: &str, ask: F) -> PautaResult<Deepening>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = PautaResult<(String, f64)>>,
+{
+    use crate::error::PautaError;
+    let detail = db.get_meeting_detail(meeting_id)?;
+    let q = detail
+        .questions
+        .into_iter()
+        .find(|q| q.id == question_id)
+        .ok_or_else(|| PautaError::NotFound(format!("pergunta {question_id}")))?;
+    let answer = q.answer.ok_or_else(|| PautaError::Config("Esta pergunta ainda não tem resposta com fonte para aprofundar.".into()))?;
+    let hits = db.search_norms(&format!("{} {}", q.excerpt, strip_citations(&answer)), None, None, DEEPEN_SOURCES, true)?;
+    if hits.is_empty() {
+        return Err(PautaError::Config("A base de normas não tem trechos válidos para aprofundar esta resposta.".into()));
+    }
+    let (reply, cost) = ask(build_deepen_input(&q.excerpt, &answer, &hits)).await?;
+    if cost > 0.0 {
+        db.add_meeting_cost(meeting_id, cost)?;
+    }
+    let mut d = parse_deepening(&reply, &q.excerpt, &hits)
+        .ok_or_else(|| PautaError::Config("Os trechos da base não bastam para aprofundar esta resposta com fonte.".into()))?;
+    d.cost_usd = cost;
+    Ok(d)
+}
+
+/// Adaptador de produção do aprofundamento: Responses API protegida pelo teto mensal.
+pub async fn openai_deepen(db: &Database, client: &crate::openai::OpenAiClient, input: String) -> PautaResult<(String, f64)> {
+    crate::openai::guarded(db, || async {
+        let a = client.respond(DEEPEN_INSTRUCTIONS, &input, 700).await?;
+        Ok::<_, crate::error::PautaError>((a.text, a.usage))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +440,59 @@ mod tests {
             consent_confirmed: true,
             consent_notice_text: LGPD_NOTICE_TEXT.into(),
         }
+    }
+
+    fn deep_hit(text: &str) -> NormSearchHit {
+        NormSearchHit {
+            norm_id: "n".into(), chunk_id: "c".into(), title: "LC 214/2025".into(), subject: "s".into(),
+            source: "https://www.planalto.gov.br/x".into(), state: NormState::Conferida,
+            published: "".into(), effective: "".into(), reviewed: "".into(), locator: "art. 381".into(),
+            text: text.into(), score: 1.0, is_valid_official: true,
+        }
+    }
+
+    #[test]
+    fn deepening_keeps_only_cited_and_checked_lines() {
+        let hits = [deep_hit("O contribuinte pode apurar crédito relativo ao estoque de abertura, observado o inventário.")];
+        let reply = "POR QUÊ:\nO crédito do estoque de abertura depende do inventário [1]. Isso vale sempre.\n\
+QUEM FAZ O QUÊ:\n- Cliente: levantar o inventário do estoque de abertura [1]\n- Fisco: fiscalizar tudo\n- Fornecedor: emitir nota [7]\n\
+SEM BASE:\n- Prazo do inventário.";
+        let d = parse_deepening(reply, "Tem crédito do estoque de abertura?", &hits).unwrap();
+        assert_eq!(d.why, vec!["O crédito do estoque de abertura depende do inventário."]);
+        assert_eq!(d.who, vec![DeepAction { agent: "Cliente".into(), action: "levantar o inventário do estoque de abertura".into() }]);
+        assert_eq!(d.gaps, vec!["Prazo do inventário."]);
+        assert_eq!(d.sources.len(), 1);
+    }
+
+    #[test]
+    fn deepening_without_any_checked_citation_is_refused() {
+        let hits = [deep_hit("O Imposto Seletivo incide sobre bens prejudiciais à saúde.")];
+        let reply = "POR QUÊ:\nO crédito de obra é amplo [1].\nQUEM FAZ O QUÊ:\n- Cliente: guardar notas";
+        assert!(parse_deepening(reply, "Tem crédito de obra?", &hits).is_none());
+    }
+
+    #[tokio::test]
+    async fn deepen_needs_an_answered_question_and_bills_the_meeting() {
+        let (db, mid) = db_with_valid_norm();
+        let mut recent = RecentQuestions::default();
+        let ok = |_: String| async { Ok(("Sim, crédito do estoque de abertura com inventário [1].".to_string(), 0.01)) };
+        let TurnOutcome::Question { question_id, .. } =
+            handle_final_turn(&db, &mut recent, &mid, TurnOrigin::Outros, "Tem crédito do estoque de abertura?", "t", ok).await.unwrap()
+        else {
+            panic!("devia virar pergunta")
+        };
+        let before = db.get_meeting_detail(&mid).unwrap().summary.cost_usd;
+        let ask = |input: String| async move {
+            assert!(input.contains("Resposta sugerida"));
+            Ok(("POR QUÊ:\nO estoque de abertura gera crédito com inventário [1].\nQUEM FAZ O QUÊ:\n- Empresa: fazer o inventário do estoque [1]".to_string(), 0.02))
+        };
+        let d = deepen_question(&db, &mid, &question_id, ask).await.unwrap();
+        assert_eq!(d.who.len(), 1);
+        assert!(db.get_meeting_detail(&mid).unwrap().summary.cost_usd > before);
+
+        let pending = db.append_meeting_question(&mid, "E o prazo?", "t", QuestionState::Pendente, None, &[]).unwrap();
+        let never = |_: String| async { panic!("sem resposta não pode chamar a API") };
+        assert!(deepen_question(&db, &mid, &pending.id, never).await.is_err());
     }
 
     #[test]

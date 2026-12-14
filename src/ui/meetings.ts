@@ -47,7 +47,6 @@ interface NewDraft {
   client: string;
   title: string;
   mode: MeetingMode;
-  consent: boolean;
   notice: string;
   detected: Platform | null;
   hasKey: boolean;
@@ -407,9 +406,9 @@ export function setupMeetings(hooks: MeetingsHooks) {
           <button type="button" data-where="presencial" aria-pressed="${d.mode === "presencial"}">Na sala</button>
           <button type="button" data-where="remota" aria-pressed="${d.mode === "remota"}">Chamada neste PC</button></div>
           <span class="muted">${d.mode === "presencial" ? "Só o microfone grava." : d.detected ? `${PNAME[d.detected]} detectado.` : "Microfone e som do computador em canais separados."}</span></div>
-        <label class="check"><input type="checkbox" id="newConsent"${d.consent ? " checked" : ""} /><span>Avisei os participantes que a reunião será gravada<small>Exigido pela LGPD. ${esc(d.notice)}</small></span></label>
+        <p class="notice-line">Avise os participantes que a reunião será gravada (LGPD). ${esc(d.notice)}</p>
         ${warn ? `<p class="warn-line">${esc(warn)}</p>` : ""}
-        <div><button class="btn primary" type="button" id="startRec"${d.consent && !d.busy ? "" : " disabled"}>${icon("i-mic")}Gravar</button></div>
+        <div><button class="btn primary" type="button" id="startRec"${d.busy ? " disabled" : ""}>${icon("i-mic")}Gravar</button></div>
       </div></div>`;
     }
     const m = current.summary;
@@ -688,11 +687,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
         renderMeeting();
       };
     });
-    const consent = $<HTMLInputElement>("#newConsent", viewEl);
-    consent.onchange = () => {
-      d.consent = consent.checked;
-      $<HTMLButtonElement>("#startRec", viewEl).disabled = !d.consent || d.busy;
-    };
     $("#startRec", viewEl).onclick = () => void startFromDraft();
   }
 
@@ -938,7 +932,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     }
     current = null;
     draft = {
-      client: "", title: "", mode: preset ?? (detected ? "remota" : "presencial"), consent: false,
+      client: "", title: "", mode: preset ?? (detected ? "remota" : "presencial"),
       notice, detected, hasKey: Boolean(status?.has_key), busy: false,
     };
     screen = "meeting";
@@ -950,7 +944,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
 
   async function startFromDraft() {
     const d = draft;
-    if (!d || !d.consent || d.busy) return;
+    if (!d || d.busy) return;
     d.busy = true;
     $<HTMLButtonElement>("#startRec", viewEl).disabled = true;
     const input: CreateMeetingInput = {
@@ -961,6 +955,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
       scope: "",
       client_key: null,
       participants: [],
+      // O aviso fica à vista, acima do botão: clicar em Gravar é a confirmação de que os
+      // participantes foram avisados (decisão do usuário: só o texto, sem caixa de marcar).
       consent_confirmed: true,
       consent_notice_text: d.notice,
     };
@@ -1530,8 +1526,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
 
   void mapi.onLive(onLive);
 
-  // Estado ao vivo do backend: pausa e encerramento feitos na bandeja, no flyout ou na
-  // barra mínima aparecem aqui também. O fim continua tratado pelo "ended" de onLive.
+  // Estado ao vivo do backend: pausa e encerramento feitos na bandeja ou no painel
+  // aparecem aqui também. O fim continua tratado pelo "ended" de onLive.
   const syncLive = (s: LiveSnapshot) => {
     if (!s.meeting_id) return;
     liveId = s.meeting_id;
@@ -1599,6 +1595,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
     move,
     deleteCurrent: () => void deleteCurrent(),
     openNewMeeting: (m?: MeetingMode) => void openNewMeeting(m),
+    /** "Revisar" no painel da bandeja: abre a reunião que acabou de ser gravada. */
+    openMeeting: (id: string) => void openMeeting(id),
     openQueue,
     openNorms: () => void openNorms(),
     openTraining: () => void openTraining(),

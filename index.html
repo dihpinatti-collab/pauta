@@ -419,9 +419,22 @@
     <label class="pref-check">
       <input type="checkbox" id="prefShowMinibar" />
       <span>
-        <b>Mostrar barra flutuante durante a gravação</b>
-        <small>Ligada por padrão. Uma barra pequena no topo da tela com o relógio, Pausar e Encerrar.</small>
+        <b>Abrir o painel ao começar a gravar</b>
+        <small>Ligado por padrão. O painel fica no canto da tela, acima da bandeja, com Pausar, Encerrar, as perguntas do cliente e a conversa.</small>
       </span>
+    </label>
+    <label class="pref-row">
+      <span>
+        <b>Cartões de pergunta somem após</b>
+        <small>O alfinete fixa um cartão. Os que somem continuam na revisão da reunião.</small>
+      </span>
+      <select id="prefCardTtl">
+        <option value="20">20 s</option>
+        <option value="60">1 min</option>
+        <option value="120">2 min</option>
+        <option value="300">5 min</option>
+        <option value="0">Nunca</option>
+      </select>
     </label>
   </div>
   <div class="dfoot">

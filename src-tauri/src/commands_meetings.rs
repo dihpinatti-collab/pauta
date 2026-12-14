@@ -27,7 +27,7 @@ use crate::transcription::models::{self, ModelStatus};
 use crate::transcription::{self, EngineInfo, EngineKind, OpenAiRealtimeEngine, TranscriptionEngine, TranscriptionSettings};
 
 pub const LIVE_EVENT: &str = "pauta://meeting-live";
-/// Retrato do estado ao vivo, para a janela principal, o flyout, a barra e a bandeja.
+/// Retrato do estado ao vivo, para a janela principal, o painel e a bandeja.
 pub const LIVE_STATE_EVENT: &str = "pauta://live-state";
 
 /// Reunião ao vivo em andamento (no máximo uma por vez).
@@ -112,6 +112,24 @@ pub fn get_live_state(live: State<'_, LiveState>) -> LiveSnapshot {
 }
 
 // ---------- Reuniões ----------
+
+/// ✦ no painel: aprofunda a resposta de uma pergunta (por quê, quem faz o quê, fontes).
+/// Só sob demanda; a chamada é paga, entra no teto e no custo da reunião.
+#[tauri::command]
+pub async fn deepen_question(
+    state: State<'_, AppState>,
+    meeting_id: String,
+    question_id: String,
+) -> PautaResult<crate::assistant::Deepening> {
+    let key = openai::load_api_key().map_err(|_| PautaError::Config("Sem chave da OpenAI para aprofundar a resposta.".into()))?;
+    let client = OpenAiClient::new(key, state.db.get_openai_settings()?)?;
+    let db = Arc::clone(&state.db);
+    crate::assistant::deepen_question(&db, &meeting_id, &question_id, |input| {
+        let db = Arc::clone(&db);
+        async move { crate::assistant::openai_deepen(&db, &client, input).await }
+    })
+    .await
+}
 
 /// Aviso de gravação conforme o motor ao vivo: com chave da OpenAI, a reunião normal é
 /// transcrita por ela (o áudio sai do PC); sem chave, só grava e a transcrição é local.

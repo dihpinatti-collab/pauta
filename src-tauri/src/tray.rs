@@ -1,9 +1,10 @@
-//! Ícone na bandeja do Windows, o flyout do clique esquerdo, a barra mínima durante a
-//! gravação e os atalhos globais. Tudo aqui só lê e muda o estado ao vivo pelo
-//! `LiveState`; a gravação em si continua em `commands_meetings`.
+//! Ícone na bandeja do Windows, o painel do clique esquerdo e os atalhos globais.
 //!
-//! Nova gravação nunca começa por aqui: a bandeja e o flyout só abrem a janela principal
-//! no diálogo de nova reunião, onde o aviso de consentimento (LGPD) é obrigatório.
+//! O painel junta o que eram o flyout e a barra mínima: gravar (com o aviso LGPD à vista),
+//! Pausar/Retomar, Encerrar, os cartões de pergunta e a conversa ao vivo. Fica ancorado
+//! acima da bandeja, por cima das outras janelas, e fora da captura de tela (quem vê a
+//! tela compartilhada não vê o painel). Tudo aqui só lê e muda o estado ao vivo pelo
+//! `LiveState`; a gravação em si continua em `commands_meetings`.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -11,11 +12,9 @@ use std::time::{Duration, Instant};
 
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tauri::LogicalSize;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use tauri_plugin_positioner::{Position, WindowExt};
 
 use crate::commands::AppState;
 use crate::commands_meetings::{emit_live_state, LiveState};
@@ -27,17 +26,18 @@ use crate::live_state::{badge_rgba, LiveSnapshot, TrayMode};
 pub const OPEN_NEW_EVENT: &str = "pauta://open-new-meeting";
 /// A janela principal pede confirmação para sair com gravação em andamento.
 pub const CONFIRM_QUIT_EVENT: &str = "pauta://confirm-quit";
-/// O flyout abre já com a confirmação de encerrar (pedido pelo menu da bandeja).
+/// O painel abre já com a confirmação de encerrar (pedido pelo menu da bandeja).
 pub const CONFIRM_STOP_EVENT: &str = "pauta://confirm-stop";
+/// A janela principal abre uma reunião; carga: o id.
+pub const OPEN_MEETING_EVENT: &str = "pauta://open-meeting";
 /// A janela principal abre a gaveta da Reunião, onde a fila aparece.
 pub const OPEN_DRAWER_EVENT: &str = "pauta://open-drawer";
 
 const TRAY_ID: &str = "pauta";
-const FLYOUT: &str = "flyout";
-const MINIBAR: &str = "minibar";
-const FLYOUT_W: f64 = 300.0;
-const FLYOUT_IDLE_H: f64 = 116.0;
-const FLYOUT_LIVE_H: f64 = 172.0;
+const PANEL: &str = "painel";
+const PANEL_W: f64 = 340.0;
+/// Margem entre o painel e as bordas da área de trabalho (acima da barra de tarefas).
+const PANEL_MARGIN: f64 = 12.0;
 
 /// Itens do menu que mudam com o estado e o que a bandeja precisa lembrar.
 #[derive(Default)]
@@ -52,10 +52,12 @@ pub struct ShellState {
     jobs: Mutex<BTreeMap<String, Job>>,
     /// Ícone original em RGBA, base das variações com ponto.
     base_icon: Mutex<Option<(Vec<u8>, u32, u32)>>,
-    /// Reunião em que o diretor escondeu a barra mínima.
-    minibar_hidden_for: Mutex<Option<String>>,
-    /// O flyout some ao perder o foco; um clique no ícone logo depois não deve reabri-lo.
-    flyout_hidden_at: Mutex<Option<Instant>>,
+    /// Reunião para a qual o painel já abriu sozinho (abre uma vez por gravação).
+    panel_opened_for: Mutex<Option<String>>,
+    /// Sem gravação, o painel some ao perder o foco; um clique no ícone logo depois não deve reabri-lo.
+    panel_hidden_at: Mutex<Option<Instant>>,
+    /// Quando o painel foi mostrado pela última vez (a perda de foco logo em seguida não o fecha).
+    panel_shown_at: Mutex<Option<Instant>>,
 }
 
 pub fn show_main(app: &AppHandle) {
@@ -114,12 +116,13 @@ fn quit(app: &AppHandle) {
 
 fn on_menu(app: &AppHandle, ev: MenuEvent) {
     match ev.id().as_ref() {
-        "nova" => open_new(app, None),
+        // O painel grava direto, com o aviso LGPD à vista.
+        "nova" => show_panel(app, true),
         "pausar" => toggle_pause(app),
         "encerrar" => {
-            // A confirmação acontece no flyout, ancorado na bandeja.
-            show_flyout(app);
-            let _ = app.emit_to(FLYOUT, CONFIRM_STOP_EVENT, ());
+            // A confirmação acontece no painel, ancorado na bandeja.
+            show_panel(app, true);
+            let _ = app.emit_to(PANEL, CONFIRM_STOP_EVENT, ());
         }
         "abrir" => show_main(app),
         "fila" => {
@@ -131,25 +134,56 @@ fn on_menu(app: &AppHandle, ev: MenuEvent) {
     }
 }
 
-fn show_flyout(app: &AppHandle) {
-    let Some(w) = app.get_webview_window(FLYOUT) else { return };
-    let _ = w.move_window(Position::TrayCenter);
-    let _ = w.show();
-    let _ = w.set_focus();
+/// Encaixa o painel no canto da área de trabalho do monitor principal, acima da bandeja,
+/// com a altura da área útil.
+fn place_panel(w: &tauri::WebviewWindow) {
+    let Ok(Some(m)) = w.primary_monitor() else { return };
+    let scale = m.scale_factor();
+    let area = m.work_area();
+    let (ax, ay) = (area.position.x as f64 / scale, area.position.y as f64 / scale);
+    let (aw, ah) = (area.size.width as f64 / scale, area.size.height as f64 / scale);
+    let h = (ah - 2.0 * PANEL_MARGIN).clamp(320.0, 900.0);
+    let _ = w.set_size(tauri::LogicalSize::new(PANEL_W, h));
+    let _ = w.set_position(tauri::LogicalPosition::new(ax + aw - PANEL_W - PANEL_MARGIN, ay + ah - h - PANEL_MARGIN));
 }
 
-fn toggle_flyout(app: &AppHandle) {
-    let Some(w) = app.get_webview_window(FLYOUT) else { return };
+/// Mostra o painel. `focus`: tomar o foco (clique na bandeja) ou não (abriu sozinho ao gravar).
+fn show_panel(app: &AppHandle, focus: bool) {
+    let Some(w) = app.get_webview_window(PANEL) else { return };
+    place_panel(&w);
+    *app.state::<ShellState>().panel_shown_at.lock().unwrap() = Some(Instant::now());
+    let _ = w.show();
+    if focus {
+        let _ = w.set_focus();
+    }
+}
+
+fn toggle_panel(app: &AppHandle) {
+    let Some(w) = app.get_webview_window(PANEL) else { return };
     if w.is_visible().unwrap_or(false) {
         let _ = w.hide();
         return;
     }
     let st = app.state::<ShellState>();
-    let just_hidden = st.flyout_hidden_at.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(250));
+    let just_hidden = st.panel_hidden_at.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(250));
     if !just_hidden {
-        show_flyout(app);
+        show_panel(app, true);
     }
 }
+
+/// Tira a janela da captura de tela: no compartilhamento, o cliente não vê o painel.
+#[cfg(windows)]
+fn exclude_from_capture(w: &tauri::WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
+    let Ok(h) = w.hwnd() else { return };
+    let ok = unsafe { SetWindowDisplayAffinity(h.0 as windows_sys::Win32::Foundation::HWND, WDA_EXCLUDEFROMCAPTURE) };
+    if ok == 0 {
+        log::warn!("o painel não pôde ser tirado da captura de tela (Windows anterior ao 10 2004?)");
+    }
+}
+
+#[cfg(not(windows))]
+fn exclude_from_capture(_w: &tauri::WebviewWindow) {}
 
 fn icon_for(app: &AppHandle, mode: TrayMode) -> Option<Image<'static>> {
     let st = app.state::<ShellState>();
@@ -162,7 +196,7 @@ fn icon_for(app: &AppHandle, mode: TrayMode) -> Option<Image<'static>> {
     Some(Image::new_owned(px, *w, *h))
 }
 
-/// Monta a bandeja, o flyout (escondido) e os atalhos globais. Chamado no `setup`.
+/// Monta a bandeja, o painel (escondido) e os atalhos globais. Chamado no `setup`.
 pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     let handle = app.handle();
     app.manage(ShellState::default());
@@ -181,7 +215,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
         .on_tray_icon_event(|tray: &TrayIcon, ev| {
             tauri_plugin_positioner::on_tray_event(tray.app_handle(), &ev);
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
-                toggle_flyout(tray.app_handle());
+                toggle_panel(tray.app_handle());
             }
         });
     if let Some(icon) = icon_for(handle, TrayMode::Parado) {
@@ -189,9 +223,9 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     }
     tray.build(app)?;
 
-    let flyout = WebviewWindowBuilder::new(app, FLYOUT, WebviewUrl::App("flyout.html".into()))
+    let panel = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("painel.html".into()))
         .title("Pauta")
-        .inner_size(FLYOUT_W, FLYOUT_IDLE_H)
+        .inner_size(PANEL_W, 600.0)
         .decorations(false)
         .resizable(false)
         .always_on_top(true)
@@ -199,12 +233,21 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
         .visible(false)
         .on_navigation(|url| crate::links::is_allowed_app_origin(url))
         .build()?;
-    let fh = handle.clone();
-    let fw = flyout.clone();
-    flyout.on_window_event(move |e| {
+    exclude_from_capture(&panel);
+    let ph = handle.clone();
+    let pw = panel.clone();
+    panel.on_window_event(move |e| {
+        // Sem gravação, o painel é um menu: some ao perder o foco. Gravando, fica à vista
+        // até o diretor recolhê-lo.
+        // Logo depois de abrir, o Windows às vezes devolve o foco a quem o tinha: essa perda
+        // não conta, senão o painel fecharia sozinho antes de o diretor o ver.
         if let WindowEvent::Focused(false) = e {
-            let _ = fw.hide();
-            *fh.state::<ShellState>().flyout_hidden_at.lock().unwrap() = Some(Instant::now());
+            let st = ph.state::<ShellState>();
+            let just_shown = st.panel_shown_at.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(500));
+            if !just_shown && !ph.state::<LiveState>().is_live() {
+                let _ = pw.hide();
+                *ph.state::<ShellState>().panel_hidden_at.lock().unwrap() = Some(Instant::now());
+            }
         }
     });
 
@@ -219,7 +262,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
                 if *sc == pause_key {
                     toggle_pause(app);
                 } else if *sc == new_key {
-                    open_new(app, None);
+                    show_panel(app, true);
                 }
             })
             .build(),
@@ -247,70 +290,29 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Ícone, dica e menu da bandeja e a barra mínima acompanham o estado ao vivo.
+/// Ícone, dica e menu da bandeja acompanham o estado ao vivo; o painel abre sozinho uma
+/// vez no começo de cada gravação (se a preferência estiver ligada).
 pub fn on_live_state(app: &AppHandle, s: &LiveSnapshot) {
     let mode = TrayMode::of(s);
     let Some(st) = app.try_state::<ShellState>() else { return };
     *st.live.lock().unwrap() = (Some(mode), s.client.clone());
-    let live = matches!(mode, TrayMode::Gravando | TrayMode::Pausado);
     *st.snap.lock().unwrap() = Some((s.clone(), now_ms()));
     refresh_icon(app);
     refresh_menu(app);
-    if let Some(w) = app.get_webview_window(FLYOUT) {
-        let _ = w.set_size(LogicalSize::new(FLYOUT_W, if live { FLYOUT_LIVE_H } else { FLYOUT_IDLE_H }));
+    let Some(id) = s.meeting_id.clone() else {
+        *st.panel_opened_for.lock().unwrap() = None;
+        return;
+    };
+    let mut opened = st.panel_opened_for.lock().unwrap();
+    if opened.as_deref() == Some(id.as_str()) {
+        return;
     }
-
-    // Criar e fechar janelas fora da thread do comando: no Windows, criar janela dentro
-    // de um comando síncrono trava.
-    let app = app.clone();
-    match s.meeting_id.clone() {
-        None => {
-            *st.minibar_hidden_for.lock().unwrap() = None;
-            tauri::async_runtime::spawn(async move {
-                if let Some(w) = app.get_webview_window(MINIBAR) {
-                    let _ = w.destroy();
-                }
-            });
-        }
-        Some(id) => {
-            let hidden = st.minibar_hidden_for.lock().unwrap().as_deref() == Some(id.as_str());
-            let wanted = app.try_state::<AppState>().map(|a| a.db.get_show_minibar().unwrap_or(true)).unwrap_or(true);
-            if hidden || !wanted || app.get_webview_window(MINIBAR).is_some() {
-                return;
-            }
-            tauri::async_runtime::spawn(async move {
-                if app.get_webview_window(MINIBAR).is_none() {
-                    if let Err(e) = open_minibar(&app) {
-                        log::warn!("barra mínima não abriu: {e}");
-                    }
-                }
-            });
-        }
+    *opened = Some(id);
+    drop(opened);
+    let wanted = app.try_state::<AppState>().map(|a| a.db.get_show_minibar().unwrap_or(true)).unwrap_or(true);
+    if wanted {
+        show_panel(app, false);
     }
-}
-
-fn open_minibar(app: &AppHandle) -> tauri::Result<()> {
-    let (w, h) = (360.0, 40.0);
-    let mut b = WebviewWindowBuilder::new(app, MINIBAR, WebviewUrl::App("minibar.html".into()))
-        .title("Pauta · gravação")
-        .inner_size(w, h)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .resizable(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .focused(false)
-        .on_navigation(|url| crate::links::is_allowed_app_origin(url));
-    if let Some(m) = app.primary_monitor()? {
-        let scale = m.scale_factor();
-        let width = m.size().width as f64 / scale;
-        let x = m.position().x as f64 / scale + (width - w) / 2.0;
-        let y = m.position().y as f64 / scale + 8.0;
-        b = b.position(x, y);
-    }
-    b.build()?;
-    Ok(())
 }
 
 // ---------- Comandos das janelas novas ----------
@@ -320,22 +322,18 @@ pub fn show_main_window(app: AppHandle) {
     show_main(&app);
 }
 
+/// "Revisar" no painel: a janela principal abre a reunião que acabou de ser gravada.
+#[tauri::command]
+pub fn open_meeting_in_main(app: AppHandle, meeting_id: String) {
+    show_main(&app);
+    let _ = app.emit_to("main", OPEN_MEETING_EVENT, meeting_id);
+}
+
 /// `mode`: "presencial", "remota" ou nulo. Só abre o diálogo; o aviso LGPD acontece lá.
 #[tauri::command]
 pub fn open_new_recording(app: AppHandle, mode: Option<String>) {
     let mode = mode.filter(|m| m == "presencial" || m == "remota");
     open_new(&app, mode.as_deref());
-}
-
-/// Esconde a barra mínima até o fim desta reunião.
-#[tauri::command]
-pub fn hide_minibar(app: AppHandle, shell: State<'_, ShellState>, live: State<'_, LiveState>) {
-    *shell.minibar_hidden_for.lock().unwrap() = live.snapshot().meeting_id;
-    tauri::async_runtime::spawn(async move {
-        if let Some(w) = app.get_webview_window(MINIBAR) {
-            let _ = w.destroy();
-        }
-    });
 }
 
 /// Sair de verdade. Com gravação, pede o fim e espera até 5 s para o áudio ser salvo.

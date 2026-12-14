@@ -825,11 +825,37 @@ svg.i {
   display: block;
   color: var(--ink);
 }
-.pref-check small {
+.pref-check small,
+.pref-row small {
   display: block;
   margin-top: 2px;
   color: var(--ink-2);
   font-size: 12px;
+}
+/* Preferência com escolha (ex.: prazo dos cartões do painel): texto à esquerda, seletor à direita. */
+.pref-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+.pref-row > span {
+  flex: 1;
+}
+.pref-row b {
+  display: block;
+  color: var(--ink);
+}
+.pref-row select {
+  flex: none;
+  height: 26px;
+  border: 1px solid var(--chrome-edge);
+  border-radius: 6px;
+  background: var(--paper);
+  padding: 0 6px;
 }
 .notice-details {
   background: var(--paper);

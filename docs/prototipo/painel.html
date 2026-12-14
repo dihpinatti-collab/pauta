@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pauta: painel da barra de tarefas</title>
+<style>
+/* Mac OS clássico (Platinum) com acabamento atual: cinza claro, contorno fino, listras leves no título, cantos e sombras suaves, quase sem cor. */
+:root{
+ --win:#ECECEC;--line:#3A3A3A;--line-2:#B5B5B5;--line-3:#DCDCDC;--paper:#FFF;
+ --ink:#000;--ink-2:#333;--ink-3:#6B6B6B;--hilite:#CCCCFF;--rec:#C0261A;
+ --ui:-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+ --text:var(--ui);
+ --mono:ui-monospace,"SF Mono","Cascadia Mono",Consolas,monospace;
+ --panel-w:340px;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:12px/1.4 var(--text);color:var(--ink);background:#8E9CA8;display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit-font-smoothing:antialiased}
+::selection{background:var(--hilite)}
+:focus-visible{outline:2px solid #000;outline-offset:1px}
+button,input,select{font:inherit;color:inherit}
+p,h2,h3{margin:0}
+svg.i{width:12px;height:12px;flex:none;stroke:currentColor;fill:none;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* botões Platinum */
+.btn{font:12px var(--ui);height:22px;padding:0 10px;border:1px solid #8C8C8C;border-radius:5px;background:linear-gradient(#FFF,#E9E9E9);box-shadow:inset 0 1px 0 #fff,0 1px 1px rgba(0,0,0,.08);cursor:default;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+.btn:active:not(:disabled){background:#D6D6D6;box-shadow:inset 0 1px 2px rgba(0,0,0,.2)}
+.btn:disabled{color:#A5A5A5;border-color:#C8C8C8}
+.btn.def{border-color:#3A3A3A;box-shadow:inset 0 1px 0 #fff,0 0 0 2px var(--win),0 0 0 3px #3A3A3A}
+.btn.armed{background:#2B2B2B;border-color:#2B2B2B;color:#fff;box-shadow:none}
+.tiny{border:0;background:none;padding:0;width:18px;height:18px;display:inline-grid;place-items:center;color:#9A9A9A;cursor:default;border-radius:4px}
+.tiny:hover{color:#000;background:var(--line-3)}
+.tiny[aria-pressed="true"]{color:#000}
+.tiny[aria-pressed="true"] svg{fill:#000}
+.link{border:0;background:none;padding:0;color:var(--ink);text-decoration:underline;text-underline-offset:2px;cursor:default;font:inherit}
+
+/* área de trabalho simulada */
+.desk{flex:1;position:relative;min-height:0}
+.callwin{position:absolute;left:24px;top:20px;right:calc(var(--panel-w) + 40px);bottom:20px;border-radius:8px;background:#2B3138;box-shadow:0 14px 40px rgba(0,0,0,.3);display:flex;flex-direction:column;overflow:hidden;color:#D8DEE4;font-family:"Segoe UI",system-ui,sans-serif}
+.callwin.sharing{outline:3px solid #C24A3A;outline-offset:-3px}
+.callbar{height:30px;display:flex;align-items:center;gap:10px;padding:0 12px;background:#22272D;font-size:12px;color:#9AA5B0}
+.callbar b{color:#D8DEE4}
+.callbar .share{margin-left:auto;color:#F0B4AA}
+.tiles{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px}
+.tile{border-radius:6px;background:#363D45;display:flex;align-items:flex-end;padding:8px;font-size:12px;position:relative}
+.tile .av{position:absolute;inset:0;margin:auto;width:56px;height:56px;border-radius:50%;background:#4A5561;display:grid;place-items:center;font-size:20px}
+.tile.talk{box-shadow:inset 0 0 0 2px #8FB3D3}
+.peek{position:absolute;left:24px;bottom:24px;width:220px;background:#fff;border:1px solid rgba(0,0,0,.4);border-radius:6px;box-shadow:0 10px 28px rgba(0,0,0,.22);padding:8px;z-index:5;font-size:11px}
+.peek .mini{height:90px;background:#2B3138;margin:6px 0}
+
+/* o painel: uma janela Platinum */
+.panel{position:absolute;right:12px;top:12px;bottom:12px;width:var(--panel-w);display:flex;flex-direction:column;background:var(--win);border:1px solid rgba(0,0,0,.55);border-radius:8px;box-shadow:0 18px 44px rgba(0,0,0,.28),0 2px 6px rgba(0,0,0,.12);overflow:hidden;z-index:10}
+.title{flex:none;height:24px;display:flex;align-items:center;gap:8px;padding:0 8px;border-bottom:1px solid var(--line-2);background:linear-gradient(#F7F7F7,#E6E6E6)}
+.title .stripes{flex:1;height:9px;background:repeating-linear-gradient(rgba(255,255,255,.9) 0 1px,rgba(0,0,0,.13) 1px 3px)}
+.title h2{font:600 12px var(--ui);color:#2B2B2B;padding:0 4px}
+.box{width:12px;height:12px;border:1px solid #7A7A7A;border-radius:3px;background:linear-gradient(#FFF,#DADADA);padding:0;cursor:default}
+.box:hover{background:#D0D0D0}
+.status{flex:none;display:flex;align-items:center;gap:8px;padding:9px 10px;border-bottom:1px solid var(--line-2)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--rec);flex:none}
+.dot.off{background:none;border:1.5px solid #7A7A7A}
+.clock{font:500 15px var(--mono);font-variant-numeric:tabular-nums}
+.status .who{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink-2)}
+.status .acts{display:flex;gap:6px}
+
+.list{flex:1;min-height:0;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+.list::before{content:"";flex:1}
+.empty{color:var(--ink-3);text-align:center;padding:10px 8px}
+.card{position:relative;background:var(--paper);border:1px solid var(--line-2);border-radius:6px;padding:8px 10px 9px;display:flex;flex-direction:column;gap:4px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.card.pinned{border-color:#6A6A6A}
+.card .meta{display:flex;align-items:center;gap:6px;color:var(--ink-3);font-size:11px}
+.card .meta b{color:var(--ink);font-weight:600}
+.card .meta .sp{flex:1}
+/* A pergunta é contexto (menor, cinza); a resposta a dar é o que se lê de relance (maior, preta, com fio à esquerda). */
+.card .q{font-size:11.5px;line-height:1.35;color:var(--ink-2)}
+.card .a{margin-top:3px;padding-left:9px;border-left:2px solid #3A3A3A;font-size:14px;line-height:1.45;font-weight:500;color:var(--ink);user-select:text}
+.card .s{color:var(--ink-3);font-size:11px;display:flex;gap:8px}
+.card .s .link{color:var(--ink-3);visibility:hidden}
+.card:hover .s .link,.card:focus-within .s .link{visibility:visible}
+.card .wait{margin-top:3px;padding-left:9px;border-left:2px solid var(--line-3);color:var(--ink-3);font-style:italic}
+/* Movimento: uma curva só (saída suave) e durações curtas. A espera tem uma animação só, lenta; o resto é
+   texto que aparece ou some em fade, sem disputar atenção. A fase da cintilação vem do relógio (--phase), para
+   não recomeçar a cada atualização do painel. */
+:root{--ease:cubic-bezier(.22,1,.36,1)}
+.seek{margin-top:3px;padding-left:9px;border-left:2px solid var(--line-3);display:flex;flex-direction:column;gap:6px}
+.seek .lbl{font-size:11px;color:var(--ink-3)}
+.ghost{height:9px;border-radius:3px;background:linear-gradient(90deg,#ECECEC 0%,#ECECEC 35%,#F9F9F9 50%,#ECECEC 65%,#ECECEC 100%);background-size:300% 100%;animation:ghost 2.2s linear infinite;animation-delay:var(--phase,0s)}
+.ghost.short{width:62%}
+@keyframes ghost{from{background-position:100% 0}to{background-position:0 0}}
+.card.arrived{animation:arrive .45s var(--ease) both}
+@keyframes arrive{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.reveal{animation:reveal .6s var(--ease) both}
+@keyframes reveal{from{opacity:0;filter:blur(2px);transform:translateY(2px)}to{opacity:1;filter:none;transform:none}}
+.card.leaving{animation:leave .38s var(--ease) both;pointer-events:none}
+@keyframes leave{from{opacity:1;max-height:260px}60%{opacity:0;max-height:260px}to{opacity:0;max-height:0;padding-top:0;padding-bottom:0;margin-top:-8px;border-width:0}}
+.turn.in{animation:reveal .5s var(--ease) both}
+.panel{transition:opacity .22s var(--ease),transform .22s var(--ease)}
+.panel.closed{opacity:0;transform:translateY(10px);pointer-events:none;visibility:hidden;transition:opacity .18s var(--ease),transform .18s var(--ease),visibility 0s .18s}
+/* Aprofundamento (✦): só sob demanda, texto menor que a resposta, três blocos curtos com fonte. */
+.tiny.spark[aria-expanded="true"]{color:#000}
+.tiny.spark[aria-expanded="true"] svg{fill:#000}
+.tiny.spark.busy svg{animation:twinkle 1.6s ease-in-out infinite}
+@keyframes twinkle{50%{opacity:.35;transform:scale(.85)}}
+.deep{margin-top:6px;padding:7px 4px 2px 9px;border-top:1px solid var(--line-3);display:flex;flex-direction:column;gap:7px;max-height:180px;overflow-y:auto;overscroll-behavior:contain}
+.deep::-webkit-scrollbar{width:6px}
+.deep::-webkit-scrollbar-thumb{background:#C4C4C4;border-radius:3px}
+.deep h4{margin:0 0 2px;font:600 10.5px var(--ui);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-3)}
+.deep p,.deep li{font-size:12px;line-height:1.45;color:var(--ink-2);user-select:text}
+.deep ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px}
+.deep li b{color:var(--ink);font-weight:600}
+.deep .cite{font-size:11px;color:var(--ink-3)}
+.deep .gap{font-style:italic;color:var(--ink-3)}
+.ttl{position:absolute;left:0;bottom:0;height:2px;background:var(--line-3);width:100%}
+.ttl i{display:block;height:100%;background:#A8A8A8}
+
+.convo{flex:none;border-top:1px solid var(--line-2);display:flex;flex-direction:column;background:var(--win);height:32%;min-height:120px}
+.convo.min{height:auto;min-height:0}
+.disc{display:flex;align-items:center;gap:5px;height:24px;padding:0 10px;color:#2B2B2B;border:0;background:none;font:12px var(--ui);cursor:default;text-align:left;flex:none}
+.disc svg{width:9px;height:9px;fill:#555;stroke:none;transition:transform .12s}
+.disc[aria-expanded="true"] svg{transform:rotate(90deg)}
+.tx{flex:1;min-height:0;overflow:auto;margin:0 10px 10px;background:var(--paper);border:1px solid var(--line-2);border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;gap:3px}
+.tx::before{content:"";flex:1}
+.turn{display:grid;grid-template-columns:36px 58px 1fr;gap:4px;font-size:11.5px;align-items:start}
+.turn .tm{font-family:var(--mono);font-size:10.5px;color:var(--ink-3);padding-top:1px}
+.turn .nm{border:0;background:none;padding:0;text-align:left;font-weight:600;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button.nm:hover{text-decoration:underline}
+.turn .nm.me{font-weight:400;color:var(--ink-3)}
+.turn.partial .x{color:var(--ink-3);font-style:italic}
+.rename{display:flex;gap:6px;align-items:center;padding:0 8px 8px;font-size:11.5px}
+.rename span{white-space:nowrap}
+.rename input{flex:1;min-width:0;height:20px;border:1px solid #9A9A9A;border-radius:4px;padding:0 4px;background:#fff;box-shadow:inset 0 1px 2px rgba(0,0,0,.1)}
+
+.idle,.done{padding:12px 10px;display:flex;flex-direction:column;gap:10px}
+.field{display:flex;flex-direction:column;gap:3px}
+.field input{height:22px;border:1px solid #9A9A9A;border-radius:4px;padding:0 5px;background:#fff;box-shadow:inset 0 1px 2px rgba(0,0,0,.1)}
+.notice{font-size:11.5px;line-height:1.4;color:var(--ink-3)}
+.done h3{font:600 13px var(--ui)}
+.done p{color:var(--ink-2)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+/* barra de tarefas do Windows simulada */
+.taskbar{flex:none;height:40px;display:flex;align-items:center;gap:10px;padding:0 10px;background:rgba(238,242,246,.92);border-top:1px solid rgba(0,0,0,.25);font:12px "Segoe UI",system-ui,sans-serif;color:#555;z-index:20}
+.taskbar .grow{flex:1}
+.tray{position:relative;width:32px;height:32px;border:0;border-radius:5px;background:none;display:grid;place-items:center;cursor:default}
+.tray:hover,.tray[aria-expanded="true"]{background:rgba(255,255,255,.8)}
+.tray svg{width:16px;height:16px;stroke-width:1.3}
+.tray .d{position:absolute;right:6px;bottom:6px;width:7px;height:7px;border-radius:50%;background:var(--rec)}
+.tray .d.off{background:#999}
+.tray .n{position:absolute;right:0;top:0;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:#000;color:#fff;font:600 9.5px/14px var(--mono)}
+.tclock{font:11px/1.25 var(--mono);text-align:right;color:#333}
+
+/* roteiro e definições simuladas */
+.guide{position:absolute;left:8px;bottom:48px;width:330px;max-height:calc(100vh - 70px);overflow:auto;background:var(--win);border:1px solid rgba(0,0,0,.55);border-radius:8px;box-shadow:0 18px 44px rgba(0,0,0,.28);z-index:30;font-size:12px}
+.guide[hidden],.toast[hidden],.peek[hidden]{display:none}
+.guide .in{padding:10px;display:flex;flex-direction:column;gap:9px}
+.guide ol{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px;color:var(--ink-2)}
+.guide fieldset{border:1px solid var(--line-2);border-radius:6px;margin:0;padding:6px 8px 8px;display:flex;flex-direction:column;gap:6px}
+.guide legend{font:600 12px var(--ui);padding:0 4px}
+.guide select{height:22px;border:1px solid #9A9A9A;border-radius:4px;background:#fff}
+.guide .note{font-size:11px;color:var(--ink-3)}
+.toast{position:fixed;right:24px;bottom:54px;background:#fff;border:1px solid rgba(0,0,0,.4);border-radius:6px;box-shadow:0 10px 28px rgba(0,0,0,.22);padding:6px 10px;z-index:90;display:flex;gap:10px;align-items:center}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="i-stamp" viewBox="0 0 16 16"><path d="M6 2h4v4.5l1.5 2.5h-7L6 6.5z"/><path d="M2.5 11h11v2.5h-11z"/></symbol>
+ <symbol id="i-x" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></symbol>
+ <symbol id="i-pin" viewBox="0 0 16 16"><path d="M6 2.5h4l-.6 4 2.1 2.2H4.5l2.1-2.2z"/><path d="M8 8.7V14"/></symbol>
+ <symbol id="i-spark" viewBox="0 0 16 16"><path d="M8 1.8c.5 3.2 1.4 4.6 6.2 6.2-4.8 1.6-5.7 3-6.2 6.2-.5-3.2-1.4-4.6-6.2-6.2C6.6 6.4 7.5 5 8 1.8z"/></symbol>
+ <symbol id="i-tri" viewBox="0 0 10 10"><path d="M3 1.5 7.5 5 3 8.5z"/></symbol>
+</svg>
+
+<main class="desk">
+ <section class="callwin" id="call" aria-label="Chamada de vídeo (simulada, fora do Pauta)">
+  <div class="callbar"><b>Chamada (simulada)</b><span>Construtora Alfa</span><span class="share" id="shareTag" hidden>● Apresentando a tela inteira</span></div>
+  <div class="tiles">
+   <div class="tile" id="tileA"><span class="av">C</span>Carlos</div>
+   <div class="tile" id="tileB"><span class="av">A</span>Ana</div>
+   <div class="tile" id="tileMe"><span class="av">V</span>Você</div>
+   <div class="tile"><span class="av">+</span></div>
+  </div>
+ </section>
+ <div class="peek" id="peek" hidden>O que o cliente vê<div class="mini"></div>Sua tela, sem o painel do Pauta.</div>
+ <aside class="panel" id="panel" aria-label="Pauta"></aside>
+</main>
+
+<footer class="taskbar">
+ <button class="btn" type="button" id="guideBtn" aria-expanded="true">Roteiro</button>
+ <span>Barra de tarefas do Windows, simulada</span>
+ <span class="grow"></span>
+ <button class="tray" type="button" id="tray" aria-expanded="true"></button>
+ <span class="tclock" id="tclock"></span>
+</footer>
+
+<div class="guide" id="guide"><div class="in">
+ <ol>
+  <li>Clique em <b>Gravar</b>.</li>
+  <li>Cada pergunta do cliente vira um cartão, embaixo do anterior. Ele some sozinho no prazo das definições; o alfinete o fixa.</li>
+  <li>A ✦ aprofunda a resposta (por quê, quem faz o quê, fontes) e fixa o cartão. Parar o mouse sobre um cartão segura o prazo. Clique no nome de uma voz para renomeá-la.</li>
+  <li><b>Pausar</b>, <b>Retomar</b>, <b>Encerrar</b> (dois cliques).</li>
+ </ol>
+ <fieldset>
+  <legend>Definições do Pauta (simuladas)</legend>
+  <label class="row">Cartões somem após
+   <select id="ttlSel">
+    <option value="20000">20 s</option><option value="60000" selected>1 min</option><option value="120000">2 min</option><option value="300000">5 min</option><option value="0">Nunca</option>
+   </select></label>
+  <span class="note">Cartões que somem ou ficam abertos vão para a revisão da reunião.</span>
+ </fieldset>
+ <div class="row">
+  <label class="row"><input type="checkbox" id="fast"> Simular em 3×</label>
+  <label class="row"><input type="checkbox" id="shareChk"> Compartilhar tela</label>
+ </div>
+ <div class="row"><button class="btn" type="button" id="resetBtn">Recomeçar</button><button class="btn" type="button" id="guideClose">Fechar</button></div>
+ <p class="note">Nomes, perguntas, respostas e fontes são exemplos. Não são orientação tributária.</p>
+</div></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ic=id=>`<svg class="i" aria-hidden="true"><use href="#${id}"/></svg>`;
+const two=n=>String(n).padStart(2,'0');
+// Classe de animação que sobrevive a uma nova renderização: continua do ponto em que estava (atraso negativo).
+const anim=(at,ms,cls)=>{if(!at)return['',''];const g=performance.now()-at;return g<ms?[' '+cls,`animation-delay:-${g}ms;`]:['','']};
+const mmss=ms=>{const s=Math.floor(ms/1000);return `${two(Math.floor(s/60))}:${two(s%60)}`};
+
+// [ms do roteiro, evento]. Vozes: me = seu microfone; A e B = vozes do cliente separadas pela IA.
+const SCRIPT=[
+ [600,{t:'turn',v:'me',x:'Bom dia, Carlos. Bom dia, Ana. A reunião está sendo gravada para a ata, tudo bem?'}],
+ [3800,{t:'turn',v:'A',x:'Tudo certo. Queria começar pelo crédito nas obras em andamento.'}],
+ [6400,{t:'partial',v:'A',x:'Em 2027 a gente consegue…'}],
+ [8200,{t:'turn',v:'A',x:'Em 2027 a gente consegue tomar crédito de CBS sobre o cimento comprado em 2026?'}],
+ [8600,{t:'q',id:'q1'}],[11800,{t:'ans',id:'q1'}],
+ [12400,{t:'turn',v:'me',x:'Boa pergunta. Deixa eu confirmar a regra de transição.'}],
+ [15600,{t:'turn',v:'B',x:'E o teste de 2026: aquele 0,9% de CBS gera recolhimento de verdade?'}],
+ [16000,{t:'q',id:'q2'}],[18800,{t:'ans',id:'q2'}],
+ [20600,{t:'turn',v:'me',x:'Na fase de teste o valor aparece na nota, mas te mando por escrito.'}],
+ [24000,{t:'turn',v:'A',x:'E o layout da nota de serviço do canteiro muda quando?'}],
+ [24400,{t:'q',id:'q3'}],[27400,{t:'nosrc',id:'q3'}],
+ [29200,{t:'turn',v:'B',x:'Então vocês confirmam a transição e mandam uma nota sobre a compensação.'}],
+ [32400,{t:'turn',v:'me',x:'Combinado. Mando até sexta.'}],
+];
+const QS={
+ q1:{v:'A',text:'Crédito de CBS em 2027 sobre cimento comprado em 2026?',ans:'Separar o pago em 2026 (fase de teste) do pago a partir de 2027; o crédito acompanha o tributo efetivamente pago. Confirmar as notas de 2026.',src:'Créditos na transição',
+  deep:{why:'Na transição, o crédito de CBS nasce do tributo efetivamente pago na aquisição. Em 2026 a CBS é só destacada em teste, sem recolhimento efetivo; por isso o cimento de 2026 tende a não gerar crédito em 2027, e o cliente não deve contar com ele no preço das obras.',
+   who:[['Construtora Alfa','separar as notas de 2026 e de 2027 por obra e não lançar crédito sobre as de 2026.'],['Fornecedor de cimento','destacar a CBS no documento fiscal a partir de 2027.'],['Escritório','conferir as notas por amostragem antes do primeiro fechamento de 2027.']],
+   gap:'Prazo para a separação: sem fonte na base.',
+   cites:['Créditos na transição, item 3 (resumo interno de exemplo)','Calendário IBS/CBS 2026–2033 (resumo interno de exemplo)']}},
+ q2:{v:'B',text:'O 0,9% de CBS de 2026 gera recolhimento?',ans:'2026 é ano de teste, com destaque no documento fiscal; ver o que a base registra sobre compensação com PIS e COFINS.',src:'Fase de teste 2026',
+  deep:{why:'Em 2026 a alíquota de 0,9% é de teste: o valor aparece na nota para calibrar o sistema, e a base registra que ele pode ser compensado com PIS e COFINS. A consequência é caixa praticamente neutro, mas a nota com o destaque errado gera pendência.',
+   who:[['Construtora Alfa','emitir as notas de 2026 com o destaque de CBS e IBS.'],['Escritório','conferir a compensação na apuração mensal de PIS e COFINS.']],
+   cites:['Fase de teste 2026 (resumo interno de exemplo)']}},
+ q3:{v:'A',text:'Quando muda o layout da nota de serviço do canteiro?'},
+};
+
+const S={phase:'idle',client:'Construtora Alfa',paused:false,elapsed:0,script:0,next:0,turns:[],partial:null,cards:[],gone:0,
+ speakers:{A:'Cliente A',B:'Cliente B'},renaming:null,open:true,speed:1,sharing:false,armedUntil:0,convoOpen:true,undo:null,endedAt:0,ttl:60000,hover:null};
+
+function title(){return `<div class="title"><button class="box" type="button" data-act="hide" aria-label="Recolher o painel" title="Recolher"></button><span class="stripes"></span><h2>Pauta</h2><span class="stripes"></span></div>`}
+function status(){
+ const armed=Date.now()<S.armedUntil, stopping=S.phase==='stopping';
+ return `<div class="status"><span class="dot${S.paused?' off':''}" aria-hidden="true"></span><span class="clock" role="timer" id="clock">${mmss(S.elapsed)}</span>
+  <span class="who">${stopping?'Encerrando…':S.paused?'Pausada':esc(S.client)}</span>
+  <span class="acts">${S.paused?`<button class="btn" type="button" data-act="resume">Retomar</button>`:`<button class="btn" type="button" data-act="pause"${stopping?' disabled':''}>Pausar</button>`}
+  <button class="btn${armed?' armed':''}" type="button" data-act="stop"${stopping?' disabled':''}>${armed?'Confirmar':'Encerrar'}</button></span></div>`;
+}
+function card(c){
+ const q=QS[c.id];
+ let body;
+ if(c.st==='searching')body=`<div class="seek" role="status" style="--phase:-${(performance.now()%2200)/1000}s"><span class="lbl">Procurando a resposta na base…</span><span class="ghost" aria-hidden="true"></span><span class="ghost short" aria-hidden="true"></span></div>`;
+ else if(c.st==='nosrc')body=`<p class="wait${anim(c.revealAt,600,'reveal')[0]}" style="${anim(c.revealAt,600,'reveal')[1]}">Sem fonte na base: sem sugestão.</p>`;
+ else{const [rc,rd]=anim(c.revealAt,600,'reveal');body=`<p class="a${rc}" style="${rd}">${esc(q.ans)}</p><p class="s"><span>§ ${esc(q.src)}</span><button class="link" type="button" data-copy="${c.id}">${c.copied?'Copiada':'Copiar'}</button></p>`+deep(c,q)}
+ const ttl=!c.pinned&&S.ttl?`<span class="ttl" aria-hidden="true"><i id="ttl-${c.id}" style="width:${Math.max(0,c.left/S.ttl*100)}%"></i></span>`:'';
+ const [ac,ad]=c.leaving?anim(c.leaveAt,380,'leaving'):anim(c.arriveAt,450,'arrived');
+ return `<article class="card${c.pinned?' pinned':''}${ac}" style="${ad}" data-card="${c.id}">
+  <div class="meta"><b>${esc(S.speakers[q.v])}</b><span class="num">${mmss(c.at)}</span><span class="sp"></span>
+   ${q.deep&&c.st==='answered'?`<button class="tiny spark${c.deep==='loading'?' busy':''}" type="button" data-deep="${c.id}" aria-expanded="${c.deep==='open'}" aria-label="${c.deep==='open'?'Recolher':'Aprofundar'} a resposta" title="${c.deep==='open'?'Recolher':'Aprofundar: causa, consequência e quem faz o quê'}">${ic('i-spark')}</button>`:''}
+   <button class="tiny" type="button" data-pin="${c.id}" aria-pressed="${!!c.pinned}" aria-label="${c.pinned?'Soltar':'Fixar'} o cartão" title="${c.pinned?'Fixado':'Fixar'}">${ic('i-pin')}</button>
+   <button class="tiny" type="button" data-dismiss="${c.id}" aria-label="Dispensar" title="Dispensar">${ic('i-x')}</button></div>
+  <p class="q">“${esc(q.text)}”</p>${body}${ttl}</article>`;
+}
+function deep(c,q){
+ if(c.deep==='loading')return `<div class="deep" role="status" style="--phase:-${(performance.now()%2200)/1000}s"><span class="ghost" aria-hidden="true"></span><span class="ghost" aria-hidden="true"></span><span class="ghost short" aria-hidden="true"></span><span class="cite">Aprofundando com a base…</span></div>`;
+ if(c.deep!=='open')return '';
+ const d=q.deep;const [rc,rd]=anim(c.deepAt,600,'reveal');
+ return `<div class="deep${rc}" style="${rd}">
+  <div><h4>Por quê</h4><p>${esc(d.why)}</p></div>
+  <div><h4>Quem faz o quê</h4><ul>${d.who.map(([a,x])=>`<li><b>${esc(a)}</b>: ${esc(x)}</li>`).join('')}</ul>${d.gap?`<p class="gap">${esc(d.gap)}</p>`:''}</div>
+  <div><h4>Fontes</h4>${d.cites.map(x=>`<p class="cite">§ ${esc(x)}</p>`).join('')}</div></div>`;
+}
+function convo(){
+ const lines=S.turns.map(t=>{const [tc,td]=anim(t.inAt,500,'in');return `<div class="turn${tc}" style="${td}"><span class="tm">${mmss(t.at)}</span>${t.v==='me'?'<span class="nm me">Eu</span>':`<button class="nm" type="button" data-rename="${t.v}" title="Renomear esta voz">${esc(S.speakers[t.v])}</button>`}<span class="x">${esc(t.x)}</span></div>`}).join('')
+  +(S.partial?`<div class="turn partial"><span class="tm"></span><span class="nm">${esc(S.speakers[S.partial.v])}</span><span class="x">${esc(S.partial.x)}</span></div>`:'');
+ return `<section class="convo${S.convoOpen?'':' min'}" aria-label="Conversa">
+  <button class="disc" type="button" data-act="convo" aria-expanded="${S.convoOpen}"><svg aria-hidden="true"><use href="#i-tri"/></svg>Conversa</button>
+  ${S.convoOpen?`<div class="tx" id="tx">${lines}</div>${S.renaming?`<form class="rename" id="renameForm"><span>Nome de ${esc(S.speakers[S.renaming])}</span><input id="renameIn" placeholder="Carlos" aria-label="Nome da voz"><button class="btn" type="submit">OK</button></form>`:''}`:''}
+ </section>`;
+}
+function body(){
+ if(S.phase==='idle')return `<div class="idle">
+  <label class="field">Cliente<input id="clientIn" value="${esc(S.client)}"></label>
+  <p class="notice">Avise os participantes que a reunião será gravada (LGPD). O áudio vai à OpenAI para transcrever.</p>
+  <div><button class="btn def" type="button" data-act="start">Gravar</button></div></div>`;
+ if(S.phase==='done'){const n=S.cards.length+S.gone;
+  return `<div class="done"><h3>Reunião salva</h3><p>${esc(S.client)} · <span class="num">${mmss(S.endedAt)}</span></p>
+  <p>${n?`${n} ${n>1?'perguntas foram':'pergunta foi'} para a revisão.`:'Nenhuma pergunta do cliente.'}</p>
+  <div class="row"><button class="btn def" type="button" data-act="openApp">Revisar</button><button class="btn" type="button" data-act="new">Nova gravação</button></div></div>`;}
+ return status()+`<div class="list" id="list">${S.cards.length?S.cards.map(card).join(''):`<p class="empty">As perguntas do cliente aparecem aqui.</p>`}</div>`+convo();
+}
+function render(){
+ const keep=id=>{const e=$('#'+id);return e?{end:e.scrollTop+e.clientHeight>=e.scrollHeight-6,top:e.scrollTop}:{end:true,top:0}};
+ const tx=keep('tx'),li=keep('list');
+ const p=$('#panel');p.classList.toggle('closed',!S.open);p.setAttribute('aria-hidden',String(!S.open));p.innerHTML=title()+body();
+ for(const [id,k] of [['tx',tx],['list',li]]){const e=$('#'+id);if(e)e.scrollTop=k.end?e.scrollHeight:k.top}
+ const rec=S.phase==='live'||S.phase==='stopping';
+ const tr=$('#tray');tr.setAttribute('aria-expanded',String(S.open));
+ tr.innerHTML=ic('i-stamp')+(rec?`<span class="d${S.paused?' off':''}"></span>`:'')+(S.cards.length&&!S.open?`<span class="n">${S.cards.length}</span>`:'');
+ tr.setAttribute('aria-label',`Pauta${rec?(S.paused?', pausada':', gravando'):''}${S.cards.length?`, ${S.cards.length} perguntas`:''}`);
+ $('#call').classList.toggle('sharing',S.sharing);$('#shareTag').hidden=!S.sharing;$('#peek').hidden=!S.sharing;
+ ['A','B','Me'].forEach(t=>$('#tile'+t).classList.remove('talk'));
+ const last=S.turns.at(-1);if(rec&&!S.paused&&last&&S.elapsed-last.at<2500)$('#tile'+(last.v==='me'?'Me':last.v)).classList.add('talk');
+ if(S.renaming)$('#renameIn')?.focus();
+}
+function tick(){
+ const now=new Date();$('#tclock').innerHTML=`${two(now.getHours())}:${two(now.getMinutes())}<br>${two(now.getDate())}/${two(now.getMonth()+1)}/${now.getFullYear()}`;
+ if(S.phase!=='live'||S.paused)return;
+ const step=100*S.speed;S.elapsed+=step;S.script+=step;
+ let changed=false;
+ while(S.next<SCRIPT.length&&SCRIPT[S.next][0]<=S.script){apply(SCRIPT[S.next][1]);S.next++;changed=true}
+ if(S.ttl)for(const c of S.cards.slice()){
+  if(c.pinned||c.leaving||c.st==='searching'||S.hover===c.id)continue;
+  c.left-=step;
+  if(c.left<=0&&!c.leaving){leave(c,()=>S.gone++);changed=true}
+  else{const b=$('#ttl-'+c.id);if(b)b.style.width=(c.left/S.ttl*100)+'%'}
+ }
+ const k=$('#clock');if(k)k.textContent=mmss(S.elapsed);
+ if(changed)render();
+}
+function apply(e){
+ if(e.t==='partial'){S.partial={v:e.v,x:e.x};return}
+ if(e.t==='turn'){S.partial=null;S.turns.push({v:e.v,x:e.x,at:S.elapsed,inAt:performance.now()});return}
+ if(e.t==='q'){S.cards.push({id:e.id,st:'searching',at:S.elapsed,left:S.ttl,arriveAt:performance.now()});return}
+ const c=S.cards.find(c=>c.id===e.id);if(c){c.st=e.t==='nosrc'?'nosrc':'answered';c.left=S.ttl;c.revealAt=performance.now()}
+}
+function leave(c,done){c.leaving=true;c.leaveAt=performance.now();setTimeout(()=>{const i=S.cards.indexOf(c);if(i>=0){S.cards.splice(i,1);done&&done(i);render()}},matchMedia('(prefers-reduced-motion: reduce)').matches?0:380)}
+function toast(html,ms=4000){const t=$('#toast');t.innerHTML=html;t.hidden=false;clearTimeout(toast.h);toast.h=setTimeout(()=>{t.hidden=true},ms)}
+function reset(){Object.assign(S,{phase:'idle',paused:false,elapsed:0,script:0,next:0,turns:[],partial:null,cards:[],gone:0,speakers:{A:'Cliente A',B:'Cliente B'},renaming:null,open:true,armedUntil:0,convoOpen:true,undo:null,endedAt:0,hover:null});render()}
+
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.id==='tray'){S.open=!S.open;render();return}
+ if(b.id==='guideBtn'||b.id==='guideClose'){const g=$('#guide');g.hidden=b.id==='guideClose'?true:!g.hidden;$('#guideBtn').setAttribute('aria-expanded',String(!g.hidden));return}
+ if(b.id==='resetBtn'){reset();return}
+ if(b.dataset.dismiss){const c=S.cards.find(c=>c.id===b.dataset.dismiss);if(!c||c.leaving)return;S.hover=null;leave(c,i=>{c.leaving=false;S.undo={c,i}});render();toast(`Pergunta dispensada. <button class="link" type="button" data-act="undo">Desfazer</button>`);return}
+ if(b.dataset.pin){const c=S.cards.find(c=>c.id===b.dataset.pin);c.pinned=!c.pinned;c.left=S.ttl;render();return}
+ if(b.dataset.deep){const c=S.cards.find(c=>c.id===b.dataset.deep);if(!c||c.deep==='loading')return;
+  if(c.deep==='open'){c.deep='done';render();return}
+  if(c.deep==='done'){c.deep='open';c.deepAt=performance.now();render();return}
+  c.deep='loading';c.pinned=true;render();
+  setTimeout(()=>{c.deep='open';c.deepAt=performance.now();render()},2200/S.speed);return}
+ if(b.dataset.copy){S.cards.find(c=>c.id===b.dataset.copy).copied=true;render();return}
+ if(b.dataset.rename){S.renaming=b.dataset.rename;render();return}
+ switch(b.dataset.act){
+  case 'hide':S.open=false;render();break;
+  case 'start':S.client=($('#clientIn')?.value||'').trim()||'Sem cliente';S.phase='live';render();break;
+  case 'pause':S.paused=true;S.partial=null;render();break;
+  case 'resume':S.paused=false;render();break;
+  case 'stop':
+   if(Date.now()<S.armedUntil){S.phase='stopping';S.armedUntil=0;render();setTimeout(()=>{S.endedAt=S.elapsed;S.phase='done';S.paused=false;render()},1200)}
+   else{S.armedUntil=Date.now()+3000;render();setTimeout(render,3050)}
+   break;
+  case 'convo':S.convoOpen=!S.convoOpen;S.renaming=null;render();break;
+  case 'undo':if(S.undo){S.undo.c.left=S.ttl;S.undo.c.arriveAt=performance.now();S.cards.splice(Math.min(S.undo.i,S.cards.length),0,S.undo.c);S.undo=null;$('#toast').hidden=true;render()}break;
+  case 'openApp':toast('Abre a revisão da reunião no Pauta (fora deste protótipo).');break;
+  case 'new':reset();break;
+ }
+});
+document.addEventListener('mouseover',e=>{const c=e.target.closest?.('[data-card]');S.hover=c?c.dataset.card:null});
+document.addEventListener('change',e=>{
+ const t=e.target;
+ if(t.id==='shareChk'){S.sharing=t.checked;render()}
+ if(t.id==='fast'){S.speed=t.checked?3:1}
+ if(t.id==='ttlSel'){S.ttl=+t.value;S.cards.forEach(c=>c.left=S.ttl);render()}
+});
+document.addEventListener('submit',e=>{
+ if(e.target.id!=='renameForm')return;e.preventDefault();
+ const v=$('#renameIn').value.trim();if(v)S.speakers[S.renaming]=v;S.renaming=null;render();
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.renaming){S.renaming=null;render()}});
+render();tick();setInterval(tick,100);
+</script>
+</body>
+</html>

@@ -473,7 +473,7 @@ Full width on paper. Sticky groups "Hoje", "Próximas" and "Anteriores" in sente
 ### Meeting screen
 Opening a meeting replaces the ledger with one screen. The toolbar holds a chevron back button on the left and the step control in the centre: Preparar | Gravar | Revisar. Future steps are disabled; Gravar carries the red dot while live.
 - **Head:** the title at 20px (click to rename) and one metadata line: platform mark, client, platform, date and time in mono. In Revisar the "Gravada" receipt stamp sits on the right (time 15px, date, duration) and strikes once, when the recording ends. An interrupted meeting shows "Interrompida" in the stamp and the reason in red under the metadata.
-- **Preparar:** one column up to 640px. Escopo, participants and the client's e-mails as a ruled list. A new recording ("Nova gravação", Ctrl+N) has Assunto and Cliente fields in the head and one strip below a rule: "Onde" (segmented), the mandatory LGPD consent with the notice text, and the primary "Gravar", enabled only after the consent.
+- **Preparar:** one column up to 640px. Escopo, participants and the client's e-mails as a ruled list. A new recording ("Nova gravação", Ctrl+N) has Assunto and Cliente fields in the head and one strip below a rule: "Onde" (segmented), the LGPD notice as plain text (no checkbox: clicking the primary confirms it), and the primary "Gravar", enabled only after the consent.
 - **Gravar:** a strip with the red dot, a 28px mono clock, the state ("Transcrevendo ao vivo", "Pausada", "Só gravando" when there is no live transcription), Pausar/Retomar and the armed Encerrar. Below, two columns: the running transcript with no box (mono time, "Cliente" in Deep Stamp Blue, "Eu" in Ink 3), following the end; and the client's questions, newest first, separated by rules.
 - **Revisar:** left, "Transcrição" with the count and engine, the "Transcrever de novo" link, the progress line while a job runs ("Parakeet: 14 de 35 falas · faltam ~18 s", "Cancelar", a 3px meter), a search and the turns. Right, "Perguntas pendentes" and "Ata" (the draft as text, an "Editar" link that opens the autosaving editor, and the primary "Aprovar ata").
 
@@ -534,3 +534,12 @@ Reuniões and E-mail are sections of one window; the app opens in Reuniões. The
 - **Reuniões:** the toolbar shows "Nova gravação" (primary) and the search. Opening a meeting switches to the meeting screen; the chevron goes back. Deleting a meeting (menu or Delete) asks for confirmation naming it, because there is no Lixeira for meetings.
 - **E-mail:** "Responder" (primary), Encaminhar, Arquivar, Novo, Sincronizar, the armed "Excluir" and the search.
 - At 820px and below, a "Reuniões | E-mail" switcher in the toolbar replaces the hidden sidebar.
+
+### Tray panel (painel da bandeja)
+
+The tray panel replaces the old flyout and minibar. It is the one surface with its own look: classic Mac OS (Platinum) with a contemporary finish, approved in `docs/prototipo/painel.html`.
+- **Frame:** `#ECECEC` window, 1px dark edge, a 24px title bar with light pinstripes and a square collapse box. Almost no colour: black ink, greys, the red recording dot.
+- **Layout:** status row (dot, mono clock, client, Pausar/Retomar, Encerrar armed), the question cards growing from the bottom (oldest on top), and the conversation under a disclosure triangle (oldest on top, latest at the bottom).
+- **Card hierarchy:** who and when in 11px grey; the client's question smaller and grey, in quotes; the answer to give at 14px, weight 500, black, with a 2px dark rule on its left; the source one line in grey, "Copiar" on hover. A 2px line at the base shows the time left; pinned cards lose it.
+- **✦ Aprofundar:** opens under the answer, smaller than it, in three short blocks (Por quê, Quem faz o quê, Fontes) with its own scroll (max 180px).
+- **Motion:** one easing (`cubic-bezier(.22,1,.36,1)`), short. Waiting is one slow shimmer whose phase follows the clock; text fades in, cards rise in and fade out while collapsing. Nothing moves with reduced motion.
