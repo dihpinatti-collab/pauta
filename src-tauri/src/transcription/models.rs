@@ -69,12 +69,13 @@ pub fn status(dir: &Path, model: WhisperModel) -> ModelStatus {
 }
 
 /// Baixa o modelo de `url` para `dir`, em `.part` renomeado só no fim (nunca fica um
-/// modelo pela metade com o nome final). `progress(baixado, total)`.
+/// modelo pela metade com o nome final). `progress(baixado, total)` devolve `false` para
+/// cancelar: o download para no bloco seguinte e o `.part` é apagado.
 pub async fn download_from(
     url: &str,
     dir: &Path,
     model: WhisperModel,
-    progress: impl Fn(u64, u64),
+    progress: impl Fn(u64, u64) -> bool,
 ) -> PautaResult<PathBuf> {
     tokio::fs::create_dir_all(dir).await?;
     let dest = model_path(dir, model);
@@ -97,7 +98,11 @@ pub async fn download_from(
         let chunk = chunk.map_err(|e| PautaError::Api(format!("download interrompido: {}", e.without_url())))?;
         file.write_all(&chunk).await?;
         got += chunk.len() as u64;
-        progress(got, total);
+        if !progress(got, total) {
+            drop(file);
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(PautaError::Config("download do modelo cancelado".into()));
+        }
     }
     file.flush().await?;
     drop(file);
@@ -109,7 +114,7 @@ pub async fn download_from(
     Ok(dest)
 }
 
-pub async fn download(model: WhisperModel, progress: impl Fn(u64, u64)) -> PautaResult<PathBuf> {
+pub async fn download(model: WhisperModel, progress: impl Fn(u64, u64) -> bool) -> PautaResult<PathBuf> {
     download_from(&model.url(), &models_dir()?, model, progress).await
 }
 
@@ -134,7 +139,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let last = std::sync::Mutex::new((0, 0));
         let p = download_from(&format!("http://127.0.0.1:{port}/m.bin"), dir.path(), WhisperModel::Base, |a, b| {
-            *last.lock().unwrap() = (a, b)
+            *last.lock().unwrap() = (a, b);
+            true
         })
         .await
         .unwrap();
@@ -143,6 +149,28 @@ mod tests {
         assert!(status(dir.path(), WhisperModel::Base).downloaded);
         assert!(!status(dir.path(), WhisperModel::Small).downloaded);
         assert!(!p.with_extension("part").exists());
+    }
+
+    #[tokio::test]
+    async fn canceled_download_leaves_no_file() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            let head = "HTTP/1.1 200 OK\r\ncontent-length: 10000\r\nconnection: close\r\n\r\n";
+            sock.write_all(head.as_bytes()).await.unwrap();
+            let _ = sock.write_all(&[7u8; 10_000]).await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let err = download_from(&format!("http://127.0.0.1:{port}/m.bin"), dir.path(), WhisperModel::Base, |_, _| false)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("cancelado"), "{err}");
+        assert!(!status(dir.path(), WhisperModel::Base).downloaded);
+        assert!(!model_path(dir.path(), WhisperModel::Base).with_extension("part").exists());
     }
 
     #[test]
