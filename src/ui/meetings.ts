@@ -475,13 +475,22 @@ export function setupMeetings(hooks: MeetingsHooks) {
       </div>`;
   }
 
+  /** Tempo da fala desde o início da reunião (mm:ss, ou h:mm:ss); sem reunião, a hora. */
+  function since(iso: string) {
+    if (!current) return hhmm(iso);
+    const s = Math.max(0, Math.round((Date.parse(iso) - Date.parse(current.summary.started_at)) / 1000));
+    const two = (n: number) => String(n).padStart(2, "0");
+    const h = Math.floor(s / 3600);
+    return h ? `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;
+  }
+
   function turnHtml(t: MeetingTurn, hl: (s: string) => string = esc) {
     const other = t.origin === "outros";
-    return `<div class="turn${other ? " other" : ""}"><span class="tm">${hhmm(t.at_iso)}</span><span class="who">${other ? "Cliente" : "Eu"}</span><span>${hl(t.text)}</span></div>`;
+    return `<div class="turn${other ? " other" : ""}"><span class="tm" title="${hhmm(t.at_iso)}">${since(t.at_iso)}</span><span class="who">${other ? "Cliente" : "Eu"}</span><span>${hl(t.text)}</span></div>`;
   }
 
   function qaHtml(q: MeetingQuestion, acts: string) {
-    return `<div class="qa"><p class="qq"><span class="tm">${hhmm(q.at_iso)}</span>${esc(q.excerpt)}</p>${
+    return `<div class="qa"><p class="qq"><span class="tm" title="${hhmm(q.at_iso)}">${since(q.at_iso)}</span>${esc(q.excerpt)}</p>${
       q.answer
         ? `<p class="ans">${esc(q.answer)}</p>${q.sources
             .map((s) => `<div class="cite"><span class="ref">${esc(s.title)} · ${esc(s.locator)} · ${esc(hostOf(s.source_url))}</span><q>${esc(s.excerpt)}</q></div>`)
@@ -1157,6 +1166,9 @@ export function setupMeetings(hooks: MeetingsHooks) {
       case "error":
         // Persistente e acima dos modais.
         hooks.toast(`Falha na transcrição ao vivo: ${u.message}`, "error");
+        return;
+      case "no_voice":
+        hooks.toast(u.message, "error");
         return;
       case "ended": {
         const ended = liveId;

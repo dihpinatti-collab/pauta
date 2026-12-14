@@ -236,6 +236,8 @@ export type LiveUpdate =
   | { kind: "question"; question: MeetingQuestion }
   | { kind: "cost"; month_spent_usd: number; month_limit_usd: number; warn: boolean }
   | { kind: "error"; message: string }
+  /** Nenhuma voz captada desde o início: microfone ou saída de áudio errados. */
+  | { kind: "no_voice"; message: string }
   | { kind: "reconnected"; origin: TurnOrigin }
   | { kind: "ended" }
   /** Só a outra parte foi ao vivo: o canal Eu foi transcrito da gravação depois do fim. */

@@ -37,6 +37,8 @@ pub enum LiveUpdate {
     Question { question: MeetingQuestion },
     Cost { month_spent_usd: f64, month_limit_usd: f64, warn: bool },
     Error { message: String },
+    /// Nenhuma voz captada desde o início: microfone ou saída de áudio errados.
+    NoVoice { message: String },
     /// A transcrição ao vivo voltou depois de uma queda.
     Reconnected { origin: TurnOrigin },
     Ended,
@@ -76,6 +78,9 @@ pub struct LiveConfig {
     /// falas. Passou disso, o resto fica só na gravação ("Transcrever depois"): um motor
     /// local atrasado não segura o fim da reunião.
     pub stop_grace: Duration,
+    /// Sem nenhuma voz captada por este tempo (fora da pausa), avisa uma vez: microfone
+    /// desligado ou saída de áudio errada deixariam a gravação vazia sem ninguém notar.
+    pub silence_warning: Duration,
 }
 
 impl LiveConfig {
@@ -108,6 +113,7 @@ impl LiveConfig {
             retry_max: Duration::from_secs(20),
             recovered_after: Duration::from_secs(3),
             stop_grace: Duration::from_secs(3),
+            silence_warning: Duration::from_secs(15),
         }
     }
 }
@@ -115,6 +121,7 @@ impl LiveConfig {
 /// Repassa o áudio da captura: primeiro para a gravação local, depois para a
 /// transcrição. A transcrição nunca segura a captura: se estiver atrasada ou fora do
 /// ar, o trecho fica só na gravação. Pausada, nada é gravado nem enviado.
+#[allow(clippy::too_many_arguments)]
 async fn forward(
     origin: TurnOrigin,
     mut rx: mpsc::Receiver<Vec<u8>>,
@@ -123,6 +130,7 @@ async fn forward(
     t0: Instant,
     control: Arc<LiveControl>,
     events: mpsc::Sender<ChannelEvent>,
+    heard: Arc<AtomicU64>,
 ) {
     loop {
         if control.stopped.load(Ordering::SeqCst) {
@@ -133,6 +141,7 @@ async fn forward(
                 if control.paused.load(Ordering::SeqCst) || control.stopped.load(Ordering::SeqCst) {
                     continue;
                 }
+                heard.fetch_add(pcm.len() as u64, Ordering::SeqCst);
                 if let Some(w) = recorder.as_mut() {
                     if let Err(e) = w.push(t0.elapsed().as_millis() as u64, &pcm) {
                         recorder = None;
@@ -267,6 +276,9 @@ where
     let t0_utc = chrono::Utc::now();
     let mut channel_tasks = Vec::new();
     let mut forward_tasks = Vec::new();
+    // Bytes de voz que chegaram dos dois canais (fora da pausa): zero por muito tempo
+    // quer dizer microfone ou saída de áudio errados.
+    let heard = Arc::new(AtomicU64::new(0));
     for (origin, audio, engine_cfg) in [
         (TurnOrigin::Diretor, director_audio, cfg.director),
         (TurnOrigin::Outros, others_audio, cfg.others),
@@ -294,7 +306,7 @@ where
             )));
             to_engine_tx
         });
-        forward_tasks.push(tokio::spawn(forward(origin, audio, engine_tx, recorder, t0, control.clone(), ev_tx.clone())));
+        forward_tasks.push(tokio::spawn(forward(origin, audio, engine_tx, recorder, t0, control.clone(), ev_tx.clone(), heard.clone())));
     }
     drop(ev_tx);
 
@@ -318,9 +330,22 @@ where
 
     let mut stop_check = tokio::time::interval(Duration::from_millis(200));
     let mut stop_deadline: Option<tokio::time::Instant> = None;
+    let mut silence_warned = false;
     loop {
         tokio::select! {
             _ = stop_check.tick() => {
+                if !silence_warned
+                    && heard.load(Ordering::SeqCst) == 0
+                    && t0.elapsed() >= cfg.silence_warning
+                    && !control.paused.load(Ordering::SeqCst)
+                    && !control.stopped.load(Ordering::SeqCst)
+                {
+                    silence_warned = true;
+                    log::warn!("nenhuma voz captada nos primeiros {} s", cfg.silence_warning.as_secs());
+                    on_update(LiveUpdate::NoVoice {
+                        message: "Nenhuma voz captada até agora. Confira o microfone e a saída de áudio do Windows; sem som, não haverá o que transcrever.".into(),
+                    });
+                }
                 if control.stopped.load(Ordering::SeqCst) {
                     let deadline = *stop_deadline.get_or_insert_with(|| tokio::time::Instant::now() + cfg.stop_grace);
                     if tokio::time::Instant::now() >= deadline {
@@ -484,7 +509,9 @@ pub async fn transcribe_recording(
     }
     if all.is_empty() {
         return match only {
-            None => Err(crate::error::PautaError::NotFound("Esta reunião não tem gravação local.".into())),
+            None => Err(crate::error::PautaError::NotFound(
+                "Nenhuma voz foi captada nesta reunião, então não há o que transcrever. Confira o microfone e a saída de áudio do Windows antes da próxima.".into(),
+            )),
             Some(_) => Ok(0),
         };
     }
@@ -1032,6 +1059,53 @@ mod tests {
         assert!(d.summary.ended_at.is_some());
         assert!(d.turns.is_empty(), "a fala atrasada não entra depois do fim");
         assert_eq!(read_track(&rec.path().join("outros")).unwrap().len(), 1, "o áudio ficou na gravação");
+        drop((d_tx, o_tx));
+    }
+
+    /// Nenhuma voz nos primeiros segundos: um aviso só, para conferir microfone e saída.
+    #[tokio::test]
+    async fn warns_once_when_no_voice_is_heard() {
+        let (db, mid) = setup();
+        let mut cfg = LiveConfig::with_engines(None, None);
+        cfg.silence_warning = Duration::from_millis(300);
+        let (d_tx, d_rx) = mpsc::channel(16);
+        let (o_tx, o_rx) = mpsc::channel(16);
+        let control = Arc::new(LiveControl::default());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let s2 = seen.clone();
+        let task = tokio::spawn(run_live(db.clone(), mid.clone(), cfg, d_rx, o_rx, control.clone(), no_answer(), move |u| {
+            if let LiveUpdate::NoVoice { message } = u {
+                s2.lock().unwrap().push(message);
+            }
+        }));
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        control.stopped.store(true, Ordering::SeqCst);
+        task.await.unwrap().unwrap();
+        let msgs = seen.lock().unwrap().clone();
+        assert_eq!(msgs.iter().filter(|m| m.contains("Nenhuma voz")).count(), 1, "{msgs:?}");
+        drop((d_tx, o_tx));
+    }
+
+    #[tokio::test]
+    async fn no_silence_warning_when_voice_arrives() {
+        let (db, mid) = setup();
+        let mut cfg = LiveConfig::with_engines(None, None);
+        cfg.silence_warning = Duration::from_millis(300);
+        let (d_tx, d_rx) = mpsc::channel(16);
+        let (o_tx, o_rx) = mpsc::channel(16);
+        let control = Arc::new(LiveControl::default());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let s2 = seen.clone();
+        let task = tokio::spawn(run_live(db.clone(), mid.clone(), cfg, d_rx, o_rx, control.clone(), no_answer(), move |u| {
+            if let LiveUpdate::NoVoice { message } = u {
+                s2.lock().unwrap().push(message);
+            }
+        }));
+        o_tx.send(vec![3u8; 4_800]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        control.stopped.store(true, Ordering::SeqCst);
+        task.await.unwrap().unwrap();
+        assert!(seen.lock().unwrap().iter().all(|m| !m.contains("Nenhuma voz")));
         drop((d_tx, o_tx));
     }
 
