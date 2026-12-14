@@ -378,6 +378,8 @@ mod platform {
     ) {
         let _ = wasapi::initialize_mta();
         let mut backoff_ms = 300u64;
+        // Último erro registrado: a mesma falha repetida no backoff entra no log uma vez só.
+        let mut last_err = String::new();
 
         while !control.stopped.load(Ordering::SeqCst) && !tx.is_closed() {
             match run_single_session(
@@ -389,8 +391,13 @@ mod platform {
                 &tx,
             ) {
                 Ok(()) => break,
-                Err(_) => {
+                Err(e) => {
                     // Dispositivo desconectado, alterado ou invalidado: tenta reabrir com backoff.
+                    let msg = e.to_string();
+                    if msg != last_err {
+                        log::warn!("captura de áudio ({}) falhou: {msg}", channel_label(origin));
+                        last_err = msg;
+                    }
                     control.set_level(origin, 0.0);
                     let mut slept = 0u64;
                     while slept < backoff_ms && !control.stopped.load(Ordering::SeqCst) {
@@ -413,6 +420,11 @@ mod platform {
         tx: &mpsc::Sender<AudioChunk>,
     ) -> PautaResult<()> {
         let device = open_device(origin, device_id)?;
+        log::info!(
+            "captura de áudio ({}) aberta em: {}",
+            channel_label(origin),
+            device.get_friendlyname().unwrap_or_default()
+        );
         let active_id = device.get_id().ok();
         let mut audio_client = device.get_iaudioclient().map_err(|e| {
             PautaError::Internal(format!(
