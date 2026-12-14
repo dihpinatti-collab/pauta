@@ -222,6 +222,9 @@ pub struct MeetingSummary {
     /// Motivo de interrupção (transcrição caiu, app fechado na gravação). `None` = fim normal.
     #[serde(default)]
     pub end_reason: Option<String>,
+    /// Reunião sigilosa: nada sai do PC (sem ao vivo, sem OpenAI); transcrição local no fim.
+    #[serde(default)]
+    pub confidential: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -400,6 +403,7 @@ impl Database {
             started_at,
             ended_at: None,
             end_reason: None,
+            confidential: false,
             scope: input.scope.trim().to_string(),
             cost_usd: 0.0,
             client_key,
@@ -554,6 +558,39 @@ impl Database {
         Ok(conn.execute("DELETE FROM meeting_turns WHERE meeting_id = ?1", params![meeting_id])?)
     }
 
+    /// Guarda uma fala da retranscrição em andamento, fora da lista visível.
+    pub fn append_staged_turn(&self, meeting_id: &str, origin: TurnOrigin, at_iso: &str, text: &str) -> PautaResult<()> {
+        let encrypted = protect_string(text)?;
+        self.lock()?.execute(
+            "INSERT INTO meeting_turns_staging (id, meeting_id, origin, at_iso, text_enc) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![Uuid::new_v4().to_string(), meeting_id, origin.as_str(), at_iso, encrypted],
+        )?;
+        Ok(())
+    }
+
+    /// Descarta as falas em espera de uma retranscrição que não chegou ao fim.
+    pub fn clear_staged_turns(&self, meeting_id: &str) -> PautaResult<()> {
+        self.lock()?.execute("DELETE FROM meeting_turns_staging WHERE meeting_id = ?1", params![meeting_id])?;
+        Ok(())
+    }
+
+    /// Troca, numa transação só, as falas da reunião pelas que estão em espera, numeradas
+    /// pelo horário.
+    pub fn commit_staged_turns(&self, meeting_id: &str) -> PautaResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM meeting_turns WHERE meeting_id = ?1", params![meeting_id])?;
+        tx.execute(
+            "INSERT INTO meeting_turns (id, meeting_id, seq, origin, at_iso, text_enc)
+             SELECT id, meeting_id, ROW_NUMBER() OVER (ORDER BY at_iso ASC, rowid ASC), origin, at_iso, text_enc
+             FROM meeting_turns_staging WHERE meeting_id = ?1",
+            params![meeting_id],
+        )?;
+        tx.execute("DELETE FROM meeting_turns_staging WHERE meeting_id = ?1", params![meeting_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Reordena as falas pelo horário (para encaixar falas transcritas depois, a partir
     /// da gravação, entre as que vieram ao vivo).
     pub fn renumber_turns_by_time(&self, meeting_id: &str) -> PautaResult<()> {
@@ -569,6 +606,18 @@ impl Database {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Marca ou desmarca a reunião como sigilosa e devolve o resumo atualizado.
+    pub fn set_meeting_confidential(&self, meeting_id: &str, confidential: bool) -> PautaResult<MeetingSummary> {
+        let n = self.lock()?.execute(
+            "UPDATE meetings SET confidential = ?1 WHERE id = ?2",
+            params![confidential as i64, meeting_id],
+        )?;
+        if n == 0 {
+            return Err(PautaError::NotFound("Reunião não encontrada.".into()));
+        }
+        Ok(self.get_meeting_detail(meeting_id)?.summary)
     }
 
     pub fn meeting_exists(&self, meeting_id: &str) -> PautaResult<bool> {
@@ -654,7 +703,7 @@ impl Database {
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id AND q.state = 'pendente') AS pend_q,
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id) AS total_q,
                 (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id) AS turns_c,
-                m.end_reason
+                m.end_reason, m.confidential
              FROM meetings m
              WHERE (?1 IS NULL
                 OR LOWER(m.title) LIKE ?1
@@ -682,6 +731,7 @@ impl Database {
                 total_questions: r.get(12)?,
                 turns_count: r.get(13)?,
                 end_reason: r.get(14)?,
+                confidential: r.get::<_, i64>(15)? != 0,
             })
         })?;
 
@@ -748,7 +798,7 @@ impl Database {
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id AND q.state = 'pendente'),
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id),
                     (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id),
-                    m.end_reason
+                    m.end_reason, m.confidential
                  FROM meetings m
                  WHERE m.id = ?1",
                 params![meeting_id],
@@ -771,6 +821,7 @@ impl Database {
                         total_questions: r.get(12)?,
                         turns_count: r.get(13)?,
                         end_reason: r.get(14)?,
+                        confidential: r.get::<_, i64>(15)? != 0,
                     })
                 },
             )
@@ -1205,4 +1256,17 @@ mod tests {
         assert_eq!(listed[0].end_reason.as_deref(), Some("sem créditos (insufficient_quota)"));
     }
 
+
+    #[test]
+    fn meeting_starts_normal_and_can_be_marked_confidential() {
+        let db = Database::open_in_memory().unwrap();
+        let m = db.create_meeting(&sample_input(true)).unwrap();
+        assert!(!m.confidential);
+        assert!(!db.get_meeting_detail(&m.id).unwrap().summary.confidential);
+        let s = db.set_meeting_confidential(&m.id, true).unwrap();
+        assert!(s.confidential);
+        assert!(db.list_meetings(None, false).unwrap()[0].confidential);
+        assert!(!db.set_meeting_confidential(&m.id, false).unwrap().confidential);
+        assert!(db.set_meeting_confidential("nao-existe", true).is_err());
+    }
 }
