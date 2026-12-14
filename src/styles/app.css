@@ -177,9 +177,23 @@ svg.i {
   cursor: default;
   color: var(--ink);
 }
-.menu-pop button:hover {
+.menu-pop button {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+.menu-pop button .num {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.menu-pop button:hover:not(:disabled),
+.menu-pop button:hover:not(:disabled) .num {
   background: var(--stamp-deep);
   color: #fff;
+}
+.menu-pop button:disabled {
+  color: var(--ink-3);
+  opacity: 0.6;
 }
 .menu-pop hr {
   border: 0;
@@ -288,12 +302,107 @@ svg.i {
 /* toolbar */
 .toolbar {
   flex: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: var(--u);
   padding: var(--u) 12px;
   border-bottom: 1px solid var(--chrome-lo);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+.toolbar .tb-l,
+.toolbar .tb-r {
+  display: flex;
+  align-items: center;
+  gap: var(--u);
+  min-width: 0;
+}
+.toolbar .tb-r {
+  justify-content: flex-end;
+}
+.toolbar [hidden] {
+  display: none !important;
+}
+.btn.icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.btn.sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+/* link: ação secundária sem caixa */
+.link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--stamp-deep);
+  cursor: default;
+}
+.link:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.link:disabled {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+/* controle segmentado: etapas da reunião e "Onde" */
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  background: rgba(214, 223, 231, 0.7);
+  border: 1px solid var(--chrome-edge);
+  border-radius: 7px;
+  box-shadow: inset 0 1px 2px rgba(52, 78, 104, 0.08);
+}
+.seg button {
+  border: 0;
+  background: none;
+  height: 22px;
+  padding: 0 14px;
+  border-radius: 5px;
+  cursor: default;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+}
+.seg button:hover:not(:disabled):not([aria-pressed="true"]) {
+  color: var(--ink);
+}
+.seg button[aria-pressed="true"] {
+  background: #fff;
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(52, 78, 104, 0.18);
+}
+.seg button:disabled {
+  color: var(--ink-3);
+  opacity: 0.5;
+}
+/* ponto vermelho de gravação */
+.live {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--urgent);
+  box-shadow: 0 0 0 3px rgba(156, 43, 43, 0.16);
+  flex: none;
+  display: inline-block;
+}
+.live.paused {
+  background: var(--chrome-lo);
+  box-shadow: none;
+}
+.live[hidden] {
+  display: none;
 }
 .btn {
   display: inline-flex;
@@ -357,7 +466,6 @@ svg.i {
   box-shadow: 1px 0 0 rgba(255, 255, 255, 0.8);
 }
 .search {
-  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -509,13 +617,7 @@ svg.i {
   color: var(--urgent) !important;
 }
 .side .foot {
-  margin-top: auto;
-  padding: 12px 16px 0;
-  border-top: 1px solid var(--chrome-lo);
-}
-.side .foot .btn {
-  width: 100%;
-  justify-content: center;
+  padding: 6px 16px 0 40px;
 }
 
 /* account marks by shape (never by colour) */
@@ -957,38 +1059,6 @@ svg.i {
   align-items: center;
   justify-content: center;
   color: var(--ink-3);
-}
-
-/* agent tab (visível e desativada na v0: Em breve) */
-.tab-agent {
-  flex: none;
-  width: 30px;
-  border: 0;
-  border-left: 1px solid var(--chrome-lo);
-  background: transparent;
-  cursor: not-allowed;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 12px 0;
-  color: var(--ink-2);
-  opacity: 0.72;
-}
-.tab-agent span {
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-}
-.tab-agent .soon {
-  font-family: var(--mono);
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--stamp-deep);
 }
 
 /* status bar */
