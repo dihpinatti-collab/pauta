@@ -22,6 +22,8 @@ export interface MeetingSummary {
   pending_questions: number;
   total_questions: number;
   turns_count: number;
+  /** Por que a reunião foi interrompida (transcrição caiu, app fechado). `null` = fim normal. */
+  end_reason: string | null;
 }
 
 export interface QuestionSource {
@@ -262,7 +264,7 @@ function createMock(): MeetingsApi {
         platform: "teams", mode: "remota", started_at: at(0, 14, 0), ended_at: at(0, 14, 42),
         scope: "Revisar a cláusula 7.2 do contrato de fornecimento e créditos de uso e consumo.",
         cost_usd: 0.84, client_key: "clienteexemplo.com.br", expires_at: at(-90, 14, 0),
-        pending_questions: 1, total_questions: 2, turns_count: 4,
+        pending_questions: 1, total_questions: 2, turns_count: 4, end_reason: null,
       },
       participants: [{ id: "p1", name: "Marina Lopes", email: "marina@clienteexemplo.com.br" }],
       consent: { recorded_at: at(0, 14, 0), participants: "Marina Lopes", mode: "remota", notice_text: notice, confirmed: true },
@@ -289,6 +291,7 @@ function createMock(): MeetingsApi {
         platform: "presencial", mode: "presencial", started_at: at(1, 16, 0), ended_at: at(1, 16, 50),
         scope: "Simular a retenção na liquidação financeira.", cost_usd: 0.52, client_key: null, expires_at: at(-89, 16, 0),
         pending_questions: 0, total_questions: 0, turns_count: 0,
+        end_reason: "A conta da OpenAI está sem créditos ou atingiu a cota da API. (insufficient_quota)",
       },
       participants: [{ id: "p2", name: "Paulo Mendes", email: null }],
       consent: { recorded_at: at(1, 16, 0), participants: "Paulo Mendes", mode: "presencial", notice_text: notice, confirmed: true },
@@ -379,7 +382,7 @@ function createMock(): MeetingsApi {
       const summary: MeetingSummary = {
         id: `m${now.getTime()}`, title: input.title || "Nova gravação", client_name: input.client_name, platform: input.platform, mode: input.mode,
         started_at: now.toISOString(), ended_at: null, scope: input.scope, cost_usd: 0, client_key: null,
-        expires_at: new Date(now.getTime() + 90 * 86400000).toISOString(), pending_questions: 0, total_questions: 0, turns_count: 0,
+        expires_at: new Date(now.getTime() + 90 * 86400000).toISOString(), pending_questions: 0, total_questions: 0, turns_count: 0, end_reason: null,
       };
       details.unshift({
         summary, participants: [], consent: { recorded_at: now.toISOString(), participants: "", mode: input.mode, notice_text: input.consent_notice_text, confirmed: true },

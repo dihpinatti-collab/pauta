@@ -196,9 +196,11 @@ pub async fn start_live_meeting(
         })
         .await;
         drop(capture);
-        let _ = db.finish_meeting(&mid, &chrono::Utc::now().to_rfc3339());
+        // Sucesso: `run_live` já gravou o fim (e o motivo, se a transcrição caiu).
         if let Err(e) = result {
-            let _ = app.emit(LIVE_EVENT, &crate::live::LiveUpdate::Error { message: e.to_string() });
+            let msg = e.to_string();
+            let _ = db.finish_meeting_with_reason(&mid, &chrono::Utc::now().to_rfc3339(), Some(&msg));
+            let _ = app.emit(LIVE_EVENT, &crate::live::LiveUpdate::Error { message: msg });
             let _ = app.emit(LIVE_EVENT, &crate::live::LiveUpdate::Ended);
         }
         if let Some(state) = app.try_state::<LiveState>() {

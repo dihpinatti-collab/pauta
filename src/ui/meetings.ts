@@ -46,11 +46,17 @@ const dayLabel = (iso: string) => {
   return diff === 0 ? `Hoje — ${long}` : diff === 1 ? `Ontem — ${long}` : long.charAt(0).toUpperCase() + long.slice(1);
 };
 const usd = (v: number) => `US$ ${v.toFixed(2).replace(".", ",")}`;
-const duration = (m: MeetingSummary) => {
-  if (!m.ended_at) return "ao vivo";
-  const min = Math.max(1, Math.round((new Date(m.ended_at).getTime() - new Date(m.started_at).getTime()) / 60000));
-  return `${min} min`;
+/** Duração real: segundos abaixo de 1 min (uma queda em 3 s não vira "1 min"). */
+export const formatDuration = (startedIso: string, endedIso: string): string => {
+  const s = Math.max(0, Math.round((new Date(endedIso).getTime() - new Date(startedIso).getTime()) / 1000));
+  if (s < 60) return `${s} s`;
+  const min = Math.round(s / 60);
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min`;
 };
+/** Sem fim registrado só é "ao vivo" se for a gravação em andamento. */
+const duration = (m: MeetingSummary, liveId: string | null) =>
+  m.ended_at ? formatDuration(m.started_at, m.ended_at) : m.id === liveId ? "ao vivo" : "sem fim registrado";
+const stampLabel = (m: MeetingSummary) => (m.end_reason ? "Interrompida" : m.ended_at ? "Gravada" : "Sem fim");
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 type Draft = { to: string; subject: string; body: string; account_id?: string };
 
@@ -189,7 +195,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         <span class="mark" title="${PNAME[m.platform]}"><svg><use href="#p-${m.platform}"/></svg></span>
         <span class="from">${esc(m.client_name || (rec ? "Gravando…" : "Sem cliente"))}</span>
         <span class="subj"><b>${esc(m.title)}</b>${m.scope ? ` — ${esc(m.scope)}` : ""}</span>
-        <span class="time">${rec ? `<span class="num" data-liveclock>${liveClock()}</span>` : `${hhmm(m.started_at)} · ${duration(m)}`}</span></div>`;
+        <span class="time">${rec ? `<span class="num" data-liveclock>${liveClock()}</span>` : `${hhmm(m.started_at)} · ${duration(m, liveId)}${m.end_reason ? ` · <span class="interrupted" title="${esc(m.end_reason)}">interrompida</span>` : ""}`}</span></div>`;
     }
     rowsEl.innerHTML =
       html ||
@@ -300,9 +306,12 @@ export function setupMeetings(hooks: MeetingsHooks) {
       const unsaved = minutesDraft.get(m.id);
       const draft = unsaved ?? detail.minutes?.draft ?? defaultMinutes(detail);
       const note = unsaved !== undefined ? "Alterações não salvas." : detail.minutes ? (detail.minutes.approved ? "Ata aprovada." : "Rascunho salvo.") : "Rascunho ainda não salvo.";
-      body = `<textarea class="minutes-edit" id="minutesText" aria-label="Rascunho da ata">${esc(draft)}</textarea>
+      // Sem falas não há o que aprovar: a ata sairia vazia como se a reunião tivesse acontecido.
+      const empty = detail.turns.length === 0;
+      body = `${empty ? `<p class="notice" role="note">Esta reunião não tem falas transcritas, então a ata não pode ser aprovada. Você pode escrever um rascunho à mão.</p>` : ""}
+        <textarea class="minutes-edit" id="minutesText" aria-label="Rascunho da ata">${esc(draft)}</textarea>
         <div class="minutes-foot"><span class="grow" id="minutesNote">${note}</span>
-        <button class="btn" type="button" id="minutesSave">Salvar rascunho</button><button class="btn primary" type="button" id="minutesApprove">Aprovar ata</button></div>`;
+        <button class="btn" type="button" id="minutesSave">Salvar rascunho</button><button class="btn primary" type="button" id="minutesApprove"${empty ? ' disabled title="Sem falas transcritas"' : ""}>Aprovar ata</button></div>`;
     }
     const links = detail.related_emails.length
       ? `<ul>${detail.related_emails
@@ -325,8 +334,9 @@ export function setupMeetings(hooks: MeetingsHooks) {
         </dl></div>
         ${m.id === liveId
           ? `<div class="stamp recording" aria-label="Gravando agora"><span class="rec-dot" aria-hidden="true"></span>${livePaused ? "Pausada" : "Gravando"}<b class="num" data-liveclock>${liveClock()}</b>`
-          : `<div class="stamp" aria-label="Carimbo de gravação">${m.ended_at ? "Gravada" : "Ao vivo"}<b>${hhmm(m.started_at)}</b>`}${new Date(m.started_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })}<br>${PNAME[m.platform]}<span class="lido">${duration(m)}</span></div>
+          : `<div class="stamp${m.end_reason ? " interrupted" : ""}" aria-label="Carimbo de gravação">${stampLabel(m)}<b>${hhmm(m.started_at)}</b>`}${new Date(m.started_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })}<br>${PNAME[m.platform]}<span class="lido">${duration(m, liveId)}</span></div>
       </div>
+      ${m.end_reason ? `<p class="end-reason" role="note"><b>Interrompida</b> — ${esc(m.end_reason)}</p>` : ""}
       <div class="mtabs" role="tablist">
         ${(
           [

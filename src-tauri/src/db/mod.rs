@@ -8,7 +8,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::{PautaError, PautaResult};
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 3;
+pub const CURRENT_SCHEMA_VERSION: i32 = 4;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -139,6 +139,7 @@ impl Database {
                 ",
             )?;
             Self::migrate_to_v3(&mut conn)?;
+            Self::migrate_to_v4(&mut conn)?;
             return Ok(());
         }
 
@@ -155,8 +156,11 @@ impl Database {
         if user_version < 2 {
             Self::migrate_to_v2(&mut conn)?;
         }
-        if user_version < CURRENT_SCHEMA_VERSION {
+        if user_version < 3 {
             Self::migrate_to_v3(&mut conn)?;
+        }
+        if user_version < 4 {
+            Self::migrate_to_v4(&mut conn)?;
         }
 
         conn.execute_batch(
@@ -170,6 +174,22 @@ impl Database {
                 ON attachments(message_id);
             ",
         )?;
+        Ok(())
+    }
+
+    /// Migração v3 -> v4: motivo de interrupção da reunião ("Interrompida — motivo").
+    fn migrate_to_v4(conn: &mut Connection) -> PautaResult<()> {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let has: bool = tx.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('meetings') WHERE name = 'end_reason'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has {
+            tx.execute_batch("ALTER TABLE meetings ADD COLUMN end_reason TEXT;")?;
+        }
+        tx.execute_batch("PRAGMA user_version = 4;")?;
+        tx.commit()?;
         Ok(())
     }
 

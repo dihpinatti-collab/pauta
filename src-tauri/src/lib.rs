@@ -40,6 +40,9 @@ use crate::secrets::TokenCache;
 pub fn run() {
     let path = db_path().expect("Não foi possível preparar %APPDATA%\\Pauta");
     let database = Arc::new(Database::open(&path).expect("Falha ao abrir banco SQLite do Pauta"));
+    // Nenhuma reunião grava ainda: as que ficaram sem fim (app fechado no meio) deixam de
+    // aparecer como "ao vivo".
+    let _ = database.close_orphan_meetings();
     // Retenção automática de 90 dias executada imediatamente na abertura do app.
     let _ = database.purge_expired_meetings();
     let _ = database.seed_own_sample_norms();

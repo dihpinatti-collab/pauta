@@ -220,6 +220,7 @@ where
     let mut billed_bytes = 0u64;
     let mut tick = tokio::time::interval(cfg.budget_tick);
     tick.tick().await;
+    let mut blocked_reason: Option<String> = None;
 
     let bill = |db: &Database, billed: &mut u64| -> PautaResult<()> {
         let now_bytes = bytes.load(Ordering::SeqCst);
@@ -275,6 +276,7 @@ where
                 let s = db.budget_status()?;
                 on_update(LiveUpdate::Cost { month_spent_usd: s.spent_usd, month_limit_usd: s.limit_usd, warn: s.warn });
                 if s.blocked && !control.transcribe_blocked.swap(true, Ordering::SeqCst) {
+                    blocked_reason = Some(BLOCKED_MESSAGE.to_string());
                     on_update(LiveUpdate::Error {
                         message: format!("{BLOCKED_MESSAGE} A transcrição ao vivo foi desligada; a reunião continua."),
                     });
@@ -283,12 +285,19 @@ where
         }
     }
 
+    // Falha da transcrição que ainda estava ativa no fim vira o motivo da interrupção.
+    let mut reason = blocked_reason;
     for t in channel_tasks {
-        let _ = t.await;
+        if let Ok(Some(msg)) = t.await {
+            reason.get_or_insert(msg);
+        }
     }
     bill(&db, &mut billed_bytes)?;
     let s = db.budget_status()?;
     on_update(LiveUpdate::Cost { month_spent_usd: s.spent_usd, month_limit_usd: s.limit_usd, warn: s.warn });
+    // O fim fica gravado antes de avisar a interface: senão a lista recarrega e ainda
+    // mostra a reunião "ao vivo".
+    db.finish_meeting_with_reason(&meeting_id, &chrono::Utc::now().to_rfc3339(), reason.as_deref())?;
     on_update(LiveUpdate::Ended);
     Ok(())
 }
@@ -415,7 +424,10 @@ mod tests {
         assert!(err.contains("falha simulada") && err.contains("Nova tentativa"), "{err}");
         assert!(ups.iter().any(|u| matches!(u, LiveUpdate::Reconnected { .. })));
         assert!(matches!(ups.last(), Some(LiveUpdate::Ended)));
-        assert_eq!(db.get_meeting_detail(&mid).unwrap().turns.len(), 1);
+        let d = db.get_meeting_detail(&mid).unwrap();
+        assert_eq!(d.turns.len(), 1);
+        assert!(d.summary.ended_at.is_some(), "fim gravado antes do Ended");
+        assert_eq!(d.summary.end_reason, None, "transcrição voltou: fim normal");
     }
 
     /// Sem créditos não adianta reconectar: a transcrição do canal desliga com o motivo e
@@ -429,7 +441,7 @@ mod tests {
         let (o_tx, o_rx) = mpsc::channel(16);
         let updates = Arc::new(std::sync::Mutex::new(Vec::<LiveUpdate>::new()));
         let sink = updates.clone();
-        let task = tokio::spawn(run_live(db.clone(), mid, cfg, d_rx, o_rx, Arc::new(LiveControl::default()), no_answer(), move |u| {
+        let task = tokio::spawn(run_live(db.clone(), mid.clone(), cfg, d_rx, o_rx, Arc::new(LiveControl::default()), no_answer(), move |u| {
             sink.lock().unwrap().push(u)
         }));
 
@@ -446,6 +458,8 @@ mod tests {
         assert!(ups.iter().any(|u| matches!(u, LiveUpdate::Error { message } if message.contains("sem créditos") && message.contains("desligada"))));
         assert!(matches!(ups.last(), Some(LiveUpdate::Ended)));
         assert_eq!(db.budget_status().unwrap().spent_usd, 0.0, "nada foi enviado, nada é cobrado");
+        let reason = db.get_meeting_detail(&mid).unwrap().summary.end_reason.expect("reunião interrompida");
+        assert!(reason.contains("insufficient_quota"), "{reason}");
     }
 
     fn setup() -> (Arc<Database>, String) {

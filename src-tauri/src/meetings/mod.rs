@@ -204,6 +204,9 @@ pub struct MeetingSummary {
     pub pending_questions: i64,
     pub total_questions: i64,
     pub turns_count: i64,
+    /// Motivo de interrupção (transcrição caiu, app fechado na gravação). `None` = fim normal.
+    #[serde(default)]
+    pub end_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -381,6 +384,7 @@ impl Database {
             mode: input.mode,
             started_at,
             ended_at: None,
+            end_reason: None,
             scope: input.scope.trim().to_string(),
             cost_usd: 0.0,
             client_key,
@@ -530,12 +534,33 @@ impl Database {
     }
 
     pub fn finish_meeting(&self, meeting_id: &str, ended_at: &str) -> PautaResult<()> {
+        self.finish_meeting_with_reason(meeting_id, ended_at, None)
+    }
+
+    /// Registra o fim; com `reason`, a reunião aparece como "Interrompida — motivo".
+    pub fn finish_meeting_with_reason(&self, meeting_id: &str, ended_at: &str, reason: Option<&str>) -> PautaResult<()> {
         let conn = self.lock()?;
         conn.execute(
-            "UPDATE meetings SET ended_at = ?1 WHERE id = ?2",
-            params![ended_at, meeting_id],
+            "UPDATE meetings SET ended_at = ?1, end_reason = ?2 WHERE id = ?3",
+            params![ended_at, reason.map(|r| r.chars().take(500).collect::<String>()), meeting_id],
         )?;
         Ok(())
+    }
+
+    /// Reuniões sem fim registrado de uma sessão anterior (app fechado ou travado durante a
+    /// gravação) deixam de parecer "ao vivo": o fim vira a hora da última fala, ou o início.
+    pub fn close_orphan_meetings(&self) -> PautaResult<usize> {
+        let conn = self.lock()?;
+        let n = conn.execute(
+            "UPDATE meetings
+                SET ended_at = COALESCE(
+                        (SELECT MAX(t.at_iso) FROM meeting_turns t WHERE t.meeting_id = meetings.id),
+                        started_at),
+                    end_reason = COALESCE(end_reason, 'O Pauta foi fechado durante a gravação.')
+              WHERE ended_at IS NULL",
+            [],
+        )?;
+        Ok(n)
     }
 
     pub fn add_meeting_cost(&self, meeting_id: &str, delta_usd: f64) -> PautaResult<()> {
@@ -585,7 +610,8 @@ impl Database {
                 m.started_at, m.ended_at, m.scope, m.cost_usd, m.client_key, m.expires_at,
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id AND q.state = 'pendente') AS pend_q,
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id) AS total_q,
-                (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id) AS turns_c
+                (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id) AS turns_c,
+                m.end_reason
              FROM meetings m
              WHERE (?1 IS NULL
                 OR LOWER(m.title) LIKE ?1
@@ -612,6 +638,7 @@ impl Database {
                 pending_questions: r.get(11)?,
                 total_questions: r.get(12)?,
                 turns_count: r.get(13)?,
+                end_reason: r.get(14)?,
             })
         })?;
 
@@ -677,7 +704,8 @@ impl Database {
                     m.started_at, m.ended_at, m.scope, m.cost_usd, m.client_key, m.expires_at,
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id AND q.state = 'pendente'),
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id),
-                    (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id)
+                    (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id),
+                    m.end_reason
                  FROM meetings m
                  WHERE m.id = ?1",
                 params![meeting_id],
@@ -699,6 +727,7 @@ impl Database {
                         pending_questions: r.get(11)?,
                         total_questions: r.get(12)?,
                         turns_count: r.get(13)?,
+                        end_reason: r.get(14)?,
                     })
                 },
             )
@@ -1091,4 +1120,33 @@ mod tests {
             .unwrap();
         assert_eq!(orphan_turns + orphan_qs + orphan_consents + orphan_min, 0);
     }
+
+    #[test]
+    fn orphan_meeting_is_closed_as_interrupted_and_reason_is_kept() {
+        let db = Database::open_in_memory().unwrap();
+        let m = db
+            .create_meeting(&CreateMeetingInput {
+                title: "Órfã".into(),
+                client_name: "Cliente".into(),
+                platform: MeetingPlatform::Teams,
+                mode: MeetingMode::Remota,
+                scope: "".into(),
+                client_key: None,
+                participants: vec![],
+                consent_confirmed: true,
+                consent_notice_text: LGPD_NOTICE_TEXT.into(),
+            })
+            .unwrap();
+        assert_eq!(db.get_meeting_detail(&m.id).unwrap().summary.ended_at, None);
+        assert_eq!(db.close_orphan_meetings().unwrap(), 1);
+        let s = db.get_meeting_detail(&m.id).unwrap().summary;
+        assert!(s.ended_at.is_some());
+        assert!(s.end_reason.unwrap().contains("fechado durante a gravação"));
+        assert_eq!(db.close_orphan_meetings().unwrap(), 0);
+
+        db.finish_meeting_with_reason(&m.id, "2026-12-14T10:00:03Z", Some("sem créditos (insufficient_quota)")).unwrap();
+        let listed = db.list_meetings(None, false).unwrap();
+        assert_eq!(listed[0].end_reason.as_deref(), Some("sem créditos (insufficient_quota)"));
+    }
+
 }
