@@ -4,13 +4,13 @@
 
 ## Platform
 
-web
+desktop (Windows 11)
 
-(Mockup em HTML. O produto final previsto é um app desktop Tauri para Windows e macOS; o mockup imita uma janela de app desktop.)
+App Tauri 2 para Windows 11, versão 0.4.0. O HTML começou como mockup e hoje é a interface do app; em `npm run dev` ele roda no navegador com dados de exemplo.
 
 ## Stack
 
-Mockup: HTML/CSS/JS estático, clicável, com dados de exemplo (escolha do usuário em 2026-12-11).
+Tauri 2 + Rust (SQLite com dados sensíveis cifrados por DPAPI, captura WASAPI) e interface em HTML/CSS/TypeScript sem framework. Servidor MCP `pauta-mcp` no mesmo crate.
 
 ## Users
 
@@ -30,15 +30,17 @@ O diferencial não é gravar: é responder certo. Base tributária local (LC 214
 
 ## Operating Context
 
-- Captura: Meetily + Whisper local; áudio do microfone e do sistema.
-- Respostas: Claude Desktop (assinatura) via MCP; Ollama local detecta perguntas e faz resumos.
+- Captura: o próprio Pauta grava microfone e som do sistema (WASAPI), em dois canais, e guarda o áudio cifrado no PC (local-first).
+- Transcrição: motor local whisper.cpp (padrão quando compilado com ele, sem custo, sem enviar áudio) ou OpenAI Realtime (pago, opcional). Escolha em Preferências › Transcrição.
+- Ata e resumo: Claude Desktop/Claude Code pela assinatura, via o servidor MCP `pauta-mcp`, que lê as reuniões e só grava rascunho de ata (aprovar continua no Pauta).
+- Respostas com fonte durante a reunião: OpenAI (exceção paga aprovada, com teto mensal).
 - E-mail: Thunderbird com Microsoft/Outlook, Gmail e um provedor IMAP; Claude lê via conector Gmail e MCP IMAP.
 - WhatsApp: extensão whatsapp-claude (não oficial), somente leitura; envio sempre manual.
 - Cálculo: calculadora-rtc-regime-regular da RFB rodando no PC.
 
 ## Capabilities and Constraints
 
-- Só software gratuito e de código aberto, mais IAs já assinadas (Claude, Microsoft 365 Family, Gemini). Sem API paga por uso.
+- Só software gratuito e de código aberto, mais IAs já assinadas (Claude, Microsoft 365 Family, Gemini). A OpenAI é a única API paga por uso: exceção aprovada pelo diretor, opcional, com teto mensal; o caminho padrão (transcrição local + Ata pelo MCP) não tem custo por uso.
 - Sem painel que responda sozinho: a detecção é automática, a resposta é sob pedido.
 - Curadoria só automática (decisão do usuário): toda resposta mostra trecho literal da norma, leva selo "não revisado" e é recusada sem fonte.
 - Toda gravação exige aviso aos participantes (LGPD) e botão de pausa.

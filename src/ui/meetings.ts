@@ -13,6 +13,7 @@ import {
 import { state } from "../state";
 import { escapeHtml as esc } from "./marks";
 import { openNoticeDialog } from "./noticeDialog";
+import { hideErrorToast } from "./toast";
 
 export interface MeetingsHooks {
   /** Entrou na seção: limpar a seleção de e-mail e desativar as ações de e-mail. */
@@ -21,7 +22,8 @@ export interface MeetingsHooks {
   openMail: (messageId: string) => void;
   /** Abre o compositor com rascunho (nunca envia). `onSent` roda só se o diretor enviar. */
   openDraft: (draft: Draft, onSent: () => Promise<void>) => void;
-  toast: (text: string) => void;
+  /** Aviso curto; com `"error"` fica na tela, acima dos modais, até o usuário fechar. */
+  toast: (text: string, kind?: "info" | "error") => void;
   /** Erro que precisa de atenção: mesma janela de alerta usada nos e-mails. */
   alert: (title: string, text: string) => void;
   openPrefs: () => void;
@@ -44,11 +46,17 @@ const dayLabel = (iso: string) => {
   return diff === 0 ? `Hoje — ${long}` : diff === 1 ? `Ontem — ${long}` : long.charAt(0).toUpperCase() + long.slice(1);
 };
 const usd = (v: number) => `US$ ${v.toFixed(2).replace(".", ",")}`;
-const duration = (m: MeetingSummary) => {
-  if (!m.ended_at) return "ao vivo";
-  const min = Math.max(1, Math.round((new Date(m.ended_at).getTime() - new Date(m.started_at).getTime()) / 60000));
-  return `${min} min`;
+/** Duração real: segundos abaixo de 1 min (uma queda em 3 s não vira "1 min"). */
+export const formatDuration = (startedIso: string, endedIso: string): string => {
+  const s = Math.max(0, Math.round((new Date(endedIso).getTime() - new Date(startedIso).getTime()) / 1000));
+  if (s < 60) return `${s} s`;
+  const min = Math.round(s / 60);
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min`;
 };
+/** Sem fim registrado só é "ao vivo" se for a gravação em andamento. */
+const duration = (m: MeetingSummary, liveId: string | null) =>
+  m.ended_at ? formatDuration(m.started_at, m.ended_at) : m.id === liveId ? "ao vivo" : "sem fim registrado";
+const stampLabel = (m: MeetingSummary) => (m.end_reason ? "Interrompida" : m.ended_at ? "Gravada" : "Sem fim");
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 type Draft = { to: string; subject: string; body: string; account_id?: string };
 
@@ -71,6 +79,10 @@ export function setupMeetings(hooks: MeetingsHooks) {
   let liveId: string | null = null;
   let livePaused = false;
   let liveStart = 0;
+  // Tempo pausado não conta no relógio; "Encerrando" vale do clique até o fim chegar.
+  let pausedMs = 0;
+  let pausedAt = 0;
+  let liveStopping = false;
   let liveTurns: { origin: string; at: string; text: string }[] = [];
   let livePartial: { origin: string; text: string } | null = null;
   let liveQuestions: MeetingQuestion[] = [];
@@ -187,7 +199,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         <span class="mark" title="${PNAME[m.platform]}"><svg><use href="#p-${m.platform}"/></svg></span>
         <span class="from">${esc(m.client_name || (rec ? "Gravando…" : "Sem cliente"))}</span>
         <span class="subj"><b>${esc(m.title)}</b>${m.scope ? ` — ${esc(m.scope)}` : ""}</span>
-        <span class="time">${rec ? `<span class="num" data-liveclock>${liveClock()}</span>` : `${hhmm(m.started_at)} · ${duration(m)}`}</span></div>`;
+        <span class="time">${rec ? `<span class="num" data-liveclock>${liveClock()}</span>` : `${hhmm(m.started_at)} · ${duration(m, liveId)}${m.end_reason ? ` · <span class="interrupted" title="${esc(m.end_reason)}">interrompida</span>` : ""}`}</span></div>`;
     }
     rowsEl.innerHTML =
       html ||
@@ -286,21 +298,24 @@ export function setupMeetings(hooks: MeetingsHooks) {
         ? detail.questions.map(questionCard).join("")
         : `<p class="none" style="padding:0">Nenhuma pergunta do cliente nesta reunião.</p>`;
     } else if (tab === "transcricao") {
-      body = detail.turns.length
+      body = `<div class="rec-info" id="recInfo" hidden></div>` + (detail.turns.length
         ? detail.turns
             .map(
               (t) =>
                 `<div class="turn-row${t.origin === "outros" ? " other" : ""}"><span class="tm">${hhmm(t.at_iso)}</span><span class="who">${t.origin === "outros" ? "Cliente" : "Diretor"}</span><span>${esc(t.text)}</span></div>`,
             )
             .join("")
-        : `<p class="none" style="padding:0">Sem falas transcritas.</p>`;
+        : `<p class="none" style="padding:0">Sem falas transcritas.</p>`);
     } else {
       const unsaved = minutesDraft.get(m.id);
       const draft = unsaved ?? detail.minutes?.draft ?? defaultMinutes(detail);
       const note = unsaved !== undefined ? "Alterações não salvas." : detail.minutes ? (detail.minutes.approved ? "Ata aprovada." : "Rascunho salvo.") : "Rascunho ainda não salvo.";
-      body = `<textarea class="minutes-edit" id="minutesText" aria-label="Rascunho da ata">${esc(draft)}</textarea>
+      // Sem falas não há o que aprovar: a ata sairia vazia como se a reunião tivesse acontecido.
+      const empty = detail.turns.length === 0;
+      body = `${empty ? `<p class="notice" role="note">Esta reunião não tem falas transcritas, então a ata não pode ser aprovada. Você pode escrever um rascunho à mão.</p>` : ""}
+        <textarea class="minutes-edit" id="minutesText" aria-label="Rascunho da ata">${esc(draft)}</textarea>
         <div class="minutes-foot"><span class="grow" id="minutesNote">${note}</span>
-        <button class="btn" type="button" id="minutesSave">Salvar rascunho</button><button class="btn primary" type="button" id="minutesApprove">Aprovar ata</button></div>`;
+        <button class="btn" type="button" id="minutesSave">Salvar rascunho</button><button class="btn primary" type="button" id="minutesApprove"${empty ? ' disabled title="Sem falas transcritas"' : ""}>Aprovar ata</button></div>`;
     }
     const links = detail.related_emails.length
       ? `<ul>${detail.related_emails
@@ -322,9 +337,10 @@ export function setupMeetings(hooks: MeetingsHooks) {
           <dt>Apagar em</dt><dd class="num">${new Date(m.expires_at).toLocaleDateString("pt-BR")}</dd>
         </dl></div>
         ${m.id === liveId
-          ? `<div class="stamp recording" aria-label="Gravando agora"><span class="rec-dot" aria-hidden="true"></span>${livePaused ? "Pausada" : "Gravando"}<b class="num" data-liveclock>${liveClock()}</b>`
-          : `<div class="stamp" aria-label="Carimbo de gravação">${m.ended_at ? "Gravada" : "Ao vivo"}<b>${hhmm(m.started_at)}</b>`}${new Date(m.started_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })}<br>${PNAME[m.platform]}<span class="lido">${duration(m)}</span></div>
+          ? `<div class="stamp recording" aria-label="Gravando agora"><span class="rec-dot" aria-hidden="true"></span>${liveStateLabel()}<b class="num" data-liveclock>${liveClock()}</b><span class="live-ctl">${liveButtons()}</span>`
+          : `<div class="stamp${m.end_reason ? " interrupted" : ""}" aria-label="Carimbo de gravação">${stampLabel(m)}<b>${hhmm(m.started_at)}</b>`}${new Date(m.started_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })}<br>${PNAME[m.platform]}<span class="lido">${duration(m, liveId)}</span></div>
       </div>
+      ${m.end_reason ? `<p class="end-reason" role="note"><b>Interrompida</b> — ${esc(m.end_reason)}</p>` : ""}
       <div class="mtabs" role="tablist">
         ${(
           [
@@ -349,6 +365,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
       };
     });
     $("#titleEdit").onclick = () => editTitle(m.id, m.title);
+    bindLiveButtons(readEl);
+    if (tab === "transcricao" && m.id !== liveId) void renderRecordingInfo(m.id, detail.turns.length);
     void renderSuggestions(m.id);
     const mt = document.getElementById("minutesText") as HTMLTextAreaElement | null;
     if (mt) {
@@ -511,8 +529,84 @@ export function setupMeetings(hooks: MeetingsHooks) {
     }
   }
 
+  function liveElapsedMs() {
+    const now = pausedAt || Date.now();
+    return now - liveStart - pausedMs;
+  }
+
+  function resetLiveClock(paused = false) {
+    liveStart = Date.now();
+    pausedMs = 0;
+    pausedAt = paused ? liveStart : 0;
+    liveStopping = false;
+  }
+
+  function liveStateLabel() {
+    return liveStopping ? "Encerrando…" : livePaused ? "Pausada" : "Gravando";
+  }
+
+  /** Controles da reunião ao vivo, iguais na gaveta do Agente e na tela da reunião. */
+  function liveButtons() {
+    const off = liveStopping ? " disabled" : "";
+    return `<button class="btn" type="button" data-live-pause${off}><svg class="i"><use href="#i-pause"/></svg>${livePaused ? "Retomar" : "Pausar"}</button>
+      <button class="btn danger" type="button" data-live-stop${off}>Encerrar</button>`;
+  }
+
+  function bindLiveButtons(root: ParentNode) {
+    root.querySelectorAll<HTMLButtonElement>("[data-live-pause]").forEach((b) => (b.onclick = () => void toggleLivePause()));
+    root.querySelectorAll<HTMLButtonElement>("[data-live-stop]").forEach((b) => (b.onclick = () => void stopLiveMeeting()));
+  }
+
+  function rerenderLive() {
+    if (drawer.classList.contains("open")) void renderLivePanel();
+    if (active && selected === liveId) void loadDetail();
+  }
+
+  async function toggleLivePause() {
+    if (!liveId || liveStopping) return;
+    const want = !livePaused;
+    // A tela muda na hora; o comando só troca uma flag e volta em seguida.
+    applyPause(want);
+    rerenderLive();
+    const s = await mapi.pauseLive(want).catch((e) => (showErr(e), null));
+    if (!s || s.paused !== want) {
+      applyPause(!want);
+      rerenderLive();
+    }
+  }
+
+  function applyPause(paused: boolean) {
+    if (paused && !pausedAt) pausedAt = Date.now();
+    if (!paused && pausedAt) {
+      pausedMs += Date.now() - pausedAt;
+      pausedAt = 0;
+    }
+    livePaused = paused;
+  }
+
+  async function stopLiveMeeting() {
+    if (!liveId || liveStopping) return;
+    const ok = await openNoticeDialog({
+      title: "Encerrar reunião",
+      lead: "A gravação para agora. O que ainda não foi transcrito fica na gravação local; use \"Transcrever depois\" se faltar alguma fala.",
+      details: [],
+      safeLabel: "Continuar gravando",
+      actionLabel: "Encerrar",
+      actionStyle: "danger",
+    });
+    if (!ok || !liveId) return;
+    liveStopping = true;
+    if (!pausedAt) pausedAt = Date.now();
+    rerenderLive();
+    await mapi.stopLive().catch((e) => {
+      liveStopping = false;
+      showErr(e);
+      rerenderLive();
+    });
+  }
+
   function liveClock() {
-    const s = Math.max(0, Math.floor((Date.now() - liveStart) / 1000));
+    const s = Math.max(0, Math.floor(liveElapsedMs() / 1000));
     const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
     const ss = String(s % 60).padStart(2, "0");
     return s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
@@ -564,14 +658,13 @@ export function setupMeetings(hooks: MeetingsHooks) {
       };
       return;
     }
-    const elapsed = Math.floor((Date.now() - liveStart) / 1000);
+    const elapsed = Math.max(0, Math.floor(liveElapsedMs() / 1000));
     const clock = `${String(Math.floor(elapsed / 3600)).padStart(2, "0")}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
     const title = list.find((m) => m.id === liveId)?.client_name ?? "";
     panel.innerHTML = `
       <div class="rec"><span class="live${livePaused ? " paused" : ""}" aria-hidden="true"></span>
-        <div class="t"><b>${livePaused ? "Pausada" : "Gravando"}</b><small>${esc(title)} · <span class="num" id="liveClock">${clock}</span></small></div>
-        <button class="btn" type="button" id="livePause"><svg class="i"><use href="#i-pause"/></svg>${livePaused ? "Retomar" : "Pausar"}</button>
-        <button class="btn danger" type="button" id="liveStop">Encerrar</button></div>
+        <div class="t"><b>${liveStateLabel()}</b><small>${esc(title)} · <span class="num" id="liveClock">${clock}</span></small></div>
+        ${liveButtons()}</div>
       ${liveError ? `<p class="err-line">${esc(liveError)}</p>` : ""}
       <h3 class="dsec">Transcrição ao vivo</h3>
       <div class="transcript" id="liveTranscript">${
@@ -599,22 +692,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       }`;
     const tr = document.getElementById("liveTranscript");
     if (tr) tr.scrollTop = tr.scrollHeight;
-    $("#livePause").onclick = async () => {
-      const s = await mapi.pauseLive(!livePaused).catch((e) => (showErr(e), null));
-      if (s) livePaused = s.paused;
-      void renderLivePanel();
-    };
-    $("#liveStop").onclick = async () => {
-      const ok = await openNoticeDialog({
-        title: "Encerrar reunião",
-        lead: "A transcrição para e o áudio deixa de ser enviado. As falas e perguntas já gravadas ficam na reunião.",
-        details: [],
-        safeLabel: "Continuar gravando",
-        actionLabel: "Encerrar",
-        actionStyle: "danger",
-      });
-      if (ok) await mapi.stopLive();
-    };
+    bindLiveButtons(panel);
     panel.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
       b.onclick = async () => {
         const q = liveQuestions.find((x) => x.id === b.dataset.copy)!;
@@ -637,11 +715,22 @@ export function setupMeetings(hooks: MeetingsHooks) {
       setDrawer(true);
       return;
     }
-    const [notice, status, detected] = await Promise.all([
+    const [notice, status, detected, tinfo] = await Promise.all([
       mapi.getLgpdNotice().catch(() => ""),
       mapi.getOpenAiStatus().catch(() => null),
       mapi.detectCallPlatform().catch(() => null),
+      mapi.getTranscriptionInfo().catch(() => null),
     ]);
+    // A gravação local sempre começa; sem motor pronto, a transcrição fica para depois.
+    const engineWarn = !tinfo
+      ? ""
+      : tinfo.settings.engine === "local"
+        ? tinfo.model.downloaded
+          ? ""
+          : "O modelo de transcrição local ainda não foi baixado: a reunião só grava e a transcrição fica para depois. Baixe em Preferências › Transcrição."
+        : status && !status.has_key
+          ? "Chave da OpenAI não cadastrada: a reunião só grava e a transcrição fica para depois. Informe em Agente › OpenAI e custos."
+          : "";
     const d = recDialog();
     let mode: MeetingMode = "remota";
     let timer: number | null = null;
@@ -666,7 +755,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
                 : "Entre na chamada neste computador. Seu microfone e o som do computador gravam em canais separados."
           }</p>
           <p class="rec-notice"><svg class="i"><use href="#i-shield"/></svg><span>${esc(notice)}</span></p>
-          ${status && !status.has_key ? `<p class="err-line">Chave da OpenAI não cadastrada: a gravação não começa. Informe em Agente › OpenAI e custos.</p>` : ""}
+          ${engineWarn ? `<p class="err-line">${esc(engineWarn)}</p>` : ""}
         </div>
         <div class="dfoot"><button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="recOk">Avisei, gravar</button></div>`;
       d.querySelectorAll<HTMLButtonElement>("[data-x]").forEach((x) => (x.onclick = () => d.close()));
@@ -731,7 +820,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       const st = await mapi.startLive(created.id);
       liveId = st.meeting_id;
       livePaused = false;
-      liveStart = Date.now();
+      resetLiveClock();
       liveTurns = [];
       liveQuestions = [];
       livePartial = null;
@@ -747,6 +836,41 @@ export function setupMeetings(hooks: MeetingsHooks) {
       hooks.alert("A gravação não começou", errText(e));
       if (active) await refresh();
     }
+  }
+
+  /** Gravação local: duração gravada e "Transcrever depois" (substitui as falas). */
+  async function renderRecordingInfo(mid: string, turns: number) {
+    const info = await mapi.getRecordingInfo(mid).catch(() => null);
+    const box = document.getElementById("recInfo");
+    if (!box || selected !== mid || !info?.has_recording) return;
+    const min = Math.max(1, Math.round(info.seconds / 60));
+    box.hidden = false;
+    box.innerHTML = `<span>Gravação local cifrada: <b class="num">${info.seconds < 60 ? `${Math.round(info.seconds)} s` : `${min} min`}</b> de voz.</span>
+      <button class="btn" type="button" id="recTranscribe">Transcrever depois</button>`;
+    $("#recTranscribe", box).onclick = async () => {
+      if (turns > 0) {
+        const ok = await openNoticeDialog({
+          title: "Transcrever a gravação",
+          lead: "A gravação inteira será transcrita de novo e as falas atuais desta reunião serão substituídas.",
+          details: [],
+          safeLabel: "Cancelar",
+          actionLabel: "Transcrever",
+        });
+        if (!ok) return;
+      }
+      const btn = $<HTMLButtonElement>("#recTranscribe", box);
+      btn.disabled = true;
+      btn.textContent = "Transcrevendo…";
+      try {
+        const n = await mapi.transcribeRecording(mid);
+        hooks.toast(n ? `Gravação transcrita: ${n} falas.` : "A gravação não tinha falas reconhecíveis.");
+        if (active) await refresh();
+      } catch (e) {
+        hooks.toast(`Não foi possível transcrever a gravação: ${errText(e)}`, "error");
+        btn.disabled = false;
+        btn.textContent = "Transcrever depois";
+      }
+    };
   }
 
   function onLive(u: LiveUpdate) {
@@ -765,14 +889,28 @@ export function setupMeetings(hooks: MeetingsHooks) {
         quota = { spent: u.month_spent_usd, limit: u.month_limit_usd, warn: u.warn };
         renderQuota();
         break;
+      case "backfilled":
+        hooks.toast(u.turns ? `Falas do canal Eu transcritas: ${u.turns}.` : "O canal Eu não tinha falas reconhecíveis.");
+        if (active) void refresh();
+        break;
+      case "reconnected":
+        liveError = "";
+        hideErrorToast();
+        hooks.toast("Transcrição ao vivo reconectada.");
+        break;
       case "error":
         liveError = u.message;
+        // Persistente e acima dos modais: antes só aparecia com a gaveta do Agente aberta.
+        hooks.toast(`Falha na transcrição ao vivo: ${u.message}`, "error");
         break;
       case "ended":
         liveId = null;
+        livePaused = false;
+        liveStopping = false;
         livePartial = null;
         tabAgent.querySelector(".live")?.setAttribute("hidden", "");
-        hooks.toast("Reunião encerrada. A ata pode ser escrita na aba Ata.");
+        if (liveError) hooks.toast(`Reunião interrompida: ${liveError}`, "error");
+        else hooks.toast("Reunião encerrada. A ata pode ser escrita na aba Ata.");
         if (active) void refresh();
         break;
     }
@@ -1011,7 +1149,9 @@ export function setupMeetings(hooks: MeetingsHooks) {
       $("#oaSave", d).onclick = async () => {
         try {
           const key = d.querySelector<HTMLInputElement>("#keyIn")?.value.trim();
-          if (key) await mapi.setOpenAiKey(key);
+          // A chave é conferida na OpenAI antes de salvar; chave recusada volta como erro.
+          const saved = key ? await mapi.setOpenAiKey(key) : null;
+          if (saved?.key_warning) hooks.toast(`Chave salva, mas a conferência falhou: ${saved.key_warning}`, "error");
           const lim = Number($<HTMLInputElement>("#limIn", d).value);
           if (lim && lim !== s.budget.limit_usd) await mapi.setMonthlyLimit(lim);
           const tr = $<HTMLInputElement>("#mTr", d).value.trim();
@@ -1021,6 +1161,91 @@ export function setupMeetings(hooks: MeetingsHooks) {
           }
           hooks.toast("Configurações da OpenAI salvas.");
           await render();
+        } catch (e) {
+          await render(errText(e));
+        }
+      };
+    };
+    await render();
+    if (!d.open) d.showModal();
+  }
+
+  /** Preferências › Transcrição: motor (local ou OpenAI), modelo local e economia. */
+  async function openTranscription() {
+    const d = dialog("transcDlg", "Transcrição");
+    const render = async (msg = "") => {
+      const t = await mapi.getTranscriptionInfo().catch((e) => (showErr(e), null));
+      if (!t) return;
+      const st = t.settings;
+      const perHour = (v: number) => (v === 0 ? "sem custo" : `cerca de ${usd(v)} por hora`);
+      const mb = (m: string, n: number, label = m) => `<option value="${m}"${st.local_model === m ? " selected" : ""}>${label} (${n} MB)</option>`;
+      d.querySelector(".dbody")!.innerHTML = `
+        <fieldset class="engine-pick">
+          <label class="pref-check"><input type="radio" name="eng" value="local"${st.engine === "local" ? " checked" : ""}${t.local_available ? "" : " disabled"} />
+            <span><b>Neste computador (recomendado)</b>
+            <small>${t.local_available ? `O áudio não sai da máquina. ${perHour(t.cost_per_hour_local)}. Mais lento em computadores sem placa de vídeo.` : "Esta versão do Pauta foi compilada sem o motor local."}</small></span></label>
+          <label class="pref-check"><input type="radio" name="eng" value="openai"${st.engine === "openai" ? " checked" : ""} />
+            <span><b>OpenAI (na nuvem)</b>
+            <small>O áudio da reunião é enviado à OpenAI. ${perHour(t.cost_per_hour_openai)}; precisa de créditos na conta.</small></span></label>
+        </fieldset>
+        <div class="budget-grid">
+          <span>Modelo local</span>
+          <span><select id="locModel">${mb("base", 148)}${mb("small", 488)}${mb("medium", 1533)}${mb("large_v3_turbo", 574, "large-v3-turbo — melhor qualidade, mais lento")}</select>
+          ${t.model.downloaded ? `<span class="muted">baixado</span>` : `<button class="btn" type="button" id="dlModel">Baixar…</button>`}</span>
+        </div>
+        <div class="meter-bar" id="dlBar" hidden><i style="width:0%"></i></div>
+        <label class="pref-check"><input type="checkbox" id="onlyOthers"${st.live_only_others ? " checked" : ""} />
+          <span><b>Transcrever ao vivo só a outra parte</b>
+          <small>O canal "Eu" fica só na gravação local e é transcrito ao final da reunião. Metade do áudio ao vivo.</small></span></label>
+        ${msg ? `<p class="err-line">${esc(msg)}</p>` : ""}`;
+      d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="trSave">Salvar</button>`;
+      d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
+      const read = (): typeof st => ({
+        engine: (d.querySelector<HTMLInputElement>("input[name=eng]:checked")?.value ?? st.engine) as typeof st.engine,
+        local_model: $<HTMLSelectElement>("#locModel", d).value as typeof st.local_model,
+        live_only_others: $<HTMLInputElement>("#onlyOthers", d).checked,
+      });
+      $<HTMLSelectElement>("#locModel", d).onchange = async () => {
+        await mapi.setTranscriptionSettings({ ...st, local_model: read().local_model }).catch((e) => showErr(e));
+        await render();
+      };
+      const dl = d.querySelector<HTMLButtonElement>("#dlModel");
+      if (dl)
+        dl.onclick = async () => {
+          const ok = await openNoticeDialog({
+            title: "Baixar o modelo de transcrição",
+            lead: `O Pauta vai baixar o modelo "${t.model.model}" do whisper.cpp (cerca de ${t.model.approx_mb} MB) do repositório público do projeto no Hugging Face. Depois disso a transcrição funciona sem internet.`,
+            details: [],
+            safeLabel: "Agora não",
+            actionLabel: "Baixar",
+          });
+          if (!ok) return;
+          dl.disabled = true;
+          const bar = $("#dlBar", d);
+          bar.hidden = false;
+          const off = await mapi.onModelDownload((p) => {
+            const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+            (bar.firstElementChild as HTMLElement).style.width = `${pct}%`;
+            dl.textContent = `Baixando… ${pct}%`;
+          });
+          try {
+            await mapi.downloadLocalModel();
+            hooks.toast("Modelo de transcrição baixado.");
+            await render();
+          } catch (e) {
+            await render(`Não foi possível baixar o modelo: ${errText(e)}`);
+          } finally {
+            off();
+          }
+        };
+      $("#trSave", d).onclick = async () => {
+        try {
+          const next = read();
+          const saved = await mapi.setTranscriptionSettings(next);
+          if (saved.settings.engine === "local" && !saved.model.downloaded)
+            hooks.toast("Motor local escolhido. Baixe o modelo antes da próxima reunião; sem ele, a reunião só grava.", "error");
+          else hooks.toast("Preferências de transcrição salvas.");
+          d.close();
         } catch (e) {
           await render(errText(e));
         }
@@ -1064,7 +1289,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (s.meeting_id) {
       liveId = s.meeting_id;
       livePaused = s.paused;
-      liveStart = Date.now();
+      resetLiveClock(s.paused);
       tabAgent.querySelector(".live")?.removeAttribute("hidden");
     }
   });
@@ -1129,6 +1354,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     openNorms: () => void openNorms(),
     openTraining: () => void openTraining(),
     openOpenAi: () => void openOpenAi(),
+    openTranscription: () => void openTranscription(),
   };
 }
 

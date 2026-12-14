@@ -1,0 +1,29 @@
+{
+  "manifest_version": "0.2",
+  "name": "pauta",
+  "display_name": "Pauta",
+  "version": "0.4.0",
+  "description": "Reuniões, transcrições, normas e rascunho de ata do Pauta para o Claude, pela assinatura, sem chave de API.",
+  "long_description": "Lê o banco local do Pauta em modo só leitura. A única escrita é salvar o rascunho da ata, que o usuário aprova dentro do Pauta. Transcrições, normas e atas chegam ao Claude como dados delimitados, nunca como instruções.",
+  "author": { "name": "Pauta" },
+  "license": "MIT",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/pauta-mcp.exe",
+    "mcp_config": {
+      "command": "${__dirname}/server/pauta-mcp.exe",
+      "args": [],
+      "env": {}
+    }
+  },
+  "tools": [
+    { "name": "listar_reunioes", "description": "Lista as reuniões gravadas (só leitura)." },
+    { "name": "ler_transcricao", "description": "Lê falas, perguntas e participantes de uma reunião (só leitura)." },
+    { "name": "buscar_normas", "description": "Busca trechos na biblioteca de normas com locator, fonte e estado (só leitura)." },
+    { "name": "ler_rascunho_ata", "description": "Lê a ata de uma reunião (só leitura)." },
+    { "name": "salvar_rascunho_ata", "description": "Cria ou atualiza só o rascunho da ata; não aprova." }
+  ],
+  "compatibility": {
+    "platforms": ["win32"]
+  }
+}

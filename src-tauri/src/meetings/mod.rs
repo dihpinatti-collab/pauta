@@ -15,7 +15,22 @@ use crate::secrets::{protect_string, unprotect_string};
 
 pub const DEFAULT_RETENTION_DAYS: i64 = 90;
 
-pub const LGPD_NOTICE_TEXT: &str = "Esta reunião será transcrita ao vivo. O áudio será enviado aos servidores da OpenAI (EUA) durante a reunião e a transcrição ficará guardada cifrada neste computador por 90 dias, podendo ser excluída a qualquer momento.";
+/// Aviso de gravação lido aos participantes quando a transcrição é feita neste computador.
+pub const LGPD_NOTICE_LOCAL: &str = "Esta reunião será gravada e transcrita neste computador. O áudio fica gravado cifrado neste computador e não é enviado a nenhum serviço externo. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.";
+
+/// Aviso quando o motor escolhido é a OpenAI: o áudio também sai do computador.
+pub const LGPD_NOTICE_OPENAI: &str = "Esta reunião será gravada e transcrita. O áudio fica gravado cifrado neste computador e também é enviado aos servidores da OpenAI (EUA) para a transcrição. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.";
+
+/// Texto padrão (motor local). Use `lgpd_notice_text` para o motor em uso.
+pub const LGPD_NOTICE_TEXT: &str = LGPD_NOTICE_LOCAL;
+
+/// O aviso muda com o motor: só fala em envio à OpenAI quando ela é usada.
+pub fn lgpd_notice_text(engine: crate::transcription::EngineKind) -> &'static str {
+    match engine {
+        crate::transcription::EngineKind::Local => LGPD_NOTICE_LOCAL,
+        crate::transcription::EngineKind::Openai => LGPD_NOTICE_OPENAI,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -204,6 +219,9 @@ pub struct MeetingSummary {
     pub pending_questions: i64,
     pub total_questions: i64,
     pub turns_count: i64,
+    /// Motivo de interrupção (transcrição caiu, app fechado na gravação). `None` = fim normal.
+    #[serde(default)]
+    pub end_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -381,6 +399,7 @@ impl Database {
             mode: input.mode,
             started_at,
             ended_at: None,
+            end_reason: None,
             scope: input.scope.trim().to_string(),
             cost_usd: 0.0,
             client_key,
@@ -529,13 +548,62 @@ impl Database {
         })
     }
 
+    /// Apaga as falas (para "Transcrever depois" substituir pela transcrição da gravação).
+    pub fn delete_meeting_turns(&self, meeting_id: &str) -> PautaResult<usize> {
+        let conn = self.lock()?;
+        Ok(conn.execute("DELETE FROM meeting_turns WHERE meeting_id = ?1", params![meeting_id])?)
+    }
+
+    /// Reordena as falas pelo horário (para encaixar falas transcritas depois, a partir
+    /// da gravação, entre as que vieram ao vivo).
+    pub fn renumber_turns_by_time(&self, meeting_id: &str) -> PautaResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ids: Vec<String> = {
+            let mut st = tx.prepare("SELECT id FROM meeting_turns WHERE meeting_id = ?1 ORDER BY at_iso ASC, seq ASC")?;
+            let rows = st.query_map(params![meeting_id], |r| r.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE meeting_turns SET seq = ?1 WHERE id = ?2", params![i as i64 + 1, id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn meeting_exists(&self, meeting_id: &str) -> PautaResult<bool> {
+        let conn = self.lock()?;
+        Ok(conn.query_row("SELECT COUNT(*) > 0 FROM meetings WHERE id = ?1", params![meeting_id], |r| r.get(0))?)
+    }
+
     pub fn finish_meeting(&self, meeting_id: &str, ended_at: &str) -> PautaResult<()> {
+        self.finish_meeting_with_reason(meeting_id, ended_at, None)
+    }
+
+    /// Registra o fim; com `reason`, a reunião aparece como "Interrompida — motivo".
+    pub fn finish_meeting_with_reason(&self, meeting_id: &str, ended_at: &str, reason: Option<&str>) -> PautaResult<()> {
         let conn = self.lock()?;
         conn.execute(
-            "UPDATE meetings SET ended_at = ?1 WHERE id = ?2",
-            params![ended_at, meeting_id],
+            "UPDATE meetings SET ended_at = ?1, end_reason = ?2 WHERE id = ?3",
+            params![ended_at, reason.map(|r| r.chars().take(500).collect::<String>()), meeting_id],
         )?;
         Ok(())
+    }
+
+    /// Reuniões sem fim registrado de uma sessão anterior (app fechado ou travado durante a
+    /// gravação) deixam de parecer "ao vivo": o fim vira a hora da última fala, ou o início.
+    pub fn close_orphan_meetings(&self) -> PautaResult<usize> {
+        let conn = self.lock()?;
+        let n = conn.execute(
+            "UPDATE meetings
+                SET ended_at = COALESCE(
+                        (SELECT MAX(t.at_iso) FROM meeting_turns t WHERE t.meeting_id = meetings.id),
+                        started_at),
+                    end_reason = COALESCE(end_reason, 'O Pauta foi fechado durante a gravação.')
+              WHERE ended_at IS NULL",
+            [],
+        )?;
+        Ok(n)
     }
 
     pub fn add_meeting_cost(&self, meeting_id: &str, delta_usd: f64) -> PautaResult<()> {
@@ -585,7 +653,8 @@ impl Database {
                 m.started_at, m.ended_at, m.scope, m.cost_usd, m.client_key, m.expires_at,
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id AND q.state = 'pendente') AS pend_q,
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id) AS total_q,
-                (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id) AS turns_c
+                (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id) AS turns_c,
+                m.end_reason
              FROM meetings m
              WHERE (?1 IS NULL
                 OR LOWER(m.title) LIKE ?1
@@ -612,6 +681,7 @@ impl Database {
                 pending_questions: r.get(11)?,
                 total_questions: r.get(12)?,
                 turns_count: r.get(13)?,
+                end_reason: r.get(14)?,
             })
         })?;
 
@@ -677,7 +747,8 @@ impl Database {
                     m.started_at, m.ended_at, m.scope, m.cost_usd, m.client_key, m.expires_at,
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id AND q.state = 'pendente'),
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id),
-                    (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id)
+                    (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id),
+                    m.end_reason
                  FROM meetings m
                  WHERE m.id = ?1",
                 params![meeting_id],
@@ -699,6 +770,7 @@ impl Database {
                         pending_questions: r.get(11)?,
                         total_questions: r.get(12)?,
                         turns_count: r.get(13)?,
+                        end_reason: r.get(14)?,
                     })
                 },
             )
@@ -1091,4 +1163,46 @@ mod tests {
             .unwrap();
         assert_eq!(orphan_turns + orphan_qs + orphan_consents + orphan_min, 0);
     }
+
+    #[test]
+    fn lgpd_notice_follows_the_engine_and_covers_audio_retention() {
+        use crate::transcription::EngineKind;
+        let local = lgpd_notice_text(EngineKind::Local);
+        let cloud = lgpd_notice_text(EngineKind::Openai);
+        assert!(!local.contains("OpenAI"), "motor local não envia áudio a ninguém");
+        assert!(cloud.contains("OpenAI"));
+        for t in [local, cloud] {
+            assert!(t.contains("gravado cifrado neste computador"));
+            assert!(t.contains("O áudio e a transcrição ficam guardados por 90 dias"));
+        }
+    }
+
+    #[test]
+    fn orphan_meeting_is_closed_as_interrupted_and_reason_is_kept() {
+        let db = Database::open_in_memory().unwrap();
+        let m = db
+            .create_meeting(&CreateMeetingInput {
+                title: "Órfã".into(),
+                client_name: "Cliente".into(),
+                platform: MeetingPlatform::Teams,
+                mode: MeetingMode::Remota,
+                scope: "".into(),
+                client_key: None,
+                participants: vec![],
+                consent_confirmed: true,
+                consent_notice_text: LGPD_NOTICE_TEXT.into(),
+            })
+            .unwrap();
+        assert_eq!(db.get_meeting_detail(&m.id).unwrap().summary.ended_at, None);
+        assert_eq!(db.close_orphan_meetings().unwrap(), 1);
+        let s = db.get_meeting_detail(&m.id).unwrap().summary;
+        assert!(s.ended_at.is_some());
+        assert!(s.end_reason.unwrap().contains("fechado durante a gravação"));
+        assert_eq!(db.close_orphan_meetings().unwrap(), 0);
+
+        db.finish_meeting_with_reason(&m.id, "2026-12-14T10:00:03Z", Some("sem créditos (insufficient_quota)")).unwrap();
+        let listed = db.list_meetings(None, false).unwrap();
+        assert_eq!(listed[0].end_reason.as_deref(), Some("sem créditos (insufficient_quota)"));
+    }
+
 }

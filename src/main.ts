@@ -17,28 +17,11 @@ import { isSpoofedLinkText, renderReader } from "./ui/reader";
 import { renderSidebar } from "./ui/sidebar";
 import { renderStatusBar } from "./ui/statusBar";
 import { setupMeetings } from "./ui/meetings";
+import { initToasts, showToast } from "./ui/toast";
 
 let searchDebounce: number | null = null;
 let delArmTimer: number | null = null;
 let openAddAccountFn: () => void = () => {};
-
-function showToast(text: string): void {
-  let el = document.getElementById("toast") as (HTMLElement & { _t?: number }) | null;
-  if (!el) {
-    el = document.createElement("div") as HTMLElement & { _t?: number };
-    el.id = "toast";
-    el.setAttribute("role", "status");
-    el.style.cssText =
-      "position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:rgba(28,32,38,.88);color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;box-shadow:0 10px 30px rgba(52,78,104,.3);z-index:50";
-    document.body.appendChild(el);
-  }
-  el.textContent = text;
-  el.hidden = false;
-  if (el._t) window.clearTimeout(el._t);
-  el._t = window.setTimeout(() => {
-    if (el) el.hidden = true;
-  }, 2600);
-}
 
 function disarmDelete(): void {
   if (delArmTimer !== null) {
@@ -467,6 +450,11 @@ function setupMenus(actions: {
         case "win-max":
           void api.window.toggleMaximize();
           break;
+        case "open-logs":
+          api.openLogsFolder().catch((err) =>
+            showAlertDialog("Pasta de logs", typeof err === "string" ? err : String(err)),
+          );
+          break;
         case "show-about":
           actions.openAbout();
           break;
@@ -494,6 +482,7 @@ function setupMenus(actions: {
 }
 
 async function bootstrap(): Promise<void> {
+  initToasts();
   // Antes de fechar, grava a ata que ainda está sendo digitada.
   document.getElementById("win-close")?.addEventListener("click", () => {
     void (async () => {
@@ -582,6 +571,10 @@ async function bootstrap(): Promise<void> {
   });
   document.getElementById("prefsClose")?.addEventListener("click", closePrefs);
   document.getElementById("prefsOk")?.addEventListener("click", closePrefs);
+  document.getElementById("prefsTranscription")?.addEventListener("click", () => {
+    closePrefs();
+    meetingsView?.openTranscription();
+  });
   document.getElementById("prefsOpenAi")?.addEventListener("click", () => {
     closePrefs();
     meetingsView?.openOpenAi();

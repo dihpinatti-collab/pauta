@@ -777,3 +777,17 @@ pub fn reveal_attachment_in_folder(app: AppHandle, saved_path: String) -> PautaR
         .map_err(|e| PautaError::Internal(format!("Não foi possível abrir a pasta: {e}")))?;
     Ok(())
 }
+
+#[tauri::command]
+pub fn open_logs_folder(app: AppHandle) -> PautaResult<()> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_log_dir()
+        .map_err(|e| PautaError::Internal(format!("Pasta de logs indisponível: {e}")))?;
+    fs::create_dir_all(&dir)?;
+    app.opener()
+        .open_path(dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| PautaError::Internal(format!("Não foi possível abrir a pasta de logs: {e}")))?;
+    Ok(())
+}

@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 
 use crate::db::Database;
 use crate::error::{PautaError, PautaResult};
+use crate::openai::realtime::friendly_error;
 use crate::secrets::{protect_string, secrets_dir, unprotect_string};
 
 use budget::UsageDelta;
@@ -201,6 +202,34 @@ impl OpenAiClient {
             return Err(PautaError::Api(format!("{status}: {msg}")));
         }
         Ok(value)
+    }
+
+    /// Confere a chave e o acesso ao modelo (`GET /v1/models/{modelo}`) sem gastar nada.
+    /// Não detecta falta de créditos: isso a OpenAI só informa no uso.
+    pub async fn check_model(&self, model: &str) -> PautaResult<()> {
+        let url = format!("{}/models/{}", self.settings.base_url.trim_end_matches('/'), model);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&self.key)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| PautaError::Api(format!("não foi possível falar com a OpenAI: {}", e.without_url())))?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let v: Value = resp.json().await.unwrap_or(Value::Null);
+        let code = v["error"]["code"].as_str().filter(|c| !c.is_empty()).unwrap_or(match status.as_u16() {
+            401 => "invalid_api_key",
+            403 => "authentication_error",
+            404 => "model_not_found",
+            429 => "rate_limit_exceeded",
+            _ => "",
+        });
+        let msg = v["error"]["message"].as_str().unwrap_or("sem mensagem");
+        Err(PautaError::Api(friendly_error(code, &format!("{status}: {msg}"))))
     }
 
     /// Resposta de texto (Responses API) sem guardar nada do lado da OpenAI.
@@ -406,6 +435,24 @@ mod tests {
         let c = OpenAiClient::new(key.into(), settings_for(&fake.base_url)).unwrap();
         let err = c.respond("i", "p", 10).await.unwrap_err().to_string();
         assert!(err.contains("401") && !err.contains("SEGREDO"));
+    }
+
+    #[tokio::test]
+    async fn check_model_explains_rejected_key_and_missing_model() {
+        let ok = fake_server::start(vec![("/models/gpt-live-transcribe", 200, r#"{"id":"gpt-live-transcribe"}"#.into())]).await;
+        let c = OpenAiClient::new("sk-test-0123456789abcdef".into(), settings_for(&ok.base_url)).unwrap();
+        c.check_model("gpt-live-transcribe").await.unwrap();
+        assert!(ok.requests.lock().unwrap()[0].0.starts_with("GET /v1/models/gpt-live-transcribe"));
+
+        let bad = fake_server::start(vec![("/models/m", 401, r#"{"error":{"message":"Incorrect API key provided: sk-test-SEGREDO"}}"#.into())]).await;
+        let c = OpenAiClient::new("sk-test-SEGREDO-0123456789".into(), settings_for(&bad.base_url)).unwrap();
+        let err = c.check_model("m").await.unwrap_err().to_string();
+        assert!(err.contains("recusou a chave") && !err.contains("SEGREDO"), "{err}");
+
+        let missing = fake_server::start(vec![]).await;
+        let c = OpenAiClient::new("sk-test-0123456789abcdef".into(), settings_for(&missing.base_url)).unwrap();
+        let err = c.check_model("nao-existe").await.unwrap_err().to_string();
+        assert!(err.contains("modelo de transcrição não está disponível"), "{err}");
     }
 
     #[tokio::test]

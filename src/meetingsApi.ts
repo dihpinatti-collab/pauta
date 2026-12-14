@@ -22,6 +22,8 @@ export interface MeetingSummary {
   pending_questions: number;
   total_questions: number;
   turns_count: number;
+  /** Por que a reunião foi interrompida (transcrição caiu, app fechado). `null` = fim normal. */
+  end_reason: string | null;
 }
 
 export interface QuestionSource {
@@ -142,6 +144,31 @@ export interface OpenAiStatus {
   masked_key: string | null;
   settings: OpenAiSettings;
   budget: BudgetStatus;
+  /** Aviso da conferência da chave ao salvar (rede fora, modelo indisponível). */
+  key_warning?: string | null;
+}
+
+export type EngineKind = "local" | "openai";
+export type WhisperModel = "base" | "small" | "medium" | "large_v3_turbo";
+
+export interface TranscriptionSettings {
+  engine: EngineKind;
+  local_model: WhisperModel;
+  /** Só o canal Outros vai ao vivo; o canal Eu é transcrito no fim a partir da gravação. */
+  live_only_others: boolean;
+}
+
+export interface TranscriptionInfo {
+  settings: TranscriptionSettings;
+  local_available: boolean;
+  model: { model: WhisperModel; downloaded: boolean; approx_mb: number; path: string };
+  cost_per_hour_local: number;
+  cost_per_hour_openai: number;
+}
+
+export interface RecordingInfo {
+  has_recording: boolean;
+  seconds: number;
 }
 
 export interface LiveStatus {
@@ -155,7 +182,10 @@ export type LiveUpdate =
   | { kind: "question"; question: MeetingQuestion }
   | { kind: "cost"; month_spent_usd: number; month_limit_usd: number; warn: boolean }
   | { kind: "error"; message: string }
-  | { kind: "ended" };
+  | { kind: "reconnected"; origin: TurnOrigin }
+  | { kind: "ended" }
+  /** Só a outra parte foi ao vivo: o canal Eu foi transcrito da gravação depois do fim. */
+  | { kind: "backfilled"; turns: number };
 
 export interface ContextSuggestion {
   title: string | null;
@@ -183,6 +213,15 @@ export interface MeetingsApi {
   startLive(meetingId: string): Promise<LiveStatus>;
   pauseLive(paused: boolean): Promise<LiveStatus>;
   stopLive(): Promise<void>;
+  /** Gravação local da reunião (blocos cifrados, uma trilha por canal). */
+  getRecordingInfo(meetingId: string): Promise<RecordingInfo>;
+  /** "Transcrever depois": transcreve a gravação e substitui as falas. Devolve quantas falas. */
+  transcribeRecording(meetingId: string): Promise<number>;
+  getTranscriptionInfo(): Promise<TranscriptionInfo>;
+  setTranscriptionSettings(settings: TranscriptionSettings): Promise<TranscriptionInfo>;
+  /** Baixa o modelo local (só depois do consentimento). */
+  downloadLocalModel(): Promise<TranscriptionInfo>;
+  onModelDownload(handler: (p: { done: number; total: number }) => void): Promise<UnlistenFn>;
   onLive(handler: (u: LiveUpdate) => void): Promise<UnlistenFn>;
   listNorms(): Promise<NormSummary[]>;
   getNorm(normId: string): Promise<NormDetail>;
@@ -220,6 +259,12 @@ const realApi: MeetingsApi = {
   startLive: (meetingId) => invoke("start_live_meeting", { meetingId }),
   pauseLive: (paused) => invoke("pause_live_meeting", { paused }),
   stopLive: () => invoke("stop_live_meeting"),
+  getRecordingInfo: (meetingId) => invoke("get_recording_info", { meetingId }),
+  transcribeRecording: (meetingId) => invoke("transcribe_recording", { meetingId }),
+  getTranscriptionInfo: () => invoke("get_transcription_info"),
+  setTranscriptionSettings: (settings) => invoke("set_transcription_settings", { settings }),
+  downloadLocalModel: () => invoke("download_local_model"),
+  onModelDownload: (handler) => listen<{ done: number; total: number }>("pauta://model-download", (e) => handler(e.payload)),
   onLive: (handler) => listen<LiveUpdate>("pauta://meeting-live", (e) => handler(e.payload)),
   listNorms: () => invoke("list_norms"),
   getNorm: (normId) => invoke("get_norm", { normId }),
@@ -259,7 +304,7 @@ function createMock(): MeetingsApi {
         platform: "teams", mode: "remota", started_at: at(0, 14, 0), ended_at: at(0, 14, 42),
         scope: "Revisar a cláusula 7.2 do contrato de fornecimento e créditos de uso e consumo.",
         cost_usd: 0.84, client_key: "clienteexemplo.com.br", expires_at: at(-90, 14, 0),
-        pending_questions: 1, total_questions: 2, turns_count: 4,
+        pending_questions: 1, total_questions: 2, turns_count: 4, end_reason: null,
       },
       participants: [{ id: "p1", name: "Marina Lopes", email: "marina@clienteexemplo.com.br" }],
       consent: { recorded_at: at(0, 14, 0), participants: "Marina Lopes", mode: "remota", notice_text: notice, confirmed: true },
@@ -286,6 +331,7 @@ function createMock(): MeetingsApi {
         platform: "presencial", mode: "presencial", started_at: at(1, 16, 0), ended_at: at(1, 16, 50),
         scope: "Simular a retenção na liquidação financeira.", cost_usd: 0.52, client_key: null, expires_at: at(-89, 16, 0),
         pending_questions: 0, total_questions: 0, turns_count: 0,
+        end_reason: "A conta da OpenAI está sem créditos ou atingiu a cota da API. (insufficient_quota)",
       },
       participants: [{ id: "p2", name: "Paulo Mendes", email: null }],
       consent: { recorded_at: at(1, 16, 0), participants: "Paulo Mendes", mode: "presencial", notice_text: notice, confirmed: true },
@@ -311,6 +357,20 @@ function createMock(): MeetingsApi {
   const fail = (msg: string) => Promise.reject(msg);
   // Gravação simulada: uma conversa roteirizada para ver o fluxo sem microfone nem OpenAI.
   let liveHandler: ((u: LiveUpdate) => void) | null = null;
+  let tSettings: TranscriptionSettings = { engine: "local", local_model: "small", live_only_others: false };
+  let tDownloaded = false;
+  let dlHandler: ((p: { done: number; total: number }) => void) | null = null;
+  const MB = { base: 148, small: 488, medium: 1533, large_v3_turbo: 574 };
+  const tInfo = (): TranscriptionInfo => {
+    const ch = tSettings.live_only_others ? 1 : 2;
+    return {
+      settings: { ...tSettings },
+      local_available: true,
+      model: { model: tSettings.local_model, downloaded: tDownloaded, approx_mb: MB[tSettings.local_model], path: "" },
+      cost_per_hour_local: 0,
+      cost_per_hour_openai: 0.017 * 60 * ch,
+    };
+  };
   let liveId: string | null = null;
   let liveTimers: number[] = [];
   const script: [number, LiveUpdate | (() => LiveUpdate)][] = [
@@ -357,7 +417,10 @@ function createMock(): MeetingsApi {
       find(id).summary.client_name = name;
       find(id).summary.client_key = key;
     },
-    getLgpdNotice: async () => notice,
+    getLgpdNotice: async () =>
+      tSettings.engine === "local"
+        ? "Esta reunião será gravada e transcrita neste computador. O áudio fica gravado cifrado neste computador e não é enviado a nenhum serviço externo. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento."
+        : "Esta reunião será gravada e transcrita. O áudio fica gravado cifrado neste computador e também é enviado aos servidores da OpenAI (EUA) para a transcrição. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.",
     listMeetings: async (search, onlyPending) =>
       details
         .map((d) => d.summary)
@@ -376,7 +439,7 @@ function createMock(): MeetingsApi {
       const summary: MeetingSummary = {
         id: `m${now.getTime()}`, title: input.title || "Nova gravação", client_name: input.client_name, platform: input.platform, mode: input.mode,
         started_at: now.toISOString(), ended_at: null, scope: input.scope, cost_usd: 0, client_key: null,
-        expires_at: new Date(now.getTime() + 90 * 86400000).toISOString(), pending_questions: 0, total_questions: 0, turns_count: 0,
+        expires_at: new Date(now.getTime() + 90 * 86400000).toISOString(), pending_questions: 0, total_questions: 0, turns_count: 0, end_reason: null,
       };
       details.unshift({
         summary, participants: [], consent: { recorded_at: now.toISOString(), participants: "", mode: input.mode, notice_text: input.consent_notice_text, confirmed: true },
@@ -417,6 +480,27 @@ function createMock(): MeetingsApi {
       if (liveId) find(liveId).summary.ended_at = new Date().toISOString();
       liveId = null;
       liveHandler?.({ kind: "ended" });
+    },
+    getRecordingInfo: async (id) => (id === "m2" ? { has_recording: true, seconds: 1840 } : { has_recording: false, seconds: 0 }),
+    transcribeRecording: async () => {
+      throw "Modo de demonstração: a transcrição da gravação só roda no app instalado.";
+    },
+    getTranscriptionInfo: async () => tInfo(),
+    setTranscriptionSettings: async (st) => {
+      tSettings = { ...st };
+      return tInfo();
+    },
+    downloadLocalModel: async () => {
+      for (let i = 1; i <= 5; i++) {
+        await new Promise((r) => window.setTimeout(r, 250));
+        dlHandler?.({ done: i * 100, total: 500 });
+      }
+      tDownloaded = true;
+      return tInfo();
+    },
+    onModelDownload: async (h) => {
+      dlHandler = h;
+      return () => (dlHandler = null);
     },
     onLive: async (h) => {
       liveHandler = h;

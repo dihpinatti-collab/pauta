@@ -16,6 +16,11 @@ jobs:
       actions: read
     env:
       SIGN: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.SIGNPATH_API_TOKEN != '' }}
+      # Motor local (whisper.cpp via whisper-rs): bindgen precisa do libclang do runner.
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      # Nunca otimizar para a CPU do runner: o instalador roda em outras máquinas. Com
+      # GGML_NATIVE=OFF o ggml usa a base AVX/AVX2/FMA/F16C, presente em todo PC com Windows 11.
+      GGML_NATIVE: "OFF"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,8 +34,21 @@ jobs:
         run: |
           npm run build
           cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
+      - name: Testar o motor local (whisper)
+        shell: bash
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features whisper transcription
       - name: Compilar o executável
-        run: npm run tauri build -- --no-bundle
+        run: npm run tauri build -- --no-bundle --features whisper
+      - name: Conferir que o pauta.exe não depende do Visual C++ Redistributable
+        # O whisper.cpp é C++: sem runtime estático (.cargo/config.toml) o exe passa a exigir
+        # MSVCP140.dll e trava na abertura em PCs sem o redistribuível (e no Windows Sandbox).
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dump = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $deps = & $dump.FullName /dependents src-tauri/target/release/pauta.exe | Out-String
+          $deps
+          if ($deps -match '(?i)(msvcp|vcruntime)\d+[_\d]*\.dll') { throw "pauta.exe depende de $($Matches[0]) (Visual C++ Redistributable)" }
 
       # Assinatura gratuita da SignPath Foundation (ver CODE_SIGNING_POLICY.md).
       # Só em tag v* e só quando os segredos SIGNPATH_* estão cadastrados; sem eles, o build segue sem assinar.
@@ -60,7 +78,7 @@ jobs:
         run: cp signed-app/pauta.exe src-tauri/target/release/pauta.exe
 
       - name: Gerar instaladores .msi e .exe (Tauri 2)
-        run: npm run tauri bundle
+        run: npm run tauri bundle -- --features whisper
 
       - name: Enviar instaladores para assinar
         id: unsigned-installers
@@ -97,6 +115,15 @@ jobs:
           path: |
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
+      # Extensão MCP do Claude Desktop (ver docs/MCP.md). Binário sem Tauri, não assinado nesta etapa.
+      - name: Gerar extensão pauta-mcp.mcpb
+        shell: pwsh
+        run: ./mcp/build-mcpb.ps1
+      - name: Publicar pauta-mcp.mcpb como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: pauta-mcp
+          path: src-tauri/target/release/pauta-mcp.mcpb
       # Tag v* (ex.: v0.3.0): publica um Release com os instaladores anexados.
       - name: Publicar Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -104,7 +131,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          NOTES=.github/release-notes.md
+          if [ "$SIGN" != "true" ]; then
+            echo "::warning title=Release sem assinatura::Instalador NÃO assinado: o Smart App Control do Windows 11 vai bloqueá-lo. Cadastre SIGNPATH_API_TOKEN e SIGNPATH_ORGANIZATION_ID (ver CODE_SIGNING_POLICY.md) e publique uma nova tag v*."
+            NOTES="$RUNNER_TEMP/release-notes.md"
+            {
+              echo "> **ATENÇÃO: este release NÃO tem assinatura digital.**"
+              echo "> Com o **Smart App Control** ligado, o Windows 11 bloqueia a instalação e não oferece \"Executar assim mesmo\"."
+              echo "> Sem o Smart App Control, use **Mais informações** e depois **Executar assim mesmo**. Com ele ligado, instale em outra máquina e aguarde o release assinado."
+              echo
+              cat .github/release-notes.md
+            } > "$NOTES"
+          fi
           gh release create "$GITHUB_REF_NAME" \
             src-tauri/target/release/bundle/msi/*.msi \
             src-tauri/target/release/bundle/nsis/*.exe \
-            --title "Pauta $GITHUB_REF_NAME" --prerelease --notes-file .github/release-notes.md
+            --title "Pauta $GITHUB_REF_NAME" --prerelease --notes-file "$NOTES"

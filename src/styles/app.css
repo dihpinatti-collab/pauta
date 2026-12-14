@@ -1231,3 +1231,61 @@ dialog .dbody p {
     transition: none !important;
   }
 }
+
+/* avisos: popover na camada superior, acima dos modais (ver src/ui/toast.ts) */
+.toast {
+  position: fixed;
+  inset: auto auto 44px 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  border: 0;
+  max-width: min(560px, calc(100vw - 32px));
+  background: rgba(28, 32, 38, 0.9);
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  box-shadow: 0 10px 30px rgba(52, 78, 104, 0.3);
+  z-index: 1000;
+}
+.toast[hidden] {
+  display: none;
+}
+.toast-error {
+  inset: 56px auto auto 50%;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background: #fff;
+  color: var(--urgent-deep);
+  border: 1px solid var(--urgent);
+  border-left-width: 4px;
+  padding: 10px 12px 10px 14px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  box-shadow:
+    0 18px 48px rgba(122, 31, 31, 0.22),
+    0 2px 8px rgba(52, 78, 104, 0.12);
+}
+.toast-error .toast-text {
+  flex: 1;
+  white-space: pre-line;
+}
+.toast-error .toast-close {
+  flex: none;
+  border: 1px solid rgba(156, 43, 43, 0.35);
+  background: transparent;
+  color: var(--urgent-deep);
+  border-radius: 6px;
+  padding: 2px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.toast-error .toast-close:hover {
+  background: rgba(156, 43, 43, 0.08);
+}
+.toast-error .toast-close:focus-visible {
+  outline: 2px solid var(--urgent);
+  outline-offset: 2px;
+}

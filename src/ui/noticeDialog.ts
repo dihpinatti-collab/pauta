@@ -108,6 +108,8 @@ export function openNoticeDialog(opts: NoticeDialogOptions): Promise<boolean> {
 
   return new Promise<boolean>((resolve) => {
     activeResolver = resolve;
+    // Reabre para voltar ao topo da camada superior, acima de qualquer modal aberto depois.
+    if (dlg.open) dlg.close();
     dlg.showModal();
     // Foco começa sempre no botão seguro (Cancelar ou Fechar).
     safeBtn.focus();
