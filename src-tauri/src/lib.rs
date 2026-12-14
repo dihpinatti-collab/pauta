@@ -12,6 +12,7 @@ pub mod links;
 pub mod logging;
 pub mod live;
 pub mod mail;
+pub mod mcp;
 pub mod meetings;
 pub mod norms;
 pub mod openai;

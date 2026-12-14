@@ -4,10 +4,19 @@ version = "0.3.2"
 description = "Pauta — Caixa de entrada consolidada e reuniões para Windows 11"
 authors = ["Pauta"]
 edition = "2021"
+default-run = "pauta"
 
 [lib]
 name = "pauta_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "pauta"
+path = "src/main.rs"
+
+[[bin]]
+name = "pauta-mcp"
+path = "src/bin/pauta_mcp.rs"
 
 [features]
 default = ["desktop"]

@@ -24,6 +24,20 @@ impl Database {
         Ok(db)
     }
 
+    /// Abre um banco existente em modo SÓ LEITURA (`SQLITE_OPEN_READ_ONLY`), sem migrar o esquema.
+    /// Usado pelo servidor MCP `pauta-mcp`.
+    pub fn open_read_only(path: &Path) -> PautaResult<Self> {
+        use rusqlite::OpenFlags;
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
     #[cfg(test)]
     pub fn open_in_memory() -> PautaResult<Self> {
         let conn = Connection::open_in_memory()?;
