@@ -1,19 +1,25 @@
 import {
+  citationText,
+  isDemo,
   jobIsOpen,
   jobPosition,
   meetingsApi as mapi,
   onJobs,
   type CreateMeetingInput,
-  type LiveSnapshot,
+  type EngineId,
+  type EngineInfo,
   type Job,
+  type LiveSnapshot,
   type LiveUpdate,
+  type LocalEngineId,
   type MeetingDetail,
   type MeetingMode,
   type MeetingQuestion,
   type MeetingSummary,
+  type MeetingTurn,
   type Platform,
-  type QuestionState,
   type TrainingItem,
+  type TranscriptionInfo,
 } from "../meetingsApi";
 import { state } from "../state";
 import { escapeHtml as esc } from "./marks";
@@ -34,23 +40,30 @@ export interface MeetingsHooks {
   openPrefs: () => void;
 }
 
+type Step = "preparar" | "gravar" | "revisar";
+type Screen = "list" | "meeting";
+/** Reunião nova, ainda no Preparar: nada foi gravado nem criado no banco. */
+interface NewDraft {
+  client: string;
+  title: string;
+  mode: MeetingMode;
+  confidential: boolean;
+  consent: boolean;
+  notice: string;
+  detected: Platform | null;
+  hasKey: boolean;
+  busy: boolean;
+}
+
 const PNAME: Record<Platform, string> = {
   meet: "Google Meet", teams: "Microsoft Teams", zoom: "Zoom", whatsapp: "WhatsApp", presencial: "Presencial", outra: "Chamada",
-};
-const STATE_LABEL: Record<QuestionState, [string, string]> = {
-  respondida: ["ok", "Respondida"], pendente: ["pend", "Pendente"], virou_email: ["mail", "Virou e-mail"],
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-const dayLabel = (iso: string) => {
-  const d = new Date(iso);
-  const today = new Date();
-  const diff = Math.round((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400000);
-  const long = d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
-  return diff === 0 ? `Hoje — ${long}` : diff === 1 ? `Ontem — ${long}` : long.charAt(0).toUpperCase() + long.slice(1);
-};
-const usd = (v: number) => `US$ ${v.toFixed(2).replace(".", ",")}`;
+const ddmm = (iso: string) => new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+const dayKey = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
 /** Duração real: segundos abaixo de 1 min (uma queda em 3 s não vira "1 min"). */
 export const formatDuration = (startedIso: string, endedIso: string): string => {
   const s = Math.max(0, Math.round((new Date(endedIso).getTime() - new Date(startedIso).getTime()) / 1000));
@@ -58,26 +71,33 @@ export const formatDuration = (startedIso: string, endedIso: string): string => 
   const min = Math.round(s / 60);
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min`;
 };
-/** Sem fim registrado só é "ao vivo" se for a gravação em andamento. */
-const duration = (m: MeetingSummary, liveId: string | null) =>
-  m.ended_at ? formatDuration(m.started_at, m.ended_at) : m.id === liveId ? "ao vivo" : "sem fim registrado";
-const stampLabel = (m: MeetingSummary) => (m.end_reason ? "Interrompida" : m.ended_at ? "Gravada" : "Sem fim");
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+const icon = (id: string) => `<svg class="i" aria-hidden="true"><use href="#${id}"/></svg>`;
+const mark = (p: Platform) => `<span class="mark" title="${PNAME[p]}"><svg aria-hidden="true"><use href="#p-${p}"/></svg></span>`;
+const isTranscribe = (j: Job) => j.kind === "transcribe_recording" || j.kind === "transcribe_director";
 type Draft = { to: string; subject: string; body: string; account_id?: string };
 
 export function setupMeetings(hooks: MeetingsHooks) {
   let active = false;
-  /** Seção Consulta › Normas: ocupa a área principal; `active` continua valendo (fora da Entrada). */
-  let normsMode = false;
+  let screen: Screen = "list";
   let filter: "all" | "pending" = "all";
   let search = "";
   let list: MeetingSummary[] = [];
-  let selected: string | null = null;
+  let allCount = 0;
   /** Fila de trabalhos (transcrição da gravação, download do modelo), sempre atual. */
   let jobs: Job[] = [];
-  let detail: MeetingDetail | null = null;
-  let tab: "escopo" | "perguntas" | "transcricao" | "ata" = "perguntas";
-  /** Texto da ata ainda não salvo, por reunião: sobrevive a troca de aba e a redesenhos. */
+  /** Motores e preferências de transcrição (nomes dos motores na fila e no andamento). */
+  let tinfo: TranscriptionInfo | null = null;
+
+  // tela da reunião
+  let current: MeetingDetail | null = null;
+  let draft: NewDraft | null = null;
+  let step: Step = "preparar";
+  /** O carimbo "Gravada" bate uma vez, ao encerrar. */
+  let stampFor: string | null = null;
+  let txSearch = "";
+  let editingMinutes = false;
+  /** Texto da ata ainda não salvo, por reunião: sobrevive a troca de etapa e a redesenhos. */
   const minutesDraft = new Map<string, string>();
   const autosaveTimers = new Map<string, number>();
   /** Reunião de onde o diretor pulou para um e-mail: permite voltar a ela. */
@@ -87,129 +107,100 @@ export function setupMeetings(hooks: MeetingsHooks) {
   // estado ao vivo
   let liveId: string | null = null;
   let livePaused = false;
+  let liveConfidential = false;
   let liveStart = 0;
   // Tempo pausado não conta no relógio; "Encerrando" vale do clique até o fim chegar.
   let pausedMs = 0;
   let pausedAt = 0;
   let liveStopping = false;
-  let liveTurns: { origin: string; at: string; text: string }[] = [];
-  let liveQuestions: MeetingQuestion[] = [];
-  let liveError = "";
-  let quota = { spent: 0, limit: 50, warn: false };
+  let livePartial = "";
+  let budgetWarned = false;
+  /** Encerrar armado: o 1º clique mostra "Confirmar" por 3 s; o 2º encerra. */
+  let armedUntil = 0;
 
+  const bodyEl = $("#body");
   const rowsEl = $("#rows");
-  const readEl = $("#read");
-  const mailHeadEl = $("#mailHead");
-  const meetHeadEl = $("#meetHead");
-  const drawer = $("#drawer");
-  const tabAgent = $<HTMLButtonElement>("#tabAgent");
+  const viewEl = $("#meetView");
+  const seg = $("#stepSeg");
 
-  // ---------- navegação ----------
+  const engineName = (id: string | null | undefined) =>
+    tinfo?.engines.find((e) => e.id === id)?.name ?? (id === "openai" ? "OpenAI" : "Transcrição");
+  const loadTinfo = async () => {
+    tinfo = await mapi.getTranscriptionInfo().catch(() => tinfo);
+    return tinfo;
+  };
+
+  // ---------- modo e cromo ----------
+  type Mode = "mail" | "meetings" | "meeting";
+  const mode = (): Mode => (!active ? "mail" : screen === "meeting" ? "meeting" : "meetings");
+
   function setNavCurrent() {
     document.querySelectorAll<HTMLButtonElement>("[data-meetings]").forEach((b) => {
-      if (active && !normsMode && b.dataset.meetings === filter) b.setAttribute("aria-current", "true");
-      else b.removeAttribute("aria-current");
-    });
-    document.querySelectorAll<HTMLButtonElement>("[data-consult]").forEach((b) => {
-      if (normsMode) b.setAttribute("aria-current", "true");
+      if (active && b.dataset.meetings === (screen === "meeting" ? "all" : filter)) b.setAttribute("aria-current", "true");
       else b.removeAttribute("aria-current");
     });
   }
 
+  /** Troca tudo o que é da seção: barra de ferramentas, cabeçalho da lista, busca e títulos. */
+  function applyChrome() {
+    const m = mode();
+    bodyEl.classList.toggle("mode-mail", m === "mail");
+    bodyEl.classList.toggle("mode-meetings", m === "meetings");
+    bodyEl.classList.toggle("mode-meeting", m === "meeting");
+    viewEl.hidden = m !== "meeting";
+    $("#mailHead").hidden = m !== "mail";
+    document.querySelectorAll<HTMLElement>("#toolbar [data-view]").forEach((el) => {
+      el.hidden = !el.dataset.view!.split(" ").includes(m);
+    });
+    const q = $<HTMLInputElement>("#q");
+    q.placeholder = m === "mail" ? "Buscar nas contas" : "Buscar nas reuniões";
+    q.setAttribute("aria-label", m === "mail" ? "Buscar e-mails" : "Buscar reuniões");
+    if (m !== "meeting") q.value = m === "mail" ? state.search : search;
+    rowsEl.setAttribute("aria-label", m === "mail" ? "E-mails" : "Reuniões");
+    $("section.list").setAttribute("aria-label", m === "mail" ? "Caixa de entrada" : "Reuniões");
+    $("#secMail").setAttribute("aria-pressed", String(m === "mail"));
+    $("#secMeet").setAttribute("aria-pressed", String(m !== "mail"));
+    document.querySelectorAll<HTMLButtonElement>('[data-action="sort-date"], [data-action="sort-sender"]').forEach((b) => {
+      b.disabled = m !== "mail";
+    });
+    const del = document.querySelector<HTMLButtonElement>('[data-action="meet-delete"]');
+    if (del) del.disabled = !(m === "meeting" && current && current.summary.id !== liveId);
+    if (m !== "mail") {
+      const where = m === "meeting" ? meetingTitle() : filter === "pending" ? "Perguntas pendentes" : "Reuniões";
+      $("#winTitle").textContent = where;
+      $("main.window").setAttribute("aria-label", `Pauta — ${where}`);
+      document.title = `Pauta — ${where}`;
+      $("#stat").textContent = `${allCount} ${plural(allCount, "reunião", "reuniões")}`;
+    } else {
+      $("main.window").setAttribute("aria-label", "Pauta — Entrada");
+      document.title = "Pauta — Entrada";
+    }
+    setNavCurrent();
+    renderSegment();
+  }
+
+  const meetingTitle = () =>
+    current ? current.summary.client_name || current.summary.title : draft?.client.trim() || "Nova gravação";
+
   async function enter(f: "all" | "pending") {
     active = true;
-    if (normsMode) $("#body").classList.remove("reading");
-    normsMode = false;
+    screen = "list";
+    draft = null;
     state.view = "meetings";
     filter = f;
-    document.querySelectorAll(".side #accts [aria-current], .side #folders [aria-current]").forEach((el) => el.removeAttribute("aria-current"));
-    setNavCurrent();
     hooks.onEnter();
     applyChrome();
     await refresh();
   }
 
-  /** Consulta › Normas: a busca de normas e o "Gerenciar normas…" na área principal. */
-  function enterNorms() {
-    active = true;
-    normsMode = true;
-    state.view = "meetings";
-    detail = null;
-    document.querySelectorAll(".side #accts [aria-current], .side #folders [aria-current]").forEach((el) => el.removeAttribute("aria-current"));
-    setNavCurrent();
-    hooks.onEnter();
-    applyChrome();
-    renderNorms();
-    refreshDrawer();
-  }
-
-  function renderNorms() {
-    $("#body").classList.add("reading");
-    readEl.innerHTML = `<div class="read-inner scroll norms-pane">
-      <h3>Normas</h3>
-      <p class="muted">Busque na base de normas importada. Só norma conferida na fonte oficial sustenta respostas ao vivo.</p>
-      <form class="ask" id="lawForm"><input id="lawQ" type="search" placeholder="Buscar na base de normas" aria-label="Buscar na base de normas" /><button class="btn" type="submit">Buscar</button></form>
-      <div id="lawHits"></div>
-      <p class="law-manage"><button class="btn" type="button" id="lawManage">Gerenciar normas…</button></p>
-    </div>`;
-    $("#lawManage").onclick = () => void openNorms();
-    $("#lawForm").onsubmit = (e) => {
-      e.preventDefault();
-      void runLawSearch();
-    };
-    $("#stat").textContent = "Consulta · Normas";
-    $("#winTitle").textContent = "Consulta — Normas";
-  }
-
   function leave() {
     if (!active) return;
     active = false;
-    normsMode = false;
     state.view = "mail";
-    setNavCurrent();
     applyChrome();
   }
 
-  /** Troca tudo o que é da seção: barra de ferramentas, cabeçalho da lista, busca e rótulos. */
-  function applyChrome() {
-    const m = active;
-    mailHeadEl.hidden = m;
-    meetHeadEl.hidden = !m;
-    document.querySelectorAll<HTMLElement>("#toolbar [data-view]").forEach((el) => {
-      el.hidden = el.dataset.view !== (m ? "meetings" : "mail");
-    });
-    $("#toolbar").setAttribute("aria-label", m ? "Ações da reunião" : "Ações do e-mail");
-    const del = $("#del");
-    del.title = m ? "Excluir a reunião deste computador" : "Clique duas vezes para mover para a Lixeira";
-    const q = $<HTMLInputElement>("#q");
-    q.placeholder = m ? "Buscar nas reuniões" : "Buscar nas contas";
-    q.setAttribute("aria-label", m ? "Buscar reuniões" : "Buscar e-mails");
-    q.value = normsMode ? "" : m ? search : state.search;
-    rowsEl.setAttribute("aria-label", m ? "Reuniões" : "E-mails");
-    $("section.list").setAttribute("aria-label", m ? "Reuniões" : "Caixa de entrada");
-    const where = normsMode ? "Normas" : "Reuniões";
-    $("main.window").setAttribute("aria-label", m ? `Pauta — ${where}` : "Pauta — Entrada");
-    document.title = m ? `Pauta — ${where}` : "Pauta — Entrada";
-    $("#body").classList.toggle("norms-view", normsMode);
-    if (m && normsMode) {
-      q.placeholder = "Buscar nas normas";
-      q.setAttribute("aria-label", "Buscar normas");
-    }
-    $("#secMail").setAttribute("aria-pressed", String(!m));
-    $("#secMeet").setAttribute("aria-pressed", String(m));
-    const fs = document.querySelector('[data-action="focus-search"]');
-    if (fs) fs.textContent = m ? "Buscar nas reuniões ( / )" : "Buscar nas contas ( / )";
-    document.querySelectorAll<HTMLButtonElement>('[data-action="sort-date"], [data-action="sort-sender"]').forEach((b) => {
-      b.disabled = m;
-      b.title = m ? "A ordenação vale só para a Entrada" : "";
-    });
-    updateDeleteButton();
-  }
-
-  function updateDeleteButton() {
-    if (active) $<HTMLButtonElement>("#del").disabled = !detail;
-  }
-
+  // ---------- lista ----------
   async function refresh() {
     try {
       list = await mapi.listMeetings(search, filter === "pending");
@@ -217,267 +208,524 @@ export function setupMeetings(hooks: MeetingsHooks) {
       list = [];
       showErr(e);
     }
-    await updateCounts();
-    if (!active || normsMode) return;
-    if (selected && !list.some((m) => m.id === selected)) selected = null;
-    if (!selected && list.length) selected = list[0].id;
-    renderList();
-    await loadDetail();
+    await updateCounts(filter === "all" && !search ? list : undefined);
+    if (active && screen === "list") renderList();
+    if (active) applyChrome();
   }
 
-  async function updateCounts() {
+  async function updateCounts(known?: MeetingSummary[]) {
     try {
-      const all = filter === "all" && !search ? list : await mapi.listMeetings("", false);
-      $("#meetCount").textContent = all.length ? String(all.length) : "";
+      const all = known ?? (await mapi.listMeetings("", false));
+      allCount = all.length;
       const pend = all.reduce((n, m) => n + m.pending_questions, 0);
       $("#meetPendCount").textContent = pend ? String(pend) : "";
+      if (active) $("#stat").textContent = `${allCount} ${plural(allCount, "reunião", "reuniões")}`;
     } catch {
       /* contagem é só informativa */
     }
   }
 
-  function renderList() {
-    let html = "";
-    let lastDay = "";
-    for (const m of list) {
-      const day = dayLabel(m.started_at);
-      if (day !== lastDay) {
-        html += `<div class="group">${esc(day)}</div>`;
-        lastDay = day;
-      }
-      const pend = m.pending_questions > 0;
-      const rec = m.id === liveId;
-      html += `<div class="row meet-row${pend ? " unread" : ""}${rec ? " recording" : ""}" role="option" data-mid="${esc(m.id)}" aria-selected="${selected === m.id}">
-        ${rec ? '<span class="rec-dot" role="img" aria-label="Gravando"></span>' : `<span class="udot"${pend ? ' role="img" aria-label="Pergunta sem resposta"' : ""}></span>`}
-        <span class="mark" title="${PNAME[m.platform]}"><svg><use href="#p-${m.platform}"/></svg></span>
-        <span class="from">${esc(m.client_name || (rec ? "Gravando…" : "Sem cliente"))}</span>
-        <span class="subj"><b>${esc(m.title)}</b>${m.scope ? ` — ${esc(m.scope)}` : ""}</span>
-        <span class="time">${rec ? `<span class="num" data-liveclock>${liveClock()}</span>` : `${hhmm(m.started_at)} · ${duration(m, liveId)}${m.end_reason ? ` · <span class="interrupted" title="${esc(m.end_reason)}">interrompida</span>` : ""}`}</span></div>`;
+  /** Um estado só por linha, o mais importante. */
+  function stateOf(m: MeetingSummary) {
+    if (m.id === liveId) {
+      return `<span class="st rec"><span class="live${livePaused ? " paused" : ""}" aria-hidden="true"></span>${liveStateLabel()} <span class="num" data-liveclock>${liveClock()}</span></span>`;
     }
+    const j = jobs.find((x) => x.meeting_id === m.id && isTranscribe(x) && jobIsOpen(x));
+    if (j) return `<span class="st">${j.state === "queued" ? "Na fila para transcrever" : `Transcrevendo <span class="num">${pctOf(j)}%</span>`}</span>`;
+    if (m.pending_questions > 0) return `<span class="st warn">${m.pending_questions} ${plural(m.pending_questions, "pergunta")}</span>`;
+    if (m.confidential) return `<span class="st">${icon("i-lock")}Sigilosa</span>`;
+    if (m.minutes_approved) return `<span class="st ok">${icon("i-check")}Ata aprovada</span>`;
+    return `<span class="st"></span>`;
+  }
+
+  function renderList() {
+    const today = dayKey(new Date());
+    const groups: [string, MeetingSummary[]][] = [
+      ["Hoje", []],
+      ["Próximas", []],
+      ["Anteriores", []],
+    ];
+    for (const m of list) {
+      const k = dayKey(new Date(m.started_at));
+      groups[k === today ? 0 : k > today ? 1 : 2][1].push(m);
+    }
+    // Próximas: a mais perto primeiro.
+    groups[1][1].sort((a, b) => a.started_at.localeCompare(b.started_at));
+    const html = groups
+      .filter(([, l]) => l.length)
+      .map(
+        ([title, l], gi) =>
+          `<div class="group">${title}</div>${l
+            .map(
+              (m) => `<button type="button" class="row meet-row" data-mid="${esc(m.id)}">${mark(m.platform)}
+                <span class="cli">${esc(m.client_name || "Sem cliente")}</span>
+                <span class="subj">${esc(m.title)}</span>
+                ${stateOf(m)}
+                <span class="when num">${gi === 0 ? hhmm(m.started_at) : `${ddmm(m.started_at)} ${hhmm(m.started_at)}`}</span></button>`,
+            )
+            .join("")}`,
+      )
+      .join("");
     rowsEl.innerHTML =
       html ||
       (search
         ? `<div class="empty"><strong>Nada para “${esc(search)}”</strong><button class="btn" type="button" id="meetClearSearch">Limpar busca</button></div>`
-        : `<div class="empty"><strong>${filter === "pending" ? "Nenhuma pergunta pendente" : "Nenhuma reunião"}</strong>Comece uma em Nova gravação, na barra acima.</div>`);
+        : `<p class="empty-line">${filter === "pending" ? "Nenhuma pergunta pendente." : "Nenhuma reunião. Comece uma em Nova gravação."}</p>`);
     const clr = document.getElementById("meetClearSearch");
     if (clr) clr.onclick = () => clearSearch();
     rowsEl.querySelectorAll<HTMLElement>("[data-mid]").forEach((row) => {
-      row.onclick = () => void select(row.dataset.mid!);
+      row.onclick = () => void openMeeting(row.dataset.mid!);
     });
-    const pendN = list.filter((m) => m.pending_questions > 0).length;
-    $("#stat").textContent = `${list.length} ${list.length === 1 ? "reunião" : "reuniões"} · ${pendN} com pendência`;
-    $("#winTitle").textContent = `Reuniões — ${filter === "pending" ? "perguntas pendentes" : "todas"}`;
   }
 
-  async function select(id: string) {
-    selected = id;
-    renderList();
-    await loadDetail();
-    document.getElementById("body")?.classList.add("reading");
-    const back = document.getElementById("back");
-    if (back) back.dataset.on = "1";
-  }
-
-  /** Teclado (j/k, setas): mesma navegação da Entrada. */
+  /** Teclado (j/k, setas): anda o foco pelas linhas da lista. */
   function move(delta: number) {
-    if (!active || normsMode || !list.length) return;
-    const i = list.findIndex((m) => m.id === selected);
-    const next = i === -1 ? (delta > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, i + delta));
-    if (list[next].id !== selected) {
-      void select(list[next].id);
-      rowsEl.querySelector(`[data-mid="${CSS.escape(list[next].id)}"]`)?.scrollIntoView({ block: "nearest" });
-    }
+    if (mode() !== "meetings") return;
+    const rows = [...rowsEl.querySelectorAll<HTMLButtonElement>("[data-mid]")];
+    if (!rows.length) return;
+    const i = rows.indexOf(document.activeElement as HTMLButtonElement);
+    const next = i === -1 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, i + delta));
+    rows[next].focus();
+    rows[next].scrollIntoView({ block: "nearest" });
   }
 
   function clearSearch() {
     search = "";
-    if (active) {
+    if (active && screen === "list") {
       $<HTMLInputElement>("#q").value = "";
       void refresh();
     }
   }
 
-  async function loadDetail() {
-    if (normsMode) return;
-    if (!selected) {
-      detail = null;
-      updateDeleteButton();
-      readEl.innerHTML = `<div class="none">Selecione uma reunião.</div>`;
-      refreshDrawer();
-      return;
-    }
+  // ---------- tela da reunião ----------
+  async function openMeeting(id: string, want?: Step) {
+    let d: MeetingDetail;
     try {
-      detail = await mapi.getMeeting(selected);
+      d = await mapi.getMeeting(id);
     } catch (e) {
-      detail = null;
-      updateDeleteButton();
-      readEl.innerHTML = `<div class="none">${esc(errText(e))}</div>`;
+      showErr(e);
       return;
     }
-    updateDeleteButton();
-    renderRead();
-    refreshDrawer();
-  }
-
-  // ---------- leitura ----------
-  function citeHtml(q: MeetingQuestion) {
-    return q.sources
-      .map(
-        (s) => `<div class="cite"><span class="ref">${esc(s.title)} · ${esc(s.locator)} · ${esc(hostOf(s.source_url))}</span><q>${esc(s.excerpt)}</q></div>`,
-      )
-      .join("");
-  }
-
-  function questionCard(q: MeetingQuestion) {
-    const [cls, lbl] = STATE_LABEL[q.state];
-    const body = q.answer
-      ? `<div class="answer"><p>${esc(q.answer)}</p>${citeHtml(q)}<div class="sealrow"><span class="seal">Não revisado</span></div></div>`
-      : `<div class="refused"><b>Sem resposta com fonte.</b> Nenhuma norma conferida na base sustenta esta pergunta. Responda depois, por e-mail.</div>`;
-    return `<div class="qcard"><div class="qcard-head"><span class="num">${hhmm(q.at_iso)}</span><span class="qstate ${cls}">${lbl}</span>
-      <span class="acts">${q.state === "pendente" ? `<button class="btn" type="button" data-qdone="${esc(q.id)}">Marcar respondida</button>` : ""}
-      <button class="btn" type="button" data-qmail="${esc(q.id)}">Virar e-mail</button></span></div>
-      <p class="q">${esc(q.excerpt)}</p>${body}</div>`;
-  }
-
-  function renderRead() {
-    if (!detail) return;
-    const m = detail.summary;
-    const people = detail.participants.map((p) => (p.email ? `${p.name} (${p.email})` : p.name)).join(", ") || "—";
-    const consent = detail.consent
-      ? `Confirmado às ${hhmm(detail.consent.recorded_at)} · ${m.mode === "presencial" ? "Presencial (só microfone)" : "Remota (2 canais)"} · OpenAI EUA · 90 dias cifrada`
-      : "Sem registro";
-    let body = "";
-    if (tab === "escopo") {
-      body = `<div class="text">${esc(m.scope || "Sem escopo registrado.")}</div>`;
-    } else if (tab === "perguntas") {
-      body = detail.questions.length
-        ? detail.questions.map(questionCard).join("")
-        : `<p class="none" style="padding:0">Nenhuma pergunta do cliente nesta reunião.</p>`;
-    } else if (tab === "transcricao") {
-      body = `<div class="rec-info" id="recInfo" hidden></div>` + (detail.turns.length
-        ? detail.turns
-            .map(
-              (t) =>
-                `<div class="turn-row${t.origin === "outros" ? " other" : ""}"><span class="tm">${hhmm(t.at_iso)}</span><span class="who">${t.origin === "outros" ? "Cliente" : "Diretor"}</span><span>${esc(t.text)}</span></div>`,
-            )
-            .join("")
-        : `<p class="none" style="padding:0">Sem falas transcritas.</p>`);
-    } else {
-      const unsaved = minutesDraft.get(m.id);
-      const draft = unsaved ?? detail.minutes?.draft ?? defaultMinutes(detail);
-      const note = unsaved !== undefined ? "Alterações não salvas." : detail.minutes ? (detail.minutes.approved ? "Ata aprovada." : "Rascunho salvo.") : "Rascunho ainda não salvo.";
-      // Sem falas não há o que aprovar: a ata sairia vazia como se a reunião tivesse acontecido.
-      const empty = detail.turns.length === 0;
-      body = `${empty ? `<p class="notice" role="note">Esta reunião não tem falas transcritas, então a ata não pode ser aprovada. Você pode escrever um rascunho à mão.</p>` : ""}
-        <textarea class="minutes-edit" id="minutesText" aria-label="Rascunho da ata">${esc(draft)}</textarea>
-        <div class="minutes-foot"><span class="grow" id="minutesNote">${note}</span>
-        <button class="btn" type="button" id="minutesSave">Salvar rascunho</button><button class="btn primary" type="button" id="minutesApprove"${empty ? ' disabled title="Sem falas transcritas"' : ""}>Aprovar ata</button></div>`;
+    if (!active) {
+      active = true;
+      state.view = "meetings";
+      hooks.onEnter();
     }
-    const links = detail.related_emails.length
-      ? `<ul>${detail.related_emails
-          .map(
-            (e) =>
-              `<li><button type="button" data-jump-mail="${esc(e.id)}"><span><b>${esc(e.subject)}</b> · ${esc(e.from_name || e.from_email)}</span><span class="num">${new Date(e.date_iso).toLocaleDateString("pt-BR")}</span></button></li>`,
-          )
-          .join("")}</ul>`
-      : `<p class="muted">Nenhum e-mail ligado a ${esc(m.client_name || "este cliente")}.</p>`;
+    current = d;
+    draft = null;
+    screen = "meeting";
+    txSearch = "";
+    editingMinutes = false;
+    step = want ?? (d.summary.id === liveId ? "gravar" : d.summary.ended_at ? "revisar" : "preparar");
+    if (step === "gravar" && d.summary.id !== liveId && !d.summary.ended_at) step = "preparar";
+    applyChrome();
+    renderMeeting();
+    viewEl.scrollTop = 0;
+  }
 
-    readEl.innerHTML = `<div class="read-inner scroll">
-      <div class="head-wrap"><div><h3><button type="button" class="title-edit" id="titleEdit" title="Clique para renomear">${esc(m.title)}</button></h3>
-        <div class="ctx-box" id="ctxBox" hidden></div>
-        <dl class="meta meet-meta">
-          <dt>Cliente</dt><dd>${esc(m.client_name || "—")}</dd>
-          <dt>Participantes</dt><dd>${esc(people)}</dd>
-          <dt>Consentimento</dt><dd>${esc(consent)}</dd>
-          <dt>Custo</dt><dd class="num">${usd(m.cost_usd)}</dd>
-          <dt>Apagar em</dt><dd class="num">${new Date(m.expires_at).toLocaleDateString("pt-BR")}</dd>
-        </dl></div>
-        ${m.id === liveId
-          ? `<div class="stamp recording" aria-label="Gravando agora"><span class="rec-dot" aria-hidden="true"></span>${liveStateLabel()}<b class="num" data-liveclock>${liveClock()}</b><span class="live-ctl">${liveButtons()}</span>`
-          : `<div class="stamp${m.end_reason ? " interrupted" : ""}" aria-label="Carimbo de gravação">${stampLabel(m)}<b>${hhmm(m.started_at)}</b>`}${new Date(m.started_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })}<br>${PNAME[m.platform]}<span class="lido">${duration(m, liveId)}</span></div>
-      </div>
-      ${m.end_reason ? `<p class="end-reason" role="note"><b>Interrompida</b> — ${esc(m.end_reason)}</p>` : ""}
-      <div class="mtabs" role="tablist">
-        ${(
-          [
-            ["escopo", "Escopo"],
-            ["perguntas", `Perguntas do cliente (${detail.questions.length})`],
-            ["transcricao", "Transcrição"],
-            ["ata", "Ata"],
-          ] as const
-        )
-          .map(([k, l]) => `<button type="button" role="tab" aria-selected="${tab === k}" data-mtab="${k}">${l}</button>`)
-          .join("")}
-      </div>
-      ${body}
-      <div class="clinks"><h4>E-mails deste cliente</h4>${links}</div>
-    </div>`;
+  async function reloadCurrent() {
+    if (!current) return;
+    try {
+      current = await mapi.getMeeting(current.summary.id);
+    } catch {
+      return;
+    }
+    if (mode() === "meeting") renderMeeting();
+  }
 
-    readEl.querySelectorAll<HTMLButtonElement>("[data-mtab]").forEach((b) => {
-      b.onclick = () => {
-        tab = b.dataset.mtab as typeof tab;
-        renderRead();
-        readEl.querySelector<HTMLButtonElement>(`[data-mtab="${tab}"]`)?.focus();
-      };
+  function backToList() {
+    screen = "list";
+    current = null;
+    draft = null;
+    applyChrome();
+    void refresh();
+  }
+
+  /** Até onde a reunião chegou: etapas futuras ficam desabilitadas. */
+  function reached(): number {
+    if (!current) return 0;
+    if (current.summary.id === liveId) return 1;
+    return current.summary.ended_at ? 2 : 0;
+  }
+
+  function renderSegment() {
+    const r = reached();
+    const isLive = Boolean(current && current.summary.id === liveId);
+    seg.querySelectorAll<HTMLButtonElement>("[data-step]").forEach((b, i) => {
+      b.setAttribute("aria-pressed", String(b.dataset.step === step));
+      b.disabled = i > r;
     });
-    $("#titleEdit").onclick = () => editTitle(m.id, m.title);
-    bindLiveButtons(readEl);
-    if (tab === "transcricao" && m.id !== liveId) void renderRecordingInfo(m.id, detail.turns.length);
-    void renderSuggestions(m.id);
-    const mt = document.getElementById("minutesText") as HTMLTextAreaElement | null;
-    if (mt) {
-      const mid = m.id;
-      mt.oninput = () => {
-        minutesDraft.set(mid, mt.value);
-        const n = document.getElementById("minutesNote");
-        if (n) n.textContent = "Alterações não salvas.";
-        scheduleAutosave(mid);
-      };
+    const dot = seg.querySelector<HTMLElement>(".live")!;
+    dot.hidden = !isLive;
+    dot.classList.toggle("paused", livePaused);
+  }
+
+  function renderMeeting() {
+    if (mode() !== "meeting") return;
+    renderSegment();
+    const keep = viewEl.scrollTop;
+    const txEl = document.getElementById("liveTx");
+    const stick = !txEl || txEl.scrollTop + txEl.clientHeight >= txEl.scrollHeight - 8;
+    viewEl.innerHTML = `<div class="meet-in">${head()}${step === "preparar" ? preparar() : step === "gravar" ? gravar() : revisar()}</div>`;
+    viewEl.scrollTop = keep;
+    const tx = document.getElementById("liveTx");
+    if (tx && stick) tx.scrollTop = tx.scrollHeight;
+    bindMeeting();
+  }
+
+  function head() {
+    if (!current) {
+      const d = draft!;
+      return `<div class="mhead"><div class="tx">
+        <h2><input class="title-input" id="newTitle" placeholder="Assunto" aria-label="Assunto" value="${esc(d.title)}" /></h2>
+        <p class="meta"><input class="client-input" id="newClient" placeholder="Cliente" aria-label="Cliente" value="${esc(d.client)}" /></p></div></div>`;
     }
-    readEl.querySelectorAll<HTMLButtonElement>("[data-jump-mail]").forEach((b) => {
+    const m = current.summary;
+    const showStamp = step === "revisar" && Boolean(m.ended_at);
+    const press = showStamp && stampFor === m.id;
+    if (press) stampFor = null;
+    const sep = `<span class="dotsep" aria-hidden="true">·</span>`;
+    return `<div class="mhead"><div class="tx">
+        <h2><button type="button" class="title-edit" id="titleEdit" title="Clique para renomear">${esc(m.title)}</button></h2>
+        <p class="meta">${mark(m.platform)}<span>${esc(m.client_name || "Sem cliente")}</span>${sep}<span>${PNAME[m.platform]}</span>${sep}<span class="num">${ddmm(m.started_at)} ${hhmm(m.started_at)}</span>${
+          m.confidential ? `${sep}<span class="lock">${icon("i-lock")}Sigilosa</span>` : ""
+        }</p>
+        ${m.end_reason ? `<p class="end-reason" role="note">Interrompida: ${esc(m.end_reason)}</p>` : ""}
+      </div>${
+        showStamp
+          ? `<div class="stamp${m.end_reason ? " interrupted" : ""}${press ? " press" : ""}" aria-label="${m.end_reason ? "Interrompida" : "Gravada"} às ${hhmm(m.started_at)}">${m.end_reason ? "Interrompida" : "Gravada"}<b class="num">${hhmm(m.started_at)}</b>${new Date(m.started_at).toLocaleDateString("pt-BR")} · ${formatDuration(m.started_at, m.ended_at!)}</div>`
+          : ""
+      }</div>`;
+  }
+
+  // ----- Preparar -----
+  function preparar() {
+    if (!current) {
+      const d = draft!;
+      const local = tinfo?.engines.find((e) => e.id === tinfo!.settings.local_engine);
+      const warn = d.confidential
+        ? local && !local.downloaded
+          ? `O motor local (${local.name}) ainda não foi baixado: a reunião grava e a transcrição espera o download. Baixe em Preferências › Transcrição.`
+          : ""
+        : !d.hasKey
+          ? "Sem chave da OpenAI: a reunião só grava e a transcrição fica para depois. Informe em Reuniões › OpenAI e custos."
+          : "";
+      return `<div class="narrow"><div class="start">
+        <div class="opt"><span>Onde</span><div class="seg" role="group" aria-label="Onde é a reunião">
+          <button type="button" data-where="presencial" aria-pressed="${d.mode === "presencial"}">Na sala</button>
+          <button type="button" data-where="remota" aria-pressed="${d.mode === "remota"}">Chamada neste PC</button></div>
+          <span class="muted">${d.mode === "presencial" ? "Só o microfone grava." : d.detected ? `${PNAME[d.detected]} detectado.` : "Microfone e som do computador em canais separados."}</span></div>
+        <label class="check"><input type="checkbox" id="newConf"${d.confidential ? " checked" : ""} /><span>Sigilosa: só local<small>Sem transcrição ao vivo. O motor local transcreve ao encerrar.</small></span></label>
+        <label class="check"><input type="checkbox" id="newConsent"${d.consent ? " checked" : ""} /><span>Avisei os participantes que a reunião será gravada<small>Exigido pela LGPD. ${esc(d.notice)}${d.confidential ? " Nesta reunião sigilosa, nada é enviado à OpenAI." : ""}</small></span></label>
+        ${warn ? `<p class="warn-line">${esc(warn)}</p>` : ""}
+        <div><button class="btn primary" type="button" id="startRec"${d.consent && !d.busy ? "" : " disabled"}>${icon("i-mic")}Gravar</button></div>
+      </div></div>`;
+    }
+    const m = current.summary;
+    const people = current.participants.map((p) => p.name).filter(Boolean);
+    const mails = current.related_emails;
+    return `<div class="narrow">
+      <div class="sec"><h3>Escopo</h3><p>${esc(m.scope || "Sem escopo registrado.")}</p>${people.length ? `<p class="muted with">Com ${esc(people.join(", "))}.</p>` : ""}</div>
+      ${
+        mails.length
+          ? `<div class="sec"><h3>E-mails do cliente <span class="count">${mails.length}</span></h3><ul class="lines">${mails
+              .map((e) => `<li><button type="button" class="line-btn" data-jump-mail="${esc(e.id)}"><span>${esc(e.subject)}<small>${esc(e.from_name || e.from_email)}</small></span><span class="num">${ddmm(e.date_iso)}</span></button></li>`)
+              .join("")}</ul></div>`
+          : ""
+      }
+      <div class="start"><label class="check"><input type="checkbox" id="confChk"${m.confidential ? " checked" : ""}${m.id === liveId ? " disabled" : ""} /><span>Sigilosa: só local<small>A OpenAI some de “Transcrever de novo”. Só o motor local transcreve esta reunião.</small></span></label></div>
+    </div>`;
+  }
+
+  // ----- Gravar -----
+  function liveStateText() {
+    if (liveStopping) return "Encerrando…";
+    if (livePaused) return "Pausada";
+    return liveConfidential ? "Só gravando · sigilosa" : "Transcrevendo ao vivo";
+  }
+
+  function liveButtons(small = false) {
+    const off = liveStopping ? " disabled" : "";
+    const armed = Date.now() < armedUntil;
+    const sm = small ? " sm" : "";
+    return `<button class="btn${sm}" type="button" data-live-pause${off}>${icon(livePaused ? "i-play" : "i-pause")}${livePaused ? "Retomar" : "Pausar"}</button>
+      <button class="btn danger${sm}${armed ? " armed" : ""}" type="button" data-live-stop${off}>${icon("i-stop")}${armed ? "Confirmar" : "Encerrar"}</button>`;
+  }
+
+  function gravar() {
+    const m = current!.summary;
+    if (m.id !== liveId) return `<p class="empty-line">Gravação encerrada.</p>`;
+    const turns = current!.turns;
+    const qs = current!.questions.slice().reverse();
+    return `<div class="recbar"><span class="live${livePaused ? " paused" : ""}" aria-hidden="true"></span><span class="clock num" role="timer" data-liveclock>${liveClock()}</span>
+        <span class="st">${liveStateText()}</span>${liveButtons()}</div>
+      <div class="cols">
+        <div class="sec"><h3>Transcrição</h3><div class="tx scroll" id="liveTx">${
+          liveConfidential
+            ? `<p class="empty-line">Só o áudio é gravado. O motor local transcreve ao encerrar.</p>`
+            : turns.length || livePartial
+              ? turns.map((t) => turnHtml(t)).join("") + (livePartial ? `<div class="turn partial"><span class="tm"></span><span class="who"></span><span>${esc(livePartial)}</span></div>` : "")
+              : `<p class="empty-line">Aguardando a primeira fala…</p>`
+        }</div></div>
+        <div class="sec"><h3>Perguntas do cliente <span class="count">${qs.length || ""}</span></h3>${
+          qs.length
+            ? qs.map((q) => qaHtml(q, q.answer ? `<button class="link" type="button" data-copy="${esc(q.id)}">Copiar com citação</button>` : "")).join("")
+            : `<p class="empty-line">${liveConfidential ? "Sem detecção em reunião sigilosa." : "Aparecem aqui quando o cliente perguntar."}</p>`
+        }</div>
+      </div>`;
+  }
+
+  function turnHtml(t: MeetingTurn, hl: (s: string) => string = esc) {
+    const other = t.origin === "outros";
+    return `<div class="turn${other ? " other" : ""}"><span class="tm">${hhmm(t.at_iso)}</span><span class="who">${other ? "Cliente" : "Eu"}</span><span>${hl(t.text)}</span></div>`;
+  }
+
+  function qaHtml(q: MeetingQuestion, acts: string) {
+    return `<div class="qa"><p class="qq"><span class="tm">${hhmm(q.at_iso)}</span>${esc(q.excerpt)}</p>${
+      q.answer
+        ? `<p class="ans">${esc(q.answer)}</p>${q.sources
+            .map((s) => `<div class="cite"><span class="ref">${esc(s.title)} · ${esc(s.locator)} · ${esc(hostOf(s.source_url))}</span><q>${esc(s.excerpt)}</q></div>`)
+            .join("")}`
+        : `<p class="ans muted">Sem resposta com fonte: nenhuma norma conferida sustenta esta pergunta.</p>`
+    }<div class="foot">${q.answer ? `<span class="seal">Não revisado</span>` : "<span></span>"}<span class="acts">${acts}</span></div></div>`;
+  }
+
+  // ----- Revisar -----
+  function openJobFor(id: string) {
+    return jobs.find((j) => j.meeting_id === id && isTranscribe(j) && jobIsOpen(j)) ?? null;
+  }
+
+  function lastEngineFor(id: string) {
+    const done = jobs.filter((j) => j.meeting_id === id && j.kind === "transcribe_recording" && j.state === "done" && j.arg);
+    return done.length ? engineName(done[done.length - 1].arg) : "";
+  }
+
+  function revisar() {
+    const d = current!;
+    const m = d.summary;
+    const job = openJobFor(m.id);
+    const eng = lastEngineFor(m.id);
+    const pend = d.questions.filter((q) => q.state === "pendente");
+    const unsaved = minutesDraft.get(m.id);
+    const text = unsaved ?? d.minutes?.draft ?? defaultMinutes(d);
+    const approved = Boolean(d.minutes?.approved) && unsaved === undefined;
+    const noTurns = d.turns.length === 0;
+    return `<div class="cols">
+      <div class="sec">
+        <h3>Transcrição <span class="count">${d.turns.length} ${plural(d.turns.length, "fala")}${eng ? ` · ${esc(eng)}` : ""}</span><span class="grow"></span>
+          <button class="link" type="button" id="reTx"${job ? " disabled" : ""}>Transcrever de novo</button></h3>
+        <div id="txProg">${progressHtml(job)}</div>
+        ${d.turns.length > 6 ? `<label class="search tx-search">${icon("i-search")}<input type="search" id="txQ" placeholder="Buscar na transcrição" aria-label="Buscar na transcrição" value="${esc(txSearch)}" /></label>` : ""}
+        <div class="tx-list" id="txList">${turnsHtml()}</div>
+      </div>
+      <div>
+        <div class="sec" id="ctxSec" hidden></div>
+        <div class="sec"><h3>Perguntas pendentes <span class="count">${pend.length || ""}</span></h3>${
+          pend.length
+            ? pend
+                .map((q) =>
+                  qaHtml(q, `<button class="link" type="button" data-qdone="${esc(q.id)}">Marcar respondida</button><button class="link" type="button" data-qmail="${esc(q.id)}">Responder por e-mail</button>`),
+                )
+                .join("")
+            : `<p class="empty-line">Nenhuma.</p>`
+        }</div>
+        <div class="sec ata"><h3>Ata<span class="grow"></span>${editingMinutes ? "" : `<button class="link" type="button" id="ataEdit">Editar</button>`}</h3>
+          ${
+            editingMinutes
+              ? `<textarea class="minutes-edit" id="minutesText" aria-label="Rascunho da ata">${esc(text)}</textarea>
+                 <div class="minutes-foot"><span class="grow muted" id="minutesNote">${unsaved !== undefined ? "Alterações não salvas." : "Salva sozinha enquanto você escreve."}</span>
+                 <button class="link" type="button" id="minutesDone">Concluir</button></div>`
+              : `<p class="ata-text">${esc(text)}</p>`
+          }
+          ${noTurns && !approved ? `<p class="muted note">Sem falas transcritas, a ata não pode ser aprovada.</p>` : ""}
+          <div class="ata-foot">${
+            approved
+              ? `<span class="ok-line">${icon("i-check")}Ata aprovada</span>`
+              : `<button class="btn primary" type="button" id="ataApprove"${noTurns ? " disabled" : ""}>Aprovar ata</button>`
+          }</div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function turnsHtml() {
+    const d = current!;
+    const job = openJobFor(d.summary.id);
+    const q = txSearch.trim().toLowerCase();
+    const shown = q ? d.turns.filter((t) => t.text.toLowerCase().includes(q)) : d.turns;
+    const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : null;
+    const hl = (s: string) => (re ? esc(s).replace(re, (x) => `<mark>${x}</mark>`) : esc(s));
+    if (shown.length) return shown.map((t) => turnHtml(t, re ? hl : esc)).join("");
+    return `<p class="empty-line">${job ? "As falas aparecem quando a transcrição terminar." : d.turns.length ? "Nada encontrado." : "Sem transcrição."}</p>`;
+  }
+
+  /** "Parakeet: 14 de 35 falas · faltam ~18 s", com Cancelar e um medidor de 3 px. */
+  function progressHtml(job: Job | null) {
+    if (!job) return "";
+    const eng = engineName(job.arg);
+    let line: string;
+    if (job.state === "queued") line = `${esc(eng)}: na fila (${jobPosition(jobs, job.id)}º)`;
+    else if (!job.total) line = `${esc(eng)}: preparando…`;
+    else {
+      const rest = remaining(job);
+      line = `${esc(eng)}: <span class="num">${job.done} de ${job.total}</span> ${plural(job.total, "fala")}${rest ? ` · faltam ~<span class="num">${rest}</span>` : ""}`;
+    }
+    return `<div class="progress" aria-live="polite"><div class="ln"><span>${line}</span><span class="grow"></span><button class="link" type="button" data-cancel-job="${esc(job.id)}">Cancelar</button></div>
+      <div class="meter"><i style="width:${pctOf(job)}%"></i></div></div>`;
+  }
+
+  /** Tempo restante pelo ritmo até aqui: (agora − início) / feitas × faltam. */
+  function remaining(j: Job): string {
+    if (!j.started_at || !j.done || !j.total || j.done >= j.total) return "";
+    const ms = ((Date.now() - j.started_at) / j.done) * (j.total - j.done);
+    const s = Math.max(1, Math.round(ms / 1000));
+    return s < 90 ? `${s} s` : `${Math.round(s / 60)} min`;
+  }
+
+  function bindMeeting() {
+    viewEl.querySelectorAll<HTMLButtonElement>("[data-live-pause]").forEach((b) => (b.onclick = () => void toggleLivePause()));
+    viewEl.querySelectorAll<HTMLButtonElement>("[data-live-stop]").forEach((b) => (b.onclick = () => pressEnd()));
+    viewEl.querySelectorAll<HTMLButtonElement>("[data-cancel-job]").forEach(bindCancel);
+    viewEl.querySelectorAll<HTMLButtonElement>("[data-jump-mail]").forEach((b) => {
       b.onclick = () => {
-        returnTo = { meetingId: m.id, title: m.title, mailId: b.dataset.jumpMail! };
+        returnTo = { meetingId: current!.summary.id, title: current!.summary.title, mailId: b.dataset.jumpMail! };
         hooks.openMail(b.dataset.jumpMail!);
       };
     });
-    readEl.querySelectorAll<HTMLButtonElement>("[data-qdone]").forEach((b) => {
+    viewEl.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
       b.onclick = async () => {
-        await mapi.setQuestionState(b.dataset.qdone!, "respondida");
-        await refresh();
+        const q = current?.questions.find((x) => x.id === b.dataset.copy);
+        if (!q) return;
+        await navigator.clipboard.writeText(citationText(q)).catch(() => {});
+        b.textContent = "Copiado";
       };
     });
-    readEl.querySelectorAll<HTMLButtonElement>("[data-qmail]").forEach((b) => {
+
+    if (!current) return bindDraft();
+    const m = current.summary;
+    $("#titleEdit", viewEl).onclick = () => editTitle(m.id, m.title);
+    const conf = viewEl.querySelector<HTMLInputElement>("#confChk");
+    if (conf)
+      conf.onchange = async () => {
+        conf.disabled = true;
+        try {
+          current!.summary = await mapi.setMeetingConfidential(m.id, conf.checked);
+          hooks.toast(conf.checked ? "Reunião marcada como sigilosa: só o motor local." : "Reunião deixou de ser sigilosa.");
+        } catch (e) {
+          conf.checked = !conf.checked;
+          showErr(e);
+        }
+        renderMeeting();
+      };
+    if (step !== "revisar") return;
+    const reTx = viewEl.querySelector<HTMLButtonElement>("#reTx");
+    if (reTx) reTx.onclick = () => void askRetranscribe();
+    const txQ = viewEl.querySelector<HTMLInputElement>("#txQ");
+    if (txQ)
+      txQ.oninput = () => {
+        txSearch = txQ.value;
+        $("#txList", viewEl).innerHTML = turnsHtml();
+      };
+    viewEl.querySelectorAll<HTMLButtonElement>("[data-qdone]").forEach((b) => {
       b.onclick = async () => {
-        const q = detail!.questions.find((x) => x.id === b.dataset.qmail)!;
+        await mapi.setQuestionState(b.dataset.qdone!, "respondida").catch(showErr);
+        await reloadCurrent();
+        void updateCounts();
+      };
+    });
+    viewEl.querySelectorAll<HTMLButtonElement>("[data-qmail]").forEach((b) => {
+      b.onclick = () => {
+        const d = current!;
+        const q = d.questions.find((x) => x.id === b.dataset.qmail)!;
         // A pergunta só muda de estado depois que o e-mail for enviado; cancelar não a tira das pendentes.
-        hooks.openDraft(questionDraft(detail!, q), async () => {
+        hooks.openDraft(questionDraft(d, q), async () => {
           await mapi.setQuestionState(q.id, "virou_email").catch((e) => showErr(e));
-          await refresh();
+          await reloadCurrent();
+          void updateCounts();
         });
       };
     });
-    const save = async (approved: boolean) => {
-      const text = $<HTMLTextAreaElement>("#minutesText").value;
-      const mid = detail!.summary.id;
-      try {
-        await mapi.saveMinutes(mid, text, approved);
-        minutesDraft.delete(mid);
-        hooks.toast(approved ? "Ata aprovada." : "Rascunho da ata salvo.");
-        await loadDetail();
-      } catch (e) {
-        showErr(e);
-      }
-    };
-    const ms = document.getElementById("minutesSave");
-    if (ms) ms.onclick = () => void save(false);
-    const ma = document.getElementById("minutesApprove");
-    if (ma) ma.onclick = () => void save(true);
+    const edit = viewEl.querySelector<HTMLButtonElement>("#ataEdit");
+    if (edit)
+      edit.onclick = () => {
+        editingMinutes = true;
+        renderMeeting();
+        viewEl.querySelector<HTMLTextAreaElement>("#minutesText")?.focus();
+      };
+    const done = viewEl.querySelector<HTMLButtonElement>("#minutesDone");
+    if (done)
+      done.onclick = async () => {
+        await flushOne(m.id);
+        editingMinutes = false;
+        await reloadCurrent();
+      };
+    const mt = viewEl.querySelector<HTMLTextAreaElement>("#minutesText");
+    if (mt)
+      mt.oninput = () => {
+        minutesDraft.set(m.id, mt.value);
+        const n = document.getElementById("minutesNote");
+        if (n) n.textContent = "Alterações não salvas.";
+        scheduleAutosave(m.id);
+      };
+    const ap = viewEl.querySelector<HTMLButtonElement>("#ataApprove");
+    if (ap)
+      ap.onclick = async () => {
+        const d = current!;
+        const text = minutesDraft.get(m.id) ?? d.minutes?.draft ?? defaultMinutes(d);
+        ap.disabled = true;
+        try {
+          await mapi.saveMinutes(m.id, text, true);
+          minutesDraft.delete(m.id);
+          editingMinutes = false;
+          hooks.toast("Ata aprovada.");
+          await reloadCurrent();
+        } catch (e) {
+          ap.disabled = false;
+          showErr(e);
+        }
+      };
+    void renderSuggestions(m.id);
   }
 
-  function editTitle(id: string, current: string) {
-    const h = $("#titleEdit").parentElement!;
-    h.innerHTML = `<input class="title-input" id="titleIn" value="${esc(current)}" aria-label="Título da reunião" />`;
-    const inp = $<HTMLInputElement>("#titleIn");
+  function bindDraft() {
+    const d = draft!;
+    const t = $<HTMLInputElement>("#newTitle", viewEl);
+    const c = $<HTMLInputElement>("#newClient", viewEl);
+    t.oninput = () => (d.title = t.value);
+    c.oninput = () => {
+      d.client = c.value;
+      $("#winTitle").textContent = meetingTitle();
+    };
+    viewEl.querySelectorAll<HTMLButtonElement>("[data-where]").forEach((b) => {
+      b.onclick = () => {
+        d.mode = b.dataset.where as MeetingMode;
+        renderMeeting();
+      };
+    });
+    const conf = $<HTMLInputElement>("#newConf", viewEl);
+    conf.onchange = () => {
+      d.confidential = conf.checked;
+      renderMeeting();
+    };
+    const consent = $<HTMLInputElement>("#newConsent", viewEl);
+    consent.onchange = () => {
+      d.consent = consent.checked;
+      $<HTMLButtonElement>("#startRec", viewEl).disabled = !d.consent || d.busy;
+    };
+    $("#startRec", viewEl).onclick = () => void startFromDraft();
+  }
+
+  function bindCancel(b: HTMLButtonElement) {
+    b.onclick = () => {
+      b.disabled = true;
+      void mapi.cancelJob(b.dataset.cancelJob!).catch((e) => hooks.toast(`Não foi possível cancelar: ${errText(e)}`, "error"));
+    };
+  }
+
+  function editTitle(id: string, now: string) {
+    const h = $("#titleEdit", viewEl).parentElement!;
+    h.innerHTML = `<input class="title-input" id="titleIn" value="${esc(now)}" aria-label="Título da reunião" />`;
+    const inp = $<HTMLInputElement>("#titleIn", viewEl);
     inp.focus();
     inp.select();
     let done = false;
@@ -485,8 +733,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
       if (done) return;
       done = true;
       const t = inp.value.trim();
-      if (save && t && t !== current) await mapi.updateMeetingInfo(id, t, null).catch(showErr);
-      await refresh();
+      if (save && t && t !== now) await mapi.updateMeetingInfo(id, t, null).catch(showErr);
+      await reloadCurrent();
     };
     inp.onkeydown = (e) => {
       if (e.key === "Enter") void finish(true);
@@ -498,19 +746,19 @@ export function setupMeetings(hooks: MeetingsHooks) {
     inp.onblur = () => void finish(true);
   }
 
-  /** Contexto que chega sozinho: cada sugestão vem com o motivo e um botão Confirmar. */
+  /** Contexto que chega sozinho: cada sugestão vem com o motivo e um Confirmar. */
   async function renderSuggestions(id: string) {
     const s = await mapi.suggestContext(id).catch(() => null);
-    const box = document.getElementById("ctxBox");
-    if (!box || !s || detail?.summary.id !== id) return;
+    const box = document.getElementById("ctxSec");
+    if (!box || !s || current?.summary.id !== id) return;
     const items: string[] = [];
-    if (s.title) items.push(`<li><span>Título: <b>${esc(s.title)}</b><small>da primeira pergunta do cliente</small></span><button class="btn" type="button" data-ctx="title">Usar</button></li>`);
-    if (s.client_name) items.push(`<li><span>Cliente: <b>${esc(s.client_name)}</b><small>${esc(s.client_evidence ?? "")}</small></span><button class="btn" type="button" data-ctx="client">Confirmar</button></li>`);
+    if (s.title) items.push(`<li><span>Título: ${esc(s.title)}<small>da primeira pergunta do cliente</small></span><button class="link" type="button" data-ctx="title">Usar</button></li>`);
+    if (s.client_name) items.push(`<li><span>Cliente: ${esc(s.client_name)}<small>${esc(s.client_evidence ?? "")}</small></span><button class="link" type="button" data-ctx="client">Confirmar</button></li>`);
     s.participants.forEach((p, i) =>
-      items.push(`<li><span>Participante: <b>${esc(p.name)}</b> &lt;${esc(p.email)}&gt;<small>${esc(p.evidence)}</small></span><button class="btn" type="button" data-ctx="p${i}">Confirmar</button></li>`),
+      items.push(`<li><span>Participante: ${esc(p.name)} &lt;${esc(p.email)}&gt;<small>${esc(p.evidence)}</small></span><button class="link" type="button" data-ctx="p${i}">Confirmar</button></li>`),
     );
     box.hidden = !items.length;
-    box.innerHTML = items.length ? `<h4>O Pauta reconheceu</h4><ul>${items.join("")}</ul>` : "";
+    box.innerHTML = items.length ? `<h3>O Pauta reconheceu</h3><ul class="lines">${items.join("")}</ul>` : "";
     box.querySelectorAll<HTMLButtonElement>("[data-ctx]").forEach((b) => {
       b.onclick = async () => {
         b.disabled = true;
@@ -525,11 +773,12 @@ export function setupMeetings(hooks: MeetingsHooks) {
         } catch (e) {
           showErr(e);
         }
-        await refresh();
+        await reloadCurrent();
       };
     });
   }
 
+  // ---------- ata ----------
   /** Salva o rascunho da ata sozinho, 1,5 s depois da última tecla. Editar ata aprovada a devolve a rascunho. */
   function scheduleAutosave(mid: string) {
     const t = autosaveTimers.get(mid);
@@ -544,15 +793,21 @@ export function setupMeetings(hooks: MeetingsHooks) {
     try {
       await mapi.saveMinutes(mid, text, false);
       if (minutesDraft.get(mid) === text) minutesDraft.delete(mid);
-      if (detail && detail.summary.id === mid) {
-        detail.minutes = { id: detail.minutes?.id ?? "", draft: text, approved: false, updated_at: new Date().toISOString() };
+      if (current && current.summary.id === mid) {
+        current.minutes = { id: current.minutes?.id ?? "", draft: text, approved: false, updated_at: new Date().toISOString() };
       }
       const n = document.getElementById("minutesNote");
-      if (n && detail?.summary.id === mid && !minutesDraft.has(mid)) n.textContent = "Rascunho salvo automaticamente.";
+      if (n && current?.summary.id === mid && !minutesDraft.has(mid)) n.textContent = "Rascunho salvo.";
     } catch {
       const n = document.getElementById("minutesNote");
-      if (n && detail?.summary.id === mid) n.textContent = "Não foi possível salvar sozinho. Use Salvar rascunho.";
+      if (n && current?.summary.id === mid) n.textContent = "Não foi possível salvar sozinho. Tente Concluir.";
     }
+  }
+
+  async function flushOne(mid: string) {
+    const t = autosaveTimers.get(mid);
+    if (t !== undefined) window.clearTimeout(t);
+    await autosave(mid);
   }
 
   /** Grava as atas pendentes (chamado antes de fechar o app). */
@@ -561,10 +816,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
     await Promise.all([...minutesDraft.keys()].map((mid) => autosave(mid)));
   }
 
-  /** Excluir da barra de ferramentas na seção Reuniões. Apaga de vez: pede confirmação nomeando a reunião. */
-  async function deleteSelected() {
-    if (!active || !detail) return;
-    const m = detail.summary;
+  /** Reuniões › Excluir esta reunião (ou Delete na tela da reunião). Apaga de vez: pede confirmação. */
+  async function deleteCurrent() {
+    if (mode() !== "meeting" || !current) return;
+    const m = current.summary;
+    if (m.id === liveId) return hooks.toast("Encerre a gravação antes de excluir a reunião.");
     const ok = await openNoticeDialog({
       title: "Excluir reunião",
       lead: `“${m.title}” sai deste computador com falas, perguntas e ata. Não há Lixeira para reuniões: não pode ser desfeito.`,
@@ -577,23 +833,23 @@ export function setupMeetings(hooks: MeetingsHooks) {
     try {
       await mapi.deleteMeeting(m.id);
       minutesDraft.delete(m.id);
-      selected = null;
       hooks.toast("Reunião excluída deste computador.");
-      await refresh();
+      backToList();
     } catch (e) {
       showErr(e);
     }
   }
 
+  // ---------- ao vivo ----------
   function liveElapsedMs() {
     const now = pausedAt || Date.now();
     return now - liveStart - pausedMs;
   }
 
-  function resetLiveClock(paused = false) {
+  function resetLiveClock() {
     liveStart = Date.now();
     pausedMs = 0;
-    pausedAt = paused ? liveStart : 0;
+    pausedAt = 0;
     liveStopping = false;
   }
 
@@ -601,22 +857,28 @@ export function setupMeetings(hooks: MeetingsHooks) {
     return liveStopping ? "Encerrando…" : livePaused ? "Pausada" : "Gravando";
   }
 
-  /** Controles da reunião ao vivo, iguais na gaveta da Reunião e na tela da reunião. */
-  function liveButtons() {
-    const off = liveStopping ? " disabled" : "";
-    return `<button class="btn" type="button" data-live-pause${off}><svg class="i"><use href="#i-pause"/></svg>${livePaused ? "Retomar" : "Pausar"}</button>
-      <button class="btn danger" type="button" data-live-stop${off}>Encerrar</button>`;
+  function liveClock() {
+    const s = Math.max(0, Math.floor(liveElapsedMs() / 1000));
+    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+    const ss = String(s % 60).padStart(2, "0");
+    return s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
   }
 
-  function bindLiveButtons(root: ParentNode) {
-    root.querySelectorAll<HTMLButtonElement>("[data-live-pause]").forEach((b) => (b.onclick = () => void toggleLivePause()));
-    root.querySelectorAll<HTMLButtonElement>("[data-live-stop]").forEach((b) => (b.onclick = () => void stopLiveMeeting()));
+  /** "Gravando 12:04" no topo da lateral: só existe enquanto há reunião ao vivo. */
+  function renderLiveNav() {
+    const nav = $("#liveNav");
+    nav.hidden = !liveId;
+    nav.classList.toggle("paused", livePaused);
+    if (!liveId) return;
+    $("#liveNavLabel").textContent = liveStateLabel();
+    $("#liveNavClock").textContent = liveClock();
   }
 
   function rerenderLive() {
     renderLiveNav();
-    if (drawer.classList.contains("open")) void renderLivePanel();
-    if (active && selected === liveId) void loadDetail();
+    if (mode() === "meetings") renderList();
+    if (mode() === "meeting" && current?.summary.id === liveId) renderMeeting();
+    else if (mode() === "meeting") renderSegment();
   }
 
   async function toggleLivePause() {
@@ -641,17 +903,26 @@ export function setupMeetings(hooks: MeetingsHooks) {
     livePaused = paused;
   }
 
+  /** Padrão armado do app: o 1º clique arma por 3 s ("Confirmar" em vermelho), o 2º encerra. */
+  function pressEnd() {
+    if (!liveId || liveStopping) return;
+    if (Date.now() < armedUntil) {
+      armedUntil = 0;
+      void stopLiveMeeting();
+      return;
+    }
+    armedUntil = Date.now() + 3000;
+    rerenderLive();
+    window.setTimeout(() => {
+      if (armedUntil && Date.now() >= armedUntil) {
+        armedUntil = 0;
+        rerenderLive();
+      }
+    }, 3050);
+  }
+
   async function stopLiveMeeting() {
     if (!liveId || liveStopping) return;
-    const ok = await openNoticeDialog({
-      title: "Encerrar reunião",
-      lead: "A gravação para agora. O que ainda não foi transcrito fica na gravação local; use \"Transcrever depois\" se faltar alguma fala.",
-      details: [],
-      safeLabel: "Continuar gravando",
-      actionLabel: "Encerrar",
-      actionStyle: "danger",
-    });
-    if (!ok || !liveId) return;
     liveStopping = true;
     if (!pausedAt) pausedAt = Date.now();
     rerenderLive();
@@ -662,420 +933,249 @@ export function setupMeetings(hooks: MeetingsHooks) {
     });
   }
 
-  function liveClock() {
-    const s = Math.max(0, Math.floor(liveElapsedMs() / 1000));
-    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
-    const ss = String(s % 60).padStart(2, "0");
-    return s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
-  }
-
-  // ---------- gaveta da reunião ----------
-  function setDrawer(open: boolean) {
-    drawer.classList.toggle("open", open);
-    tabAgent.setAttribute("aria-expanded", String(open));
-    if (open) void renderLivePanel();
-  }
-
-  function refreshDrawer() {
-    if (drawer.classList.contains("open")) void renderLivePanel();
-  }
-
-  /** Item "Gravando 12:48" no topo do menu: só existe enquanto há reunião ao vivo. */
-  function renderLiveNav() {
-    const nav = $("#liveNav");
-    nav.hidden = !liveId;
-    if (!liveId) return;
-    $("#liveNavLabel").innerHTML = `${liveStateLabel()} <span class="num" data-liveclock>${liveClock()}</span>`;
-    $("#liveNav").classList.toggle("paused", livePaused);
-  }
-
-  async function openLiveMeeting() {
-    if (!liveId) return;
-    selected = liveId;
-    tab = "transcricao";
-    await enter("all");
-  }
-
-  /** Gasto da OpenAI na barra de status: "OpenAI US$ x / y", com o aviso de teto. */
-  function renderQuota() {
-    const chip = $("#quota");
-    chip.textContent = `OpenAI ${usd(quota.spent)} / ${usd(quota.limit)}`;
-    chip.className = `quota-chip num${quota.spent >= quota.limit ? " blocked" : quota.warn ? " low" : ""}`;
-  }
-
-  async function loadQuota() {
-    try {
-      const s = await mapi.getOpenAiStatus();
-      quota = { spent: s.budget.spent_usd, limit: s.budget.limit_usd, warn: s.budget.warn };
-      renderQuota();
-      $("#quota").hidden = !s.has_key;
-      return s;
-    } catch {
-      return null;
-    }
-  }
-
-  /** Motor de transcrição atual na barra de status. */
-  async function loadEngine() {
-    const el = $("#statEngine");
-    const t = await mapi.getTranscriptionInfo().catch(() => null);
-    if (!t) {
-      el.hidden = true;
-      return;
-    }
-    el.textContent = t.settings.engine === "openai" ? "OpenAI" : `Motor local · ${t.settings.local_model.replace(/_/g, "-")}`;
-    el.hidden = false;
-  }
-
-  function questionRow(q: MeetingQuestion, copy: boolean) {
-    return `<div class="qrow"><span class="tm">${hhmm(q.at_iso)}</span><div><p>${esc(q.excerpt)}</p>${
-      q.answer
-        ? `<div class="answer"><p>${esc(q.answer)}</p>${citeHtml(q)}<div class="sealrow"><span class="seal">Não revisado</span>${copy ? `<button class="btn" type="button" data-copy="${esc(q.id)}">Copiar com citação</button>` : ""}</div></div>`
-        : `<div class="refused"><b>Sem fonte conferida.</b> Pergunta guardada como pendente para responder depois.</div>`
-    }</div></div>`;
-  }
-
-  async function renderLivePanel() {
-    const panel = $("#drawerMain");
-    const noQuestions = `<p class="muted">Nenhuma pergunta do cliente ainda.</p>`;
-    if (!liveId) {
-      // Sem gravação: a reunião selecionada (só as perguntas pendentes dela) ou o convite para gravar.
-      const shown = active && !normsMode ? detail : null;
-      const pend = shown ? shown.questions.filter((q) => q.state === "pendente") : [];
-      panel.innerHTML = `
-        ${liveError ? `<p class="err-line">${esc(liveError)}</p>` : ""}
-        <p class="muted">Nenhuma reunião gravando</p>
-        <div class="sealrow"><span></span><button class="btn primary" type="button" id="drawerNew">Nova gravação</button></div>
-        ${
-          shown
-            ? `<h3 class="dsec">Perguntas pendentes · ${esc(shown.summary.title)}</h3>${
-                pend.length ? pend.map((q) => questionRow(q, false)).join("") : `<p class="muted">Nenhuma pergunta pendente nesta reunião.</p>`
-              }`
-            : ""
-        }`;
-      $("#drawerNew").onclick = () => {
-        setDrawer(false);
-        void openNewMeeting();
-      };
-      return;
-    }
-    const elapsed = Math.max(0, Math.floor(liveElapsedMs() / 1000));
-    const clock = `${String(Math.floor(elapsed / 3600)).padStart(2, "0")}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
-    const title = list.find((m) => m.id === liveId)?.client_name ?? "";
-    panel.innerHTML = `
-      <div class="rec"><span class="live${livePaused ? " paused" : ""}" aria-hidden="true"></span>
-        <div class="t"><b>${liveStateLabel()}</b><small>${title ? `${esc(title)} · ` : ""}<span class="num" id="liveClock">${clock}</span></small></div>
-        ${liveButtons()}</div>
-      ${liveError ? `<p class="err-line">${esc(liveError)}</p>` : ""}
-      <h3 class="dsec">Perguntas do cliente</h3>
-      ${liveQuestions.length ? liveQuestions.slice().reverse().map((q) => questionRow(q, true)).join("") : noQuestions}`;
-    bindLiveButtons(panel);
-    panel.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
-      b.onclick = async () => {
-        const q = liveQuestions.find((x) => x.id === b.dataset.copy)!;
-        const refs = q.sources.map((s) => `${s.title}, ${s.locator} (${s.source_url})`).join("; ");
-        await navigator.clipboard.writeText(`${q.answer}\n\nFonte: ${refs}`).catch(() => {});
-        hooks.toast("Resposta copiada com a citação.");
-      };
-    });
-  }
-
-  /** Abre o formulário de nova reunião na área de leitura da seção Reuniões. */
+  // ---------- Nova gravação ----------
   /**
-   * Nova gravação: modal de confirmação (aviso LGPD + onde é a conversa) e contagem 3‑2‑1
-   * com Cancelar. Só ao fim da contagem a reunião é criada e o áudio começa a ser enviado.
-   * Título, cliente e participantes chegam depois, como sugestões (ver renderSuggestions).
+   * Abre o Preparar de uma reunião nova: Cliente e Assunto no topo, onde é a conversa,
+   * sigilosa e o aviso LGPD. Só "Gravar" cria a reunião e começa a gravar.
    */
   async function openNewMeeting(preset?: MeetingMode) {
     if (liveId) {
-      hooks.toast("Já há uma gravação em andamento. Encerre-a na gaveta Reunião (Ctrl+J) antes de começar outra.");
-      setDrawer(true);
+      hooks.toast("Já há uma gravação em andamento. Encerre-a antes de começar outra.");
+      await openMeeting(liveId, "gravar");
       return;
     }
-    const [notice, status, detected, tinfo] = await Promise.all([
+    const [notice, status, detected] = await Promise.all([
       mapi.getLgpdNotice().catch(() => ""),
       mapi.getOpenAiStatus().catch(() => null),
       mapi.detectCallPlatform().catch(() => null),
-      mapi.getTranscriptionInfo().catch(() => null),
+      loadTinfo(),
     ]);
-    // A gravação local sempre começa; sem motor pronto, a transcrição fica para depois.
-    const engineWarn = !tinfo
-      ? ""
-      : tinfo.settings.engine === "local"
-        ? tinfo.model.downloaded
-          ? ""
-          : "O modelo de transcrição local ainda não foi baixado: a reunião só grava e a transcrição fica para depois. Baixe em Preferências › Transcrição."
-        : status && !status.has_key
-          ? "Chave da OpenAI não cadastrada: a reunião só grava e a transcrição fica para depois. Informe em Reuniões › OpenAI e custos."
-          : "";
-    const d = recDialog();
-    let mode: MeetingMode = preset ?? "remota";
-    let timer: number | null = null;
-    const stop = () => {
-      if (timer !== null) window.clearInterval(timer);
-      timer = null;
-    };
-    d.onclose = stop;
-
-    const confirmStep = () => {
-      d.innerHTML = `<div class="titlebar"><button class="close" type="button" aria-label="Fechar" data-x></button><h1 id="recDlgT">Nova gravação</h1></div>
-        <div class="dbody">
-          <div class="rec-where" role="radiogroup" aria-label="Onde é a conversa">
-            <button type="button" role="radio" data-mode="remota" aria-checked="${mode === "remota"}">Chamada neste PC</button>
-            <button type="button" role="radio" data-mode="presencial" aria-checked="${mode === "presencial"}">Na sala</button>
-          </div>
-          <p class="rec-hint">${
-            mode === "presencial"
-              ? "Só o microfone grava. Tudo o que for dito pode virar pergunta do cliente."
-              : detected
-                ? `Chamada detectada: <b>${PNAME[detected]}</b>. Seu microfone e o som do computador gravam em canais separados.`
-                : "Entre na chamada neste computador. Seu microfone e o som do computador gravam em canais separados."
-          }</p>
-          <p class="rec-notice"><svg class="i"><use href="#i-shield"/></svg><span>${esc(notice)}</span></p>
-          ${engineWarn ? `<p class="err-line">${esc(engineWarn)}</p>` : ""}
-        </div>
-        <div class="dfoot"><button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="recOk">Avisei, gravar</button></div>`;
-      d.querySelectorAll<HTMLButtonElement>("[data-x]").forEach((x) => (x.onclick = () => d.close()));
-      d.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach(
-        (x) => (x.onclick = () => ((mode = x.dataset.mode as MeetingMode), confirmStep())),
-      );
-      $<HTMLButtonElement>("#recOk", d).focus();
-      $<HTMLButtonElement>("#recOk", d).onclick = () => countdownStep();
-    };
-
-    const countdownStep = () => {
-      let n = 3;
-      d.innerHTML = `<div class="titlebar"><button class="close" type="button" aria-label="Fechar" data-x></button><h1 id="recDlgT">Nova gravação</h1></div>
-        <div class="dbody rec-count"><span class="num" id="recN" aria-live="assertive">${n}</span><p>A gravação começa em instantes.</p></div>
-        <div class="dfoot"><button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="recNow">Começar agora</button></div>`;
-      d.querySelectorAll<HTMLButtonElement>("[data-x]").forEach((x) => (x.onclick = () => d.close()));
-      const go = () => {
-        stop();
-        d.close();
-        void startRecording(mode, mode === "presencial" ? "presencial" : (detected ?? "outra"), notice);
-      };
-      $<HTMLButtonElement>("#recNow", d).onclick = go;
-      $<HTMLButtonElement>("#recNow", d).focus();
-      timer = window.setInterval(() => {
-        n -= 1;
-        if (n <= 0) return go();
-        $("#recN", d).textContent = String(n);
-      }, 1000);
-    };
-
-    confirmStep();
-    if (!d.open) d.showModal();
-  }
-
-  function recDialog(): HTMLDialogElement {
-    let d = document.getElementById("recDlg") as HTMLDialogElement | null;
-    if (!d) {
-      d = document.createElement("dialog");
-      d.id = "recDlg";
-      d.className = "rec-dlg";
-      d.setAttribute("aria-labelledby", "recDlgT");
-      document.body.appendChild(d);
+    if (!active) {
+      active = true;
+      state.view = "meetings";
+      hooks.onEnter();
     }
-    return d;
+    current = null;
+    draft = {
+      client: "", title: "", mode: preset ?? (detected ? "remota" : "presencial"), confidential: false, consent: false,
+      notice, detected, hasKey: Boolean(status?.has_key), busy: false,
+    };
+    screen = "meeting";
+    step = "preparar";
+    applyChrome();
+    renderMeeting();
+    viewEl.querySelector<HTMLInputElement>("#newClient")?.focus();
   }
 
-  async function startRecording(mode: MeetingMode, platform: Platform, notice: string) {
+  async function startFromDraft() {
+    const d = draft;
+    if (!d || !d.consent || d.busy) return;
+    d.busy = true;
+    $<HTMLButtonElement>("#startRec", viewEl).disabled = true;
     const input: CreateMeetingInput = {
-      title: "",
-      client_name: "",
-      platform,
-      mode,
+      title: d.title.trim(),
+      client_name: d.client.trim(),
+      platform: d.mode === "presencial" ? "presencial" : (d.detected ?? "outra"),
+      mode: d.mode,
       scope: "",
       client_key: null,
       participants: [],
       consent_confirmed: true,
-      consent_notice_text: notice,
+      consent_notice_text: d.notice,
     };
     let created: MeetingSummary | null = null;
     try {
       created = await mapi.createMeeting(input);
+      // Sigilosa antes de começar: o backend não abre a transcrição ao vivo.
+      if (d.confidential) created = await mapi.setMeetingConfidential(created.id, true);
       const st = await mapi.startLive(created.id);
       liveId = st.meeting_id;
       livePaused = false;
+      liveConfidential = d.confidential;
+      livePartial = "";
       resetLiveClock();
-      liveTurns = [];
-      liveQuestions = [];
-      liveError = "";
-      tabAgent.querySelector(".live")?.removeAttribute("hidden");
       renderLiveNav();
-      selected = created.id;
-      tab = "transcricao";
-      if (!active || normsMode) await enter(filter);
-      else await refresh();
+      await updateCounts();
+      await openMeeting(created.id, "gravar");
     } catch (e) {
       // Se a gravação não começou, a reunião vazia não fica na lista.
       if (created) await mapi.deleteMeeting(created.id).catch(() => {});
+      d.busy = false;
+      if (draft === d) renderMeeting();
       hooks.alert("A gravação não começou", errText(e));
-      if (active) await refresh();
     }
   }
 
-  /** Gravação local: duração gravada e "Transcrever depois" (substitui as falas). */
-  async function renderRecordingInfo(mid: string, turns: number) {
-    const info = await mapi.getRecordingInfo(mid).catch(() => null);
-    const box = document.getElementById("recInfo");
-    if (!box || selected !== mid || !info?.has_recording) return;
-    const min = Math.max(1, Math.round(info.seconds / 60));
-    box.hidden = false;
-    box.dataset.turns = String(turns);
-    box.innerHTML = `<span>Gravação local cifrada: <b class="num">${info.seconds < 60 ? `${Math.round(info.seconds)} s` : `${min} min`}</b> de voz.</span>
-      <span class="rec-job"></span>`;
-    drawRecJob(mid);
-  }
-
-  /** A transcrição da gravação na fila: botão, posição, progresso e Cancelar. */
-  function drawRecJob(mid: string) {
-    const box = document.getElementById("recInfo");
-    const slot = box?.querySelector<HTMLElement>(".rec-job");
-    if (!box || !slot || selected !== mid) return;
-    const job = jobs.find((j) => j.meeting_id === mid && j.kind === "transcribe_recording" && jobIsOpen(j));
-    if (!job) {
-      slot.innerHTML = `<button class="btn" type="button" id="recTranscribe">Transcrever depois</button>`;
-      $("#recTranscribe", slot).onclick = async () => {
-        if (Number(box.dataset.turns) > 0) {
-          const ok = await openNoticeDialog({
-            title: "Transcrever a gravação",
-            lead: "A gravação inteira será transcrita de novo e as falas atuais desta reunião serão substituídas.",
-            details: [],
-            safeLabel: "Cancelar",
-            actionLabel: "Transcrever",
-          });
-          if (!ok) return;
-        }
-        $<HTMLButtonElement>("#recTranscribe", slot).disabled = true;
-        // Só enfileira: a resposta é imediata e o andamento chega pelo evento da fila.
-        await mapi.transcribeRecording(mid).catch((e) => {
-          hooks.toast(`Não foi possível transcrever a gravação: ${errText(e)}`, "error");
-          drawRecJob(mid);
-        });
-      };
+  // ---------- Transcrever de novo ----------
+  async function askRetranscribe() {
+    if (!current) return;
+    const m = current.summary;
+    const [info, rec] = await Promise.all([loadTinfo(), mapi.getRecordingInfo(m.id).catch(() => null)]);
+    if (rec && !rec.has_recording) {
+      hooks.alert("Sem gravação local", "Esta reunião não tem gravação neste computador para transcrever de novo.");
       return;
     }
-    const pos = jobPosition(jobs, job.id);
-    const label =
-      job.state === "queued"
-        ? `Na fila (${pos}º)`
-        : job.total
-          ? `Transcrevendo ${job.done} de ${job.total} falas`
-          : "Preparando a transcrição…";
-    const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
-    slot.innerHTML = `<span class="rec-job-state" role="status">${esc(label)}</span>
-      ${job.state === "running" ? `<span class="meter-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ""}
-      <button class="btn" type="button" id="recCancel">Cancelar</button>`;
-    $("#recCancel", slot).onclick = async () => {
-      $<HTMLButtonElement>("#recCancel", slot).disabled = true;
-      await mapi.cancelJob(job.id).catch((e) => hooks.toast(`Não foi possível cancelar: ${errText(e)}`, "error"));
+    const engines = (info?.engines ?? []).filter((e) => !m.confidential || e.id !== "openai");
+    const usable = engines.filter((e) => e.available);
+    const pick =
+      usable.find((e) => e.recommended) ?? usable.find((e) => e.id === info?.settings.local_engine) ?? usable[0];
+    const d = dialog("retxDlg", "Transcrever de novo");
+    d.querySelector(".dbody")!.innerHTML = engines.length
+      ? `${engineChoices(engines, "eng", pick?.id ?? null, (e) => (e.id === "openai" ? "" : e.downloaded ? "Baixado" : `Baixa ${e.approx_mb} MB`))}
+        <p class="dnote">As falas atuais só são trocadas quando a nova transcrição terminar.</p>`
+      : `<p>Nenhum motor de transcrição disponível.</p>`;
+    d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="retxGo"${pick ? "" : " disabled"}>Transcrever</button>`;
+    d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
+    $<HTMLButtonElement>("#retxGo", d).onclick = async () => {
+      const eng = d.querySelector<HTMLInputElement>("input[name=eng]:checked")?.value as EngineId | undefined;
+      if (!eng) return;
+      d.close();
+      // Só enfileira: a resposta é imediata e o andamento chega pelo evento da fila.
+      await mapi.transcribeRecording(m.id, eng).catch((e) => hooks.toast(`Não foi possível transcrever a gravação: ${errText(e)}`, "error"));
     };
+    if (!d.open) d.showModal();
+    $<HTMLButtonElement>("#retxGo", d).focus();
   }
 
-  /** Fila de trabalhos: atualiza a reunião aberta e avisa quando uma transcrição termina. */
-  /** Fila na gaveta da Reunião: cada trabalho aberto com andamento e Cancelar. */
-  function renderJobsBox() {
-    const open = jobs.filter(jobIsOpen);
-    const what = (j: Job) => {
-      if (j.kind === "download_model") return `Baixar o modelo ${j.arg ?? ""}`.trim();
-      const m = list.find((x) => x.id === j.meeting_id);
-      const who = m ? m.client_name || m.title : "reunião";
-      return j.kind === "transcribe_director" ? `Canal Eu · ${who}` : `Transcrever · ${who}`;
-    };
-    const status = (j: Job) => {
-      if (j.state === "queued") return `Na fila (${jobPosition(jobs, j.id)}º)`;
-      if (!j.total) return "Começando…";
-      return j.kind === "download_model" ? `${Math.round((j.done / j.total) * 100)}%` : `${j.done} de ${j.total} falas`;
-    };
-    setJobsBox(
-      open
-        .map(
-          (j) => `<div class="job-row"><div class="job-t"><b>${esc(what(j))}</b><span class="muted num">${esc(status(j))}</span>
-            <button class="btn" type="button" data-cancel-job="${esc(j.id)}">Cancelar</button></div>
-            <div class="meter-bar"><i style="width:${j.total ? Math.min(100, Math.round((j.done / j.total) * 100)) : 0}%"></i></div></div>`,
-        )
-        .join(""),
-    );
-    document.querySelectorAll<HTMLButtonElement>("#jobsBox [data-cancel-job]").forEach((b) => {
+  /** Lista branca com réguas: o recomendado marcado, o indisponível desabilitado com o motivo. */
+  function engineChoices(engines: EngineInfo[], name: string, checked: string | null, side: (e: EngineInfo) => string) {
+    return `<div class="choices" role="radiogroup" aria-label="Motor">${engines
+      .map(
+        (e) => `<label class="${e.available ? "" : "off"}"><input type="radio" name="${name}" value="${e.id}"${e.id === checked ? " checked" : ""}${e.available ? "" : " disabled"} />
+          <span class="t">${esc(e.name)}${e.recommended ? `<span class="rec">Recomendado</span>` : ""}<small>${esc(e.available ? (e.speed_hint ?? "") : (e.unavailable_reason ?? "Indisponível neste computador"))}</small></span>
+          <span class="s" data-side="${e.id}">${side(e)}</span></label>`,
+      )
+      .join("")}</div>`;
+  }
+
+  // ---------- fila de trabalhos ----------
+  const pctOf = (j: Job) => (j.total ? Math.min(100, Math.floor((j.done / j.total) * 100)) : 0);
+  const jobWhat = (j: Job) => {
+    if (j.kind === "download_model") return `Baixar ${engineName(j.arg)}`;
+    const m = list.find((x) => x.id === j.meeting_id) ?? (current?.summary.id === j.meeting_id ? current.summary : null);
+    return m ? m.client_name || m.title : "Reunião";
+  };
+
+  /** Barra de status: a fila só quando há trabalho rodando. */
+  function renderStatusJob() {
+    const el = $<HTMLButtonElement>("#statJob");
+    const j = jobs.find((x) => x.state === "running");
+    el.hidden = !j;
+    if (!j) return;
+    el.innerHTML = `${j.kind === "download_model" ? "Baixando" : "Transcrevendo"} ${esc(jobWhat(j).replace(/^Baixar /, ""))} <span class="num">${pctOf(j)}%</span><span class="meter"><i style="width:${pctOf(j)}%"></i></span>`;
+  }
+
+  function openQueue() {
+    const d = dialog("queueDlg", "Fila de trabalhos");
+    d.querySelector(".dfoot")!.innerHTML = `<button class="btn primary" type="button" data-x>Fechar</button>`;
+    d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
+    renderQueue();
+    if (!d.open) d.showModal();
+  }
+
+  function renderQueue() {
+    const d = document.getElementById("queueDlg") as HTMLDialogElement | null;
+    if (!d) return;
+    const shown = [...jobs.filter(jobIsOpen), ...jobs.filter((j) => !jobIsOpen(j)).reverse()].slice(0, 12);
+    const stateText = (j: Job) =>
+      j.state === "queued" ? `Na fila (${jobPosition(jobs, j.id)}º)` : j.state === "done" ? "Concluída" : j.state === "failed" ? "Falhou" : "Cancelada";
+    d.querySelector(".dbody")!.innerHTML = shown.length
+      ? `<ul class="jobs">${shown
+          .map(
+            (j) => `<li><span>${esc(jobWhat(j))}<small>${j.kind === "download_model" ? "Download do motor" : esc(engineName(j.arg))}${j.state === "failed" && j.error ? ` · ${esc(j.error)}` : ""}</small></span>
+              <span>${j.state === "running" ? `<span class="meter"><i style="width:${pctOf(j)}%"></i></span>` : `<span class="muted">${stateText(j)}</span>`}</span>
+              <span>${jobIsOpen(j) ? `<button class="link" type="button" data-cancel-job="${esc(j.id)}">Cancelar</button>` : j.meeting_id ? `<button class="link" type="button" data-open-meet="${esc(j.meeting_id)}">Abrir</button>` : ""}</span></li>`,
+          )
+          .join("")}</ul>`
+      : `<p>Nada na fila.</p>`;
+    d.querySelectorAll<HTMLButtonElement>("[data-cancel-job]").forEach(bindCancel);
+    d.querySelectorAll<HTMLButtonElement>("[data-open-meet]").forEach((b) => {
       b.onclick = () => {
-        b.disabled = true;
-        void mapi.cancelJob(b.dataset.cancelJob!).catch((e) => showErr(e));
+        d.close();
+        void openMeeting(b.dataset.openMeet!, "revisar");
       };
     });
   }
 
-  function onJobChange(list: Job[], changed: Job | null) {
-    jobs = list;
-    renderJobsBox();
-    if (selected) drawRecJob(selected);
-    if (!changed || changed.kind !== "transcribe_recording" || jobIsOpen(changed)) return;
-    if (changed.state === "done") hooks.toast("Gravação transcrita.");
-    else if (changed.state === "failed") hooks.toast(`Não foi possível transcrever a gravação: ${changed.error ?? ""}`, "error");
-    else hooks.toast("Transcrição da gravação cancelada; as falas já transcritas ficaram.");
-    if (active && changed.meeting_id === selected) void refresh();
+  function onJobChange(all: Job[], changed: Job | null) {
+    jobs = all;
+    renderStatusJob();
+    const q = document.getElementById("queueDlg") as HTMLDialogElement | null;
+    if (q?.open) renderQueue();
+    if (mode() === "meetings") renderList();
+    if (mode() === "meeting" && current && step === "revisar") {
+      const job = openJobFor(current.summary.id);
+      const prog = document.getElementById("txProg");
+      if (prog) {
+        prog.innerHTML = progressHtml(job);
+        prog.querySelectorAll<HTMLButtonElement>("[data-cancel-job]").forEach(bindCancel);
+      }
+      const reTx = document.getElementById("reTx") as HTMLButtonElement | null;
+      if (reTx) reTx.disabled = Boolean(job);
+    }
+    if (!changed || !isTranscribe(changed) || jobIsOpen(changed)) return;
+    if (changed.kind === "transcribe_recording") {
+      if (changed.state === "done") hooks.toast("Transcrição concluída.");
+      else if (changed.state === "failed") hooks.toast(`Não foi possível transcrever a gravação: ${changed.error ?? ""}`, "error");
+      else hooks.toast("Transcrição cancelada. As falas atuais ficam.");
+    }
+    if (current && changed.meeting_id === current.summary.id) void reloadCurrent();
+    void refresh();
   }
 
   function onLive(u: LiveUpdate) {
+    const here = current && current.summary.id === liveId ? current : null;
     switch (u.kind) {
       case "partial":
-        break; // a fala parcial aparece só na aba Transcrição, depois de fechada
+        livePartial = u.text;
+        break;
       case "turn":
-        liveTurns.push({ origin: u.turn.origin, at: u.turn.at_iso, text: u.turn.text });
+        livePartial = "";
+        if (here && !here.turns.some((t) => t.id === u.turn.id)) here.turns.push(u.turn);
         break;
       case "question":
-        liveQuestions.push(u.question);
+        if (here && !here.questions.some((q) => q.id === u.question.id)) here.questions.push(u.question);
+        void updateCounts();
         break;
       case "cost":
-        quota = { spent: u.month_spent_usd, limit: u.month_limit_usd, warn: u.warn };
-        renderQuota();
-        break;
+        if (u.warn && !budgetWarned) {
+          budgetWarned = true;
+          hooks.toast("O gasto da OpenAI está perto do teto do mês. Veja em Reuniões › OpenAI e custos.");
+        }
+        return;
       case "backfilled":
         hooks.toast(u.turns ? `Falas do canal Eu transcritas: ${u.turns}.` : "O canal Eu não tinha falas reconhecíveis.");
-        if (active) void refresh();
-        break;
+        if (current) void reloadCurrent();
+        return;
       case "reconnected":
-        liveError = "";
         hideErrorToast();
         hooks.toast("Transcrição ao vivo reconectada.");
-        break;
+        return;
       case "error":
-        liveError = u.message;
-        // Persistente e acima dos modais: antes só aparecia com a gaveta lateral aberta.
+        // Persistente e acima dos modais.
         hooks.toast(`Falha na transcrição ao vivo: ${u.message}`, "error");
-        break;
-      case "ended":
+        return;
+      case "ended": {
+        const ended = liveId;
         liveId = null;
         livePaused = false;
         liveStopping = false;
-        tabAgent.querySelector(".live")?.setAttribute("hidden", "");
-        if (liveError) hooks.toast(`Reunião interrompida: ${liveError}`, "error");
-        else hooks.toast("Reunião encerrada. A ata pode ser escrita na aba Ata.");
-        if (active) void refresh();
-        break;
+        liveConfidential = false;
+        livePartial = "";
+        armedUntil = 0;
+        renderLiveNav();
+        hooks.toast("Reunião encerrada.");
+        if (current && current.summary.id === ended) {
+          stampFor = ended;
+          step = "revisar";
+          editingMinutes = false;
+          void reloadCurrent();
+        }
+        void refresh();
+        return;
+      }
     }
-    renderLiveNav();
-    // A transcrição ao vivo fica na aba Transcrição; a gaveta só mostra estado e perguntas.
-    if (u.kind !== "partial" && u.kind !== "turn" && drawer.classList.contains("open")) void renderLivePanel();
-    if (active && selected === liveId && (u.kind === "turn" || u.kind === "question")) void loadDetail();
-  }
-
-  // ---------- normas (Consulta) ----------
-  async function runLawSearch() {
-    const q = $<HTMLInputElement>("#lawQ").value.trim();
-    const out = $("#lawHits");
-    if (!q) {
-      out.innerHTML = "";
-      return;
-    }
-    const hits = await mapi.searchNorms(q, false).catch(() => []);
-    out.innerHTML = hits.length
-      ? hits
-          .map(
-            (h) => `<div class="cite"><span class="ref">${esc(h.title)} · ${esc(h.locator)} · ${esc(hostOf(h.source))} · ${h.is_valid_official ? "conferida" : "pendente de conferência"}</span><q>${esc(h.text.slice(0, 600))}</q></div>`,
-          )
-          .join("")
-      : `<div class="refused"><b>Nada na base.</b> Importe a norma em Gerenciar normas…</div>`;
+    if (mode() === "meeting" && here && step === "gravar") renderMeeting();
   }
 
   // ---------- diálogos ----------
@@ -1090,7 +1190,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       // Enter num campo de uma linha aciona o botão principal, como nos diálogos de e-mail.
       d.addEventListener("keydown", (e) => {
         const t = e.target as HTMLInputElement;
-        if (e.key !== "Enter" || t.tagName !== "INPUT" || ["checkbox", "file", "radio"].includes(t.type)) return;
+        if (e.key !== "Enter" || t.tagName !== "INPUT" || ["checkbox", "file", "radio", "search"].includes(t.type)) return;
         const primary = d!.querySelector<HTMLButtonElement>(".dfoot .btn.primary");
         if (primary && !primary.disabled) {
           e.preventDefault();
@@ -1103,22 +1203,44 @@ export function setupMeetings(hooks: MeetingsHooks) {
     return d;
   }
 
+  /** Reuniões › Base de normas…: busca na base e gerência das normas importadas. */
   async function openNorms() {
     const d = dialog("normsDlg", "Base de normas", true);
+    let lastQuery = "";
+    const runSearch = async () => {
+      const q = $<HTMLInputElement>("#lawQ", d).value.trim();
+      lastQuery = q;
+      const out = $("#lawHits", d);
+      if (!q) {
+        out.innerHTML = "";
+        return;
+      }
+      const hits = await mapi.searchNorms(q, false).catch(() => []);
+      out.innerHTML = hits.length
+        ? hits
+            .map(
+              (h) => `<div class="cite"><span class="ref">${esc(h.title)} · ${esc(h.locator)} · ${esc(hostOf(h.source))} · ${h.is_valid_official ? "conferida" : "pendente de conferência"}</span><q>${esc(h.text.slice(0, 600))}</q></div>`,
+            )
+            .join("")
+        : `<p class="muted">Nada na base para “${esc(q)}”. Importe a norma abaixo.</p>`;
+    };
     const render = async () => {
       const norms = await mapi.listNorms().catch(() => []);
       d.querySelector(".dbody")!.innerHTML = `
-        <p>Só normas <b>conferidas</b>, de fonte oficial e revisadas nos últimos 120 dias sustentam respostas ao vivo. Importações entram pendentes até você conferir o texto na fonte.</p>
+        <form class="ask" id="lawForm"><input id="lawQ" type="search" placeholder="Buscar na base de normas" aria-label="Buscar na base de normas" value="${esc(lastQuery)}" /><button class="btn" type="submit">Buscar</button></form>
+        <div id="lawHits"></div>
+        <p class="dsub">Normas</p>
+        <p class="muted">Só normas conferidas, de fonte oficial e revisadas nos últimos 120 dias sustentam respostas ao vivo. Importações entram pendentes até você conferir o texto na fonte.</p>
         <ul class="laws">${
           norms
             .map(
               (n) => `<li><span>${esc(n.title)}</span><span class="acts"><span class="num ${n.is_valid_official ? "ok" : "pend"}">${
                 n.is_valid_official ? `Conferida · ${esc(n.reviewed)}` : n.state === "conferida" ? "Revisão vencida" : "Pendente"
-              }</span><button class="btn" type="button" data-confer="${esc(n.id)}">Conferi hoje</button><button class="btn danger" type="button" data-ndel="${esc(n.id)}">Excluir</button></span><small>${esc(hostOf(n.source))} · ${n.chunks_count} trechos</small></li>`,
+              }</span><button class="btn sm" type="button" data-confer="${esc(n.id)}">Conferi hoje</button><button class="btn sm danger" type="button" data-ndel="${esc(n.id)}">Excluir</button></span><small>${esc(hostOf(n.source))} · ${n.chunks_count} trechos</small></li>`,
             )
             .join("") || `<li><span>Nenhuma norma.</span></li>`
         }</ul>
-        <h3 class="dsec">Importar documento</h3>
+        <p class="dsub">Importar documento</p>
         <form class="mform" id="impForm" novalidate>
           <label class="field"><span>Arquivo</span><input id="impFile" type="file" accept=".pdf,.docx,.xlsx,.txt,.md" /></label>
           <label class="field"><span>Título</span><input id="impTitle" placeholder="Ex.: LC 214/2025" /></label>
@@ -1128,8 +1250,13 @@ export function setupMeetings(hooks: MeetingsHooks) {
           <label class="field"><span>Vigência</span><input id="impEff" type="date" /></label>
           <p class="err-line" id="impErr" hidden></p>
         </form>`;
-      d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="impGo">Importar</button>`;
+      d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Fechar</button><button class="btn primary" type="button" id="impGo">Importar</button>`;
       d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
+      $("#lawForm", d).onsubmit = (e) => {
+        e.preventDefault();
+        void runSearch();
+      };
+      if (lastQuery) void runSearch();
       d.querySelectorAll<HTMLButtonElement>("[data-confer]").forEach((b) => {
         b.onclick = async () => {
           try {
@@ -1192,6 +1319,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     };
     await render();
     if (!d.open) d.showModal();
+    $<HTMLInputElement>("#lawQ", d).focus();
   }
 
   async function openTraining() {
@@ -1239,16 +1367,15 @@ export function setupMeetings(hooks: MeetingsHooks) {
 
   async function openOpenAi() {
     const d = dialog("openaiDlg", "OpenAI e custos");
+    const usd = (v: number) => `US$ ${v.toFixed(2).replace(".", ",")}`;
     const render = async (msg = "") => {
       const s = await mapi.getOpenAiStatus().catch(() => null);
       if (!s) return;
-      quota = { spent: s.budget.spent_usd, limit: s.budget.limit_usd, warn: s.budget.warn };
-      renderQuota();
       const pct = Math.min(100, Math.round(s.budget.fraction * 100));
       d.querySelector(".dbody")!.innerHTML = `
-        <p>Usada só nas reuniões: transcrição ao vivo e respostas com fonte. A chave fica cifrada neste computador.</p>
+        <p>Usada só nas reuniões: transcrição ao vivo e respostas com fonte. Nunca em reuniões sigilosas. A chave fica cifrada neste computador.</p>
         <div class="budget-grid">
-          <span>Chave</span><span>${s.has_key ? `<span class="num">${esc(s.masked_key ?? "")}</span> <button class="btn" type="button" id="keyDel">Remover</button>` : `<input id="keyIn" type="password" placeholder="sk-…" autocomplete="off" />`}</span>
+          <span>Chave</span><span>${s.has_key ? `<span class="num">${esc(s.masked_key ?? "")}</span> <button class="btn sm" type="button" id="keyDel">Remover</button>` : `<input id="keyIn" type="password" placeholder="sk-…" autocomplete="off" />`}</span>
           <span>Gasto em ${esc(s.budget.month)}</span><span class="num">${usd(s.budget.spent_usd)} de ${usd(s.budget.limit_usd)} (${pct}%)</span>
           <span></span><div class="meter-bar${s.budget.warn ? " warn" : ""}"><i style="width:${pct}%"></i></div>
           <span>Teto mensal (US$)</span><input id="limIn" type="number" min="1" step="1" value="${s.budget.limit_usd}" />
@@ -1260,8 +1387,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
             <span>Respostas</span><input id="mAns" value="${esc(s.settings.answer_model)}" />
           </div>
         </details>
-        <p class="muted">Preferências do e-mail ficam em <button class="btn" type="button" id="toPrefs">Arquivo › Preferências…</button></p>
-        ${s.budget.blocked ? `<p class="err-line">Teto atingido: transcrição e respostas pausadas. <button class="btn" type="button" id="unlock">Liberar este mês</button></p>` : ""}
+        <p class="muted">As demais preferências ficam em <button class="link" type="button" id="toPrefs">Arquivo › Preferências…</button></p>
+        ${s.budget.blocked ? `<p class="err-line">Teto atingido: transcrição e respostas pausadas. <button class="btn sm" type="button" id="unlock">Liberar este mês</button></p>` : ""}
         ${msg ? `<p class="err-line">${esc(msg)}</p>` : ""}`;
       d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="oaSave">Salvar</button>`;
       d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
@@ -1269,13 +1396,12 @@ export function setupMeetings(hooks: MeetingsHooks) {
         d.close();
         hooks.openPrefs();
       };
-      $("#quota").hidden = !s.has_key;
       const del = d.querySelector<HTMLButtonElement>("#keyDel");
       if (del)
         del.onclick = async () => {
           const ok = await openNoticeDialog({
             title: "Remover chave da OpenAI",
-            lead: "A chave sai deste computador. Transcrição e respostas param até você informar outra.",
+            lead: "A chave sai deste computador. Transcrição ao vivo e respostas param até você informar outra.",
             details: [],
             safeLabel: "Cancelar",
             actionLabel: "Remover",
@@ -1312,103 +1438,83 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (!d.open) d.showModal();
   }
 
-  /** Preferências › Transcrição: motor (local ou OpenAI), modelo local e economia. */
+  /** Preferências › Transcrição: o motor ao vivo (OpenAI) e o motor local, numa lista só. */
   async function openTranscription() {
     const d = dialog("transcDlg", "Transcrição");
-    /** Download do modelo na fila: barra, porcentagem e Cancelar. */
-    const drawDownload = () => {
-      const dl = d.querySelector<HTMLButtonElement>("#dlModel");
-      const bar = d.querySelector<HTMLElement>("#dlBar");
-      const job = jobs.find((j) => j.kind === "download_model" && jobIsOpen(j));
-      if (!dl || !bar) return;
-      if (!job) {
-        bar.hidden = true;
-        dl.disabled = false;
-        dl.textContent = "Baixar…";
-        return;
-      }
-      const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
-      bar.hidden = false;
-      (bar.firstElementChild as HTMLElement).style.width = `${pct}%`;
-      dl.disabled = false;
-      dl.textContent = job.state === "queued" ? `Na fila (${jobPosition(jobs, job.id)}º) · Cancelar` : `Baixando… ${pct}% · Cancelar`;
-      dl.onclick = () => void mapi.cancelJob(job.id).catch((e) => showErr(e));
+    const sideOf = (e: EngineInfo) => {
+      const job = jobs.find((j) => j.kind === "download_model" && jobIsOpen(j) && j.arg === e.id);
+      if (job) return job.state === "queued" ? "Na fila" : `<span class="num">${pctOf(job)}%</span>`;
+      if (!e.available) return "";
+      return e.downloaded ? "Baixado" : `<button class="link" type="button" data-dl="${e.id}">Baixar ${e.approx_mb} MB</button>`;
     };
-    const offJobs = await onJobs((list, changed) => {
-      jobs = list;
+    const offJobs = await onJobs((all, changed) => {
+      jobs = all;
       if (!d.open) return;
       if (changed?.kind === "download_model" && !jobIsOpen(changed)) {
-        if (changed.state === "done") hooks.toast("Modelo de transcrição baixado.");
-        void render(changed.state === "failed" ? `Não foi possível baixar o modelo: ${changed.error ?? ""}` : "");
-      } else drawDownload();
+        if (changed.state === "done") hooks.toast("Motor de transcrição baixado.");
+        void render(changed.state === "failed" ? `Não foi possível baixar: ${changed.error ?? ""}` : "");
+      } else if (changed?.kind === "download_model") {
+        const slot = d.querySelector<HTMLElement>(`[data-side="${changed.arg}"]`);
+        const e = tinfo?.engines.find((x) => x.id === changed.arg);
+        if (slot && e) slot.innerHTML = sideOf(e);
+      }
     });
     d.addEventListener("close", () => offJobs(), { once: true });
     const render = async (msg = "") => {
-      const t = await mapi.getTranscriptionInfo().catch((e) => (showErr(e), null));
-      if (!t) return;
+      const [t, s] = await Promise.all([loadTinfo(), mapi.getOpenAiStatus().catch(() => null)]);
+      if (!t) return showErr("Não foi possível ler as preferências de transcrição.");
       const st = t.settings;
-      const perHour = (v: number) => (v === 0 ? "sem custo" : `cerca de ${usd(v)} por hora`);
-      const mb = (m: string, n: number, label = m) => `<option value="${m}"${st.local_model === m ? " selected" : ""}>${label} (${n} MB)</option>`;
+      const locals = t.engines.filter((e) => e.id !== "openai");
       d.querySelector(".dbody")!.innerHTML = `
-        <fieldset class="engine-pick">
-          <label class="pref-check"><input type="radio" name="eng" value="local"${st.engine === "local" ? " checked" : ""}${t.local_available ? "" : " disabled"} />
-            <span><b>Neste computador (recomendado)</b>
-            <small>${t.local_available ? `O áudio não sai da máquina. ${perHour(t.cost_per_hour_local)}. Mais lento em computadores sem placa de vídeo.` : "Esta versão do Pauta foi compilada sem o motor local."}</small></span></label>
-          <label class="pref-check"><input type="radio" name="eng" value="openai"${st.engine === "openai" ? " checked" : ""} />
-            <span><b>OpenAI (na nuvem)</b>
-            <small>O áudio da reunião é enviado à OpenAI. ${perHour(t.cost_per_hour_openai)}; precisa de créditos na conta.</small></span></label>
-        </fieldset>
-        <div class="budget-grid">
-          <span>Modelo local</span>
-          <span><select id="locModel">${mb("base", 148)}${mb("small", 488)}${mb("medium", 1533)}${mb("large_v3_turbo", 574, "large-v3-turbo — melhor qualidade, mais lento")}</select>
-          ${t.model.downloaded ? `<span class="muted">baixado</span>` : `<button class="btn" type="button" id="dlModel">Baixar…</button>`}</span>
-        </div>
-        <div class="meter-bar" id="dlBar" hidden><i style="width:0%"></i></div>
-        <label class="pref-check"><input type="checkbox" id="onlyOthers"${st.live_only_others ? " checked" : ""} />
-          <span><b>Transcrever ao vivo só a outra parte</b>
-          <small>O canal "Eu" fica só na gravação local e é transcrito ao final da reunião. Metade do áudio ao vivo.</small></span></label>
+        <p class="dsub">Ao vivo</p>
+        <p class="muted">OpenAI, ${s?.has_key ? "conectada" : "sem chave"}. Desligada em reuniões sigilosas. <button class="link" type="button" id="toOpenAi">OpenAI e custos…</button></p>
+        <p class="dsub">Motor local</p>
+        ${engineChoices(locals, "loc", st.local_engine, sideOf)}
+        <p class="dnote">Usado em “Transcrever de novo” e em reuniões sigilosas. <button class="link" type="button" id="remeasure">Medir de novo</button></p>
+        <label class="check"><input type="checkbox" id="onlyOthers"${st.live_only_others ? " checked" : ""} /><span>Ao vivo, só a outra parte<small>O canal Eu fica na gravação e é transcrito ao encerrar. Metade do áudio vai à OpenAI.</small></span></label>
         ${msg ? `<p class="err-line">${esc(msg)}</p>` : ""}`;
-      d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="trSave">Salvar</button>`;
+      d.querySelector(".dfoot")!.innerHTML = `<button class="btn primary" type="button" data-x>Fechar</button>`;
       d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
-      const read = (): typeof st => ({
-        engine: (d.querySelector<HTMLInputElement>("input[name=eng]:checked")?.value ?? st.engine) as typeof st.engine,
-        local_model: $<HTMLSelectElement>("#locModel", d).value as typeof st.local_model,
-        live_only_others: $<HTMLInputElement>("#onlyOthers", d).checked,
-      });
-      $<HTMLSelectElement>("#locModel", d).onchange = async () => {
-        await mapi.setTranscriptionSettings({ ...st, local_model: read().local_model }).catch((e) => showErr(e));
-        void loadEngine();
-        await render();
+      $("#toOpenAi", d).onclick = () => {
+        d.close();
+        void openOpenAi();
       };
-      const dl = d.querySelector<HTMLButtonElement>("#dlModel");
-      if (dl)
-        dl.onclick = async () => {
+      $("#remeasure", d).onclick = () => hooks.toast("Medir o desempenho deste computador chega em breve.");
+      const save = async (next: typeof st) => {
+        try {
+          tinfo = await mapi.setTranscriptionSettings(next);
+        } catch (e) {
+          await render(errText(e));
+          return false;
+        }
+        return true;
+      };
+      d.querySelectorAll<HTMLInputElement>("input[name=loc]").forEach((r) => {
+        r.onchange = async () => {
+          if (await save({ ...st, local_engine: r.value as LocalEngineId })) hooks.toast("Motor local trocado.");
+        };
+      });
+      $<HTMLInputElement>("#onlyOthers", d).onchange = async (e) => {
+        await save({ ...(tinfo?.settings ?? st), live_only_others: (e.target as HTMLInputElement).checked });
+      };
+      d.querySelectorAll<HTMLButtonElement>("[data-dl]").forEach((b) => {
+        b.onclick = async (ev) => {
+          ev.preventDefault();
+          const e = locals.find((x) => x.id === b.dataset.dl)!;
           const ok = await openNoticeDialog({
-            title: "Baixar o modelo de transcrição",
-            lead: `O Pauta vai baixar o modelo "${t.model.model}" do whisper.cpp (cerca de ${t.model.approx_mb} MB) do repositório público do projeto no Hugging Face. Depois disso a transcrição funciona sem internet.`,
+            title: "Baixar o motor de transcrição",
+            lead: `O Pauta vai baixar o ${e.name} (cerca de ${e.approx_mb} MB) do repositório público do projeto. Depois disso a transcrição local funciona sem internet.`,
             details: [],
             safeLabel: "Agora não",
             actionLabel: "Baixar",
           });
           if (!ok) return;
-          dl.disabled = true;
-          // Só enfileira; o progresso vem da fila (drawDownload).
-          await mapi.downloadLocalModel().catch((e) => render(`Não foi possível baixar o modelo: ${errText(e)}`));
+          // O download vale para o motor local escolhido: escolhe este e põe na fila.
+          if ((tinfo?.settings.local_engine ?? st.local_engine) !== e.id && !(await save({ ...(tinfo?.settings ?? st), local_engine: e.id as LocalEngineId }))) return;
+          await mapi.downloadLocalModel().catch((err) => render(`Não foi possível baixar: ${errText(err)}`));
+          await render();
         };
-      drawDownload();
-      $("#trSave", d).onclick = async () => {
-        try {
-          const next = read();
-          const saved = await mapi.setTranscriptionSettings(next);
-          void loadEngine();
-          if (saved.settings.engine === "local" && !saved.model.downloaded)
-            hooks.toast("Motor local escolhido. Baixe o modelo antes da próxima reunião; sem ele, a reunião só grava.", "error");
-          else hooks.toast("Preferências de transcrição salvas.");
-          d.close();
-        } catch (e) {
-          await render(errText(e));
-        }
-      };
+      });
     };
     await render();
     if (!d.open) d.showModal();
@@ -1418,21 +1524,24 @@ export function setupMeetings(hooks: MeetingsHooks) {
   document.querySelectorAll<HTMLButtonElement>("[data-meetings]").forEach((b) => {
     b.onclick = () => void enter(b.dataset.meetings as "all" | "pending");
   });
-  tabAgent.disabled = false;
-  tabAgent.removeAttribute("aria-disabled");
-  tabAgent.classList.add("on");
-  tabAgent.onclick = () => setDrawer(!drawer.classList.contains("open"));
-  $("#closeDrawer").onclick = () => {
-    setDrawer(false);
-    tabAgent.focus();
+  $("#liveNavBtn").onclick = () => {
+    if (liveId) void openMeeting(liveId, "gravar");
   };
-  document.querySelectorAll<HTMLButtonElement>("[data-consult]").forEach((b) => (b.onclick = () => enterNorms()));
-  $("#liveNavBtn").onclick = () => void openLiveMeeting();
+  $("#meetBack").onclick = () => backToList();
+  seg.querySelectorAll<HTMLButtonElement>("[data-step]").forEach((b) => {
+    b.onclick = () => {
+      if (b.disabled) return;
+      step = b.dataset.step as Step;
+      txSearch = "";
+      renderMeeting();
+      viewEl.scrollTop = 0;
+    };
+  });
+  $("#statJob").onclick = () => openQueue();
+  $("#demoNote").hidden = !isDemo;
   window.setInterval(() => {
     if (!liveId) return;
     const text = liveClock();
-    const c = document.getElementById("liveClock");
-    if (c) c.textContent = text;
     document.querySelectorAll("[data-liveclock]").forEach((el) => (el.textContent = text));
   }, 1000);
 
@@ -1445,34 +1554,32 @@ export function setupMeetings(hooks: MeetingsHooks) {
     liveId = s.meeting_id;
     livePaused = s.paused;
     liveStopping = s.stopping;
+    liveConfidential = Boolean(s.confidential);
     liveStart = s.started_at;
     pausedMs = s.paused_ms;
     pausedAt = s.paused || s.stopping ? Date.now() : 0;
-    tabAgent.querySelector(".live")?.removeAttribute("hidden");
     rerenderLive();
-    renderLiveNav();
   };
   void mapi.onLiveState(syncLive);
   void mapi.getLiveState().then(syncLive);
   void onJobs(onJobChange);
-  void loadQuota();
-  void loadEngine();
+  void loadTinfo();
   void updateCounts();
 
   /** Enfeita o e-mail aberto: volta à reunião de origem e lista as reuniões com o mesmo cliente. */
   async function decorateMail(mailId: string, fromEmail: string) {
     if (returnTo && returnTo.mailId !== mailId) returnTo = null;
+    const readEl = $("#read");
     const inner = () => (state.selectedMessageId === mailId ? readEl.querySelector<HTMLElement>(".read-inner") : null);
     const back = returnTo;
     if (back && inner()) {
       const crumb = document.createElement("button");
       crumb.type = "button";
       crumb.className = "btn crumb";
-      crumb.textContent = `‹ Voltar à reunião “${back.title}”`;
-      crumb.onclick = async () => {
+      crumb.innerHTML = `${icon("i-chev")}Voltar à reunião “${esc(back.title)}”`;
+      crumb.onclick = () => {
         returnTo = null;
-        await enter("all");
-        await select(back.meetingId);
+        void openMeeting(back.meetingId, "preparar");
       };
       inner()!.prepend(crumb);
     }
@@ -1480,60 +1587,41 @@ export function setupMeetings(hooks: MeetingsHooks) {
     const host = inner();
     if (!host || !meets.length || host.querySelector(".mail-meets")) return;
     const box = document.createElement("div");
-    box.className = "clinks mail-meets";
-    box.innerHTML = `<h4>Reuniões com este cliente</h4><ul>${meets
+    box.className = "mail-meets";
+    box.innerHTML = `<h4>Reuniões com este cliente</h4><ul class="lines">${meets
       .map(
         (m) =>
-          `<li><button type="button" data-jump-meet="${esc(m.id)}"><span><b>${esc(m.title)}</b> · ${esc(PNAME[m.platform])}</span><span class="num">${new Date(m.started_at).toLocaleDateString("pt-BR")}</span></button></li>`,
+          `<li><button type="button" class="line-btn" data-jump-meet="${esc(m.id)}"><span>${esc(m.title)}<small>${esc(PNAME[m.platform])}</small></span><span class="num">${ddmm(m.started_at)}</span></button></li>`,
       )
       .join("")}</ul>`;
     box.querySelectorAll<HTMLButtonElement>("[data-jump-meet]").forEach((b) => {
-      b.onclick = async () => {
-        await enter("all");
-        await select(b.dataset.jumpMeet!);
-      };
+      b.onclick = () => void openMeeting(b.dataset.jumpMeet!);
     });
     host.appendChild(box);
   }
 
   return {
     isActive: () => active,
+    isMeetingOpen: () => mode() === "meeting",
     decorateMail: (id: string, from: string) => void decorateMail(id, from),
     flush,
     enter,
-    enterNorms,
-    openDrawer: () => setDrawer(true),
     leave,
+    backToList,
     setSearch: (q: string) => {
-      if (!normsMode) search = q;
-      if (normsMode) {
-        const f = document.getElementById("lawQ") as HTMLInputElement | null;
-        if (f) f.value = q;
-        void runLawSearch();
-      } else if (active) void refresh();
+      search = q;
+      if (active && screen === "list") void refresh();
     },
     clearSearch,
     move,
-    deleteSelected: () => void deleteSelected(),
-    hasSelection: () => Boolean(detail),
-    openNewMeeting: (mode?: MeetingMode) => void openNewMeeting(mode),
-    toggleDrawer: () => setDrawer(!drawer.classList.contains("open")),
-    closeDrawer: () => setDrawer(false),
-    isDrawerOpen: () => drawer.classList.contains("open"),
+    deleteCurrent: () => void deleteCurrent(),
+    openNewMeeting: (m?: MeetingMode) => void openNewMeeting(m),
+    openQueue,
     openNorms: () => void openNorms(),
     openTraining: () => void openTraining(),
     openOpenAi: () => void openOpenAi(),
     openTranscription: () => void openTranscription(),
   };
-}
-
-/**
- * Ponto de ligação da fila de trabalhos: preenche o bloco "Fila" da gaveta Reunião (`#jobsBox`).
- * Passe o HTML da fila; vazio mostra "Nenhum trabalho na fila".
- */
-export function setJobsBox(html = ""): void {
-  const box = document.getElementById("jobsBox");
-  if (box) box.innerHTML = html || `<p class="muted">Nenhum trabalho na fila</p>`;
 }
 
 function hostOf(url: string): string {
