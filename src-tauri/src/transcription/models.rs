@@ -15,6 +15,9 @@ pub enum WhisperModel {
     Base,
     Small,
     Medium,
+    /// large-v3-turbo quantizado (q5_0): qualidade perto do large-v3 em português, com
+    /// tamanho próximo ao do small. Pesado em CPU: indicado para "Transcrever depois".
+    LargeV3Turbo,
 }
 
 impl WhisperModel {
@@ -23,6 +26,7 @@ impl WhisperModel {
             WhisperModel::Base => "ggml-base.bin",
             WhisperModel::Small => "ggml-small.bin",
             WhisperModel::Medium => "ggml-medium.bin",
+            WhisperModel::LargeV3Turbo => "ggml-large-v3-turbo-q5_0.bin",
         }
     }
 
@@ -32,6 +36,7 @@ impl WhisperModel {
             WhisperModel::Base => 148,
             WhisperModel::Small => 488,
             WhisperModel::Medium => 1533,
+            WhisperModel::LargeV3Turbo => 574,
         }
     }
 
@@ -138,5 +143,15 @@ mod tests {
         assert!(status(dir.path(), WhisperModel::Base).downloaded);
         assert!(!status(dir.path(), WhisperModel::Small).downloaded);
         assert!(!p.with_extension("part").exists());
+    }
+
+    #[test]
+    fn large_v3_turbo_points_to_the_quantized_file() {
+        let m: WhisperModel = serde_json::from_str("\"large_v3_turbo\"").unwrap();
+        assert_eq!(m, WhisperModel::LargeV3Turbo);
+        assert_eq!(
+            m.url(),
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"
+        );
     }
 }

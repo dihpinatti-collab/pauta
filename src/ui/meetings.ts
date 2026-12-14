@@ -1107,7 +1107,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       if (!t) return;
       const st = t.settings;
       const perHour = (v: number) => (v === 0 ? "sem custo" : `cerca de ${usd(v)} por hora`);
-      const mb = (m: string, n: number) => `<option value="${m}"${st.local_model === m ? " selected" : ""}>${m} (${n} MB)</option>`;
+      const mb = (m: string, n: number, label = m) => `<option value="${m}"${st.local_model === m ? " selected" : ""}>${label} (${n} MB)</option>`;
       d.querySelector(".dbody")!.innerHTML = `
         <fieldset class="engine-pick">
           <label class="pref-check"><input type="radio" name="eng" value="local"${st.engine === "local" ? " checked" : ""}${t.local_available ? "" : " disabled"} />
@@ -1119,7 +1119,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         </fieldset>
         <div class="budget-grid">
           <span>Modelo local</span>
-          <span><select id="locModel">${mb("base", 148)}${mb("small", 488)}${mb("medium", 1533)}</select>
+          <span><select id="locModel">${mb("base", 148)}${mb("small", 488)}${mb("medium", 1533)}${mb("large_v3_turbo", 574, "large-v3-turbo — melhor qualidade, mais lento")}</select>
           ${t.model.downloaded ? `<span class="muted">baixado</span>` : `<button class="btn" type="button" id="dlModel">Baixar…</button>`}</span>
         </div>
         <div class="meter-bar" id="dlBar" hidden><i style="width:0%"></i></div>

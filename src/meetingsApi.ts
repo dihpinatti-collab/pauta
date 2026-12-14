@@ -149,7 +149,7 @@ export interface OpenAiStatus {
 }
 
 export type EngineKind = "local" | "openai";
-export type WhisperModel = "base" | "small" | "medium";
+export type WhisperModel = "base" | "small" | "medium" | "large_v3_turbo";
 
 export interface TranscriptionSettings {
   engine: EngineKind;
@@ -358,7 +358,7 @@ function createMock(): MeetingsApi {
   let tSettings: TranscriptionSettings = { engine: "local", local_model: "small", live_only_others: false };
   let tDownloaded = false;
   let dlHandler: ((p: { done: number; total: number }) => void) | null = null;
-  const MB = { base: 148, small: 488, medium: 1533 };
+  const MB = { base: 148, small: 488, medium: 1533, large_v3_turbo: 574 };
   const tInfo = (): TranscriptionInfo => {
     const ch = tSettings.live_only_others ? 1 : 2;
     return {
