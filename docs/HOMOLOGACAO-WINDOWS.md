@@ -1,0 +1,225 @@
+# Roteiro de homologação do Pauta em Windows 11 real
+
+Adaptado do `VALIDACAO-WINDOWS.md` do Diego Copilot. Serve para a versão do Pauta com gravação de reuniões (botão **Nova gravação**, opções **Na sala** e **Chamada neste PC**).
+
+## Por que não usar o Windows Sandbox
+
+Use uma máquina Windows 11 física (ou uma VM com placa de som real), com fone e microfone. O **Windows Sandbox não serve**: o áudio dele passa pela Área de Trabalho Remota e não recebe o som de uma chamada feita no computador principal. A captura "Chamada neste PC" (loopback do Windows) ficaria muda e o teste seria inválido.
+
+## Antes de começar
+
+- Windows 11 com o Smart App Control **ligado** (é o cenário do caso 10), fone, microfone e uma segunda pessoa para as chamadas.
+- Instalador do release a homologar (`Pauta_<versão>_x64-setup.exe`) e a versão anotada em cada caso.
+- Chave de um projeto OpenAI com limite de gasto configurado no painel da OpenAI. Os testes de motor OpenAI gastam crédito: faça só com autorização do diretor.
+- Uma conta OpenAI de teste **sem créditos** (caso 3).
+- Reunião de teste autorizada: avise os participantes de que há gravação.
+- Anote: versão do Windows, versão do Pauta, dispositivos de áudio, rede e horário.
+- O motor é escolhido em **Arquivo › Preferências › Transcrição** (Local ou OpenAI). O motor local só existe em builds com a feature `whisper` (ver README); no instalador padrão ele aparece desabilitado. Nesse caso, marque os testes do motor local como "Não se aplica" e anote a versão.
+- Para o motor local, baixe o modelo antes (mesma tela, botão **Baixar…**, cerca de 488 MB para o `small`).
+- A gravação local cifrada é sempre feita. O áudio fica em `%APPDATA%\Pauta\recordings\<id da reunião>`, e o botão **Transcrever depois** aparece na aba **Transcrição** da reunião encerrada.
+
+Preencha as tabelas de resultado ao fim de cada caso (campo **Resultado**: OK ou Falhou).
+
+## Caso 1. Na sala (Meet, Teams e Zoom)
+
+Pré-condição: Pauta instalado; microfone funcionando; reunião presencial ou conversa na mesma sala, com o app de reunião aberto ao lado.
+
+1. Abra o Pauta e vá à seção Reuniões.
+2. Clique em **Nova gravação** e escolha **Na sala**.
+3. Leia o aviso de transcrição e clique em **Avisei, gravar**.
+4. Fale e peça a outra pessoa que fale. Repita a frase: "Podemos retificar dezembro para atualizar o PUC de Cofins, PER/DCOMP e EFD-Contribuições?".
+5. Confira a transcrição na ficha da reunião e o indicador de nível do microfone.
+6. Abra a gaveta do Agente (**Ctrl+J**) e confira que a pergunta aparece no canal certo.
+7. Clique em **Encerrar** e abra a aba **Ata**.
+8. Repita com o motor Local whisper e com o OpenAI Realtime.
+
+Esperado: a fala sai na transcrição em poucos segundos; sem eco; o aviso é mostrado antes de gravar; ao encerrar, a ata é gerada.
+
+| Aplicativo | Motor | Resultado (OK/Falhou) | Observação | Versão do Pauta |
+|---|---|---|---|---|
+| Meet | Local whisper | | | |
+| Meet | OpenAI Realtime | | | |
+| Teams | Local whisper | | | |
+| Teams | OpenAI Realtime | | | |
+| Zoom | Local whisper | | | |
+| Zoom | OpenAI Realtime | | | |
+
+## Caso 2. Chamada neste PC (Meet, Teams e Zoom)
+
+Pré-condição: fone ligado; chamada em andamento no computador, com a outra pessoa falando.
+
+1. Inicie a chamada no app (Meet, Teams ou Zoom).
+2. No Pauta, clique em **Nova gravação** e escolha **Chamada neste PC**.
+3. Clique em **Avisei, gravar**.
+4. Peça à pessoa remota que fale por 30 segundos; fale você também.
+5. Confira que a voz remota (saída do PC) e a sua (microfone) aparecem na transcrição, cada uma no seu canal, sem eco.
+6. Teste a gravação local: encerre, abra a aba **Transcrição**, clique em **Transcrever depois** e confira que as falas são refeitas a partir da gravação.
+7. Encerre e confira a aba **Ata**.
+
+Esperado: os dois lados transcritos; sem eco; gravação local íntegra, se ativa.
+
+| Aplicativo | Motor | Voz remota OK | Seu microfone OK | Transcrever depois OK | Observação | Versão |
+|---|---|---|---|---|---|---|
+| Meet | Local whisper | | | | | |
+| Meet | OpenAI Realtime | | | | | |
+| Teams | Local whisper | | | | | |
+| Teams | OpenAI Realtime | | | | | |
+| Zoom | Local whisper | | | | | |
+| Zoom | OpenAI Realtime | | | | | |
+
+## Caso 3. Conta da OpenAI sem créditos
+
+Pré-condição: chave de uma conta OpenAI sem saldo cadastrada em Agente › OpenAI e custos.
+
+1. Em **Preferências › Transcrição**, escolha **OpenAI**. Clique em **Nova gravação** e em **Avisei, gravar**.
+2. Fale por 30 segundos.
+3. Observe a tela durante e depois.
+4. Encerre a gravação.
+
+Esperado: erro claro (sem crédito/cota) e **persistente** na tela, não só um aviso que some; a gravação **continua** (áudio guardado) e pode ser transcrita depois (**Transcrever depois** ou motor local); nenhuma chave aparece na mensagem.
+
+| Resultado (OK/Falhou) | Mensagem exibida | Gravação continuou? | Observação | Versão |
+|---|---|---|---|---|
+| | | | | |
+
+## Caso 4. Queda de rede por 10 segundos
+
+Pré-condição: gravação em andamento com OpenAI Realtime.
+
+1. Durante a gravação, desligue o Wi-Fi (ou desconecte o cabo) por 10 segundos.
+2. Religue a rede.
+3. Continue falando por 30 segundos.
+4. Encerre e confira a transcrição.
+
+Esperado: aviso de conexão perdida; reconexão automática sem precisar reiniciar; falas depois da queda transcritas; o trecho sem rede não é duplicado. Com o motor local a queda não deve afetar nada.
+
+| Motor | Reconectou sozinho? | Trecho perdido (s) | Resultado (OK/Falhou) | Observação | Versão |
+|---|---|---|---|---|---|
+| OpenAI Realtime | | | | | |
+| Local whisper | | | | | |
+
+## Caso 5. Troca do dispositivo de áudio padrão durante a gravação
+
+Pré-condição: dois dispositivos de saída e dois de entrada (por exemplo fone USB e alto-falante).
+
+1. Inicie uma gravação em **Chamada neste PC**.
+2. Em Configurações › Sistema › Som, troque a saída padrão para outro dispositivo.
+3. Fale e reproduza áudio por 30 segundos.
+4. Troque o microfone padrão e repita.
+5. Desconecte o fone fixo da gravação e reconecte.
+
+Esperado: o Pauta recupera o canal (mesmo que com pequena lacuna) ou avisa com clareza; não trava; a transcrição segue.
+
+| Troca feita | Recuperou? | Lacuna (s) | Resultado (OK/Falhou) | Observação | Versão |
+|---|---|---|---|---|---|
+| Saída padrão | | | | | |
+| Entrada padrão | | | | | |
+| Desconexão do fone | | | | | |
+
+## Caso 6. Reunião de mais de 2 horas
+
+Pré-condição: tomada ligada; suspensão desativada; orçamento OpenAI suficiente se usar o motor OpenAI.
+
+1. Inicie uma gravação e deixe por mais de 2 horas, com silêncio e falas periódicas.
+2. A cada 30 minutos anote o uso de memória do Pauta no Gerenciador de Tarefas.
+3. Ao fim, encerre e confira a transcrição, a aba **Ata** e o tamanho do arquivo de gravação local.
+
+Esperado: sem queda de sessão sem reconectar; memória estável (sem crescimento contínuo); sem trechos perdidos; custo coerente.
+
+| Motor | Duração | Memória inicial / final (MB) | Trechos perdidos | Resultado (OK/Falhou) | Observação | Versão |
+|---|---|---|---|---|---|---|
+| Local whisper | | | | | | |
+| OpenAI Realtime | | | | | | |
+
+## Caso 7. Latência de cada motor (mediana e p90)
+
+Método de medição:
+
+1. Faça 10 falas curtas, inéditas, de uma frase, com 3 segundos de pausa entre elas, em **Na sala** com fone.
+2. Para cada fala, grave a tela (ou use cronômetro). Meça do **fim da fala** até a **primeira aparição do texto** na transcrição, em segundos.
+3. Registre as 10 medidas por motor. Calcule a **mediana** (média dos 5º e 6º valores ordenados) e o **p90** (o 9º valor ordenado, em 10 medidas).
+4. Repita com a mesma frase para os dois motores, na mesma máquina.
+
+Esperado: OpenAI Realtime em poucos segundos; Local whisper dentro do que o diretor aceitar (defina o limite antes). Registre também CPU durante a transcrição local.
+
+| Motor | Medidas (s) | Mediana (s) | p90 (s) | CPU média (%) | Observação | Versão |
+|---|---|---|---|---|---|---|
+| Local whisper | | | | | | |
+| OpenAI Realtime | | | | | | |
+
+## Caso 8. Erros de transcrição nos termos técnicos
+
+Pré-condição: frases ditas em voz natural, três vezes cada termo, com os dois motores.
+
+1. Dite as frases: "PIS e Cofins no regime não cumulativo", "CBS e IBS na reforma tributária", "PUC de Cofins", "EFD-Contribuições do mês", "PER/DCOMP de ressarcimento", "classificar o NCM do produto", "alterar o CST para 50".
+2. Em cada motor, confira como cada termo apareceu na transcrição.
+3. Preencha: Certo, ou o que saiu no lugar (por exemplo "pis cofins" por "PIS e Cofins").
+
+| Termo | Local whisper (certo / como saiu) | OpenAI Realtime (certo / como saiu) |
+|---|---|---|
+| PIS | | |
+| Cofins | | |
+| CBS | | |
+| IBS | | |
+| PUC | | |
+| EFD-Contribuições | | |
+| PER/DCOMP | | |
+| NCM | | |
+| CST | | |
+
+Observação geral e versão do Pauta: ______________
+
+## Caso 9. Custo mostrado pelo Pauta x painel da OpenAI
+
+Pré-condição: projeto OpenAI de teste sem outro uso no dia; registro do custo atual em Agente › OpenAI e custos antes de começar.
+
+1. Anote o gasto do mês mostrado pelo Pauta e o do painel de uso da OpenAI (usage) antes.
+2. Faça uma gravação de 10 minutos com o motor OpenAI.
+3. Aguarde alguns minutos (o painel da OpenAI atrasa) e anote os dois gastos de novo.
+4. Compare o aumento do Pauta com o aumento do painel.
+
+Esperado: valores próximos (diferença pequena e explicável pelo arredondamento ou atraso do painel). Diferença grande deve virar chamado.
+
+| Gasto Pauta antes | Gasto Pauta depois | Painel OpenAI antes | Painel OpenAI depois | Diferença (%) | Resultado (OK/Falhou) | Versão |
+|---|---|---|---|---|---|---|
+| | | | | | | |
+
+## Caso 10. Instalação assinada com Smart App Control ligado
+
+Pré-condição: Windows 11 com Smart App Control ligado (Segurança do Windows › Controle de aplicativos e navegador); release com instalador assinado.
+
+1. Baixe o `Pauta_<versão>_x64-setup.exe` do release.
+2. No PowerShell: `Get-AuthenticodeSignature .\Pauta_<versão>_x64-setup.exe | Format-List Status, SignerCertificate`.
+3. Execute o instalador.
+4. Abra o Pauta instalado e verifique `pauta.exe` do mesmo modo.
+5. Se o release saiu sem assinatura (as notas trazem o aviso), registre "Falhou: bloqueado pelo Smart App Control" e consulte CODE_SIGNING_POLICY.md.
+
+Esperado: `Status` igual a `Valid`; a instalação segue sem bloqueio; o Pauta abre.
+
+| Arquivo | Status da assinatura | Instalou? | Resultado (OK/Falhou) | Observação | Versão |
+|---|---|---|---|---|---|
+| Instalador .exe | | | | | |
+| Instalador .msi (se testado) | | | | | |
+| pauta.exe instalado | | | | | |
+
+## Caso 11. Pasta de logs sem chaves
+
+Pré-condição: caso 3 e caso 4 já executados (geram mensagens de erro).
+
+1. No Pauta, abra **Ajuda › Abrir pasta de logs**.
+2. Abra os arquivos mais recentes no Bloco de Notas.
+3. Procure por `sk-`, `Bearer`, `api_key`, `token`, `password` e pelos 4 últimos caracteres da sua chave.
+4. Procure também texto de falas (a transcrição não deve ir para o log).
+
+Esperado: nenhuma chave, token, senha nem conteúdo de fala no log; os erros dos casos 3 e 4 aparecem de forma legível.
+
+| Termo procurado | Encontrado? | Resultado (OK/Falhou) | Observação | Versão |
+|---|---|---|---|---|
+| sk- | | | | |
+| Bearer / token | | | | |
+| api_key / password | | | | |
+| Texto de falas | | | | |
+
+## Fechamento
+
+Ao fim, exclua as reuniões de teste (e os arquivos de gravação local). Resuma: casos OK, casos Falhou, chamados abertos e quem homologou (nome, data, máquina, versão do Windows e do Pauta).
