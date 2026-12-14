@@ -526,6 +526,9 @@ pub async fn start_live_meeting(
             c
         }
     };
+    // A gravação local cifrada acontece sempre, também na sigilosa.
+    cfg.sent_bytes = sent;
+    cfg.recording_dir = Some(recording_dir);
     let db = Arc::clone(&state.db);
     let db_for_answer = Arc::clone(&db);
     let answerer: Answerer = Arc::new(move |input: String| {
