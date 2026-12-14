@@ -19,6 +19,7 @@ pub mod meetings;
 pub mod norms;
 pub mod openai;
 pub mod secrets;
+pub mod single_instance;
 pub mod transcription;
 #[cfg(feature = "desktop")]
 pub mod tray;
@@ -54,6 +55,11 @@ fn sweep_recordings(db: &Database) {
 #[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Antes de tudo: uma segunda cópia só acorda a primeira e sai. Ela não pode chegar a
+    // `close_orphan_meetings`, que encerraria a reunião que a primeira está gravando.
+    let Some(instance) = single_instance::acquire(single_instance::APP_NAME) else {
+        return;
+    };
     let path = db_path().expect("Não foi possível preparar %APPDATA%\\Pauta");
     let database = Arc::new(Database::open(&path).expect("Falha ao abrir banco SQLite do Pauta"));
     // Nenhuma reunião grava ainda: as que ficaram sem fim (app fechado no meio) deixam de
@@ -164,12 +170,29 @@ pub fn run() {
             // Fechar a janela principal só a esconde: o Pauta segue na bandeja. "Sair" (no
             // menu da bandeja) encerra de verdade.
             let main_hide = main_window.clone();
+            let hidden_by_user = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let hidden_flag = Arc::clone(&hidden_by_user);
             main_window.on_window_event(move |e| {
                 if let WindowEvent::CloseRequested { api, .. } = e {
                     api.prevent_close();
+                    hidden_flag.store(true, std::sync::atomic::Ordering::SeqCst);
                     let _ = main_hide.hide();
                 }
             });
+            // No PC de teste a janela principal às vezes subia escondida (só a bandeja), sem
+            // causa achada. Se ninguém a fechou e ela não apareceu, mostra e registra.
+            let watch = main_window.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                if !hidden_by_user.load(std::sync::atomic::Ordering::SeqCst) && !watch.is_visible().unwrap_or(true) {
+                    log::warn!("a janela principal não apareceu na abertura; mostrando");
+                    let _ = watch.show();
+                    let _ = watch.set_focus();
+                }
+            });
+            // Abrir o Pauta de novo traz esta janela para a frente.
+            let reopen = app.handle().clone();
+            instance.on_second_launch(move || tray::show_main(&reopen));
             tray::setup(app)?;
 
             // Aplica Mica/Acrylic nativo do Windows 11 somente na moldura; fallback para --chrome-solid.
