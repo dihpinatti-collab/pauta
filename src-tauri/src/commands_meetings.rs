@@ -113,8 +113,15 @@ pub async fn transcribe_recording(
     let engine = build_engine(&state.db, &settings, key.as_deref(), sent.clone()).await.map_err(PautaError::Config)?;
     let dir = crate::audio::recording::meeting_dir(&crate::audio::recording::recordings_dir()?, &meeting_id);
     let gap_ms = ChannelConfig::new("", "", "").silence_commit.as_millis() as u64;
-    crate::live::transcribe_recording(Arc::clone(&state.db), &meeting_id, &dir, engine.as_ref(), sent, gap_ms, |_| {})
-        .await
+    let r = crate::live::transcribe_recording(Arc::clone(&state.db), &meeting_id, &dir, engine.as_ref(), sent, gap_ms, |m| {
+        log::info!("{m}")
+    })
+    .await;
+    match &r {
+        Ok(n) => log::info!("Transcrever depois ({}): {n} falas", engine.label()),
+        Err(e) => log::warn!("Transcrever depois ({}) falhou: {e}", engine.label()),
+    }
+    r
 }
 
 /// Monta o motor de transcrição escolhido nas Preferências, já verificado: modelo local
@@ -297,6 +304,12 @@ pub async fn start_live_meeting(
     let mid = meeting_id.clone();
     tauri::async_runtime::spawn(async move {
         let result = run_live(db.clone(), mid.clone(), cfg, director_audio, others_audio, control, answerer, move |u| {
+            match &u {
+                crate::live::LiveUpdate::Error { message } => log::warn!("reunião ao vivo: {message}"),
+                crate::live::LiveUpdate::Reconnected { origin } => log::info!("transcrição reconectada ({origin:?})"),
+                crate::live::LiveUpdate::Ended => log::info!("reunião ao vivo encerrada"),
+                _ => {}
+            }
             let _ = app_events.emit(LIVE_EVENT, &u);
         })
         .await;
@@ -635,6 +648,11 @@ pub async fn download_local_model(app: AppHandle, state: State<'_, AppState>) ->
             let _ = app.emit(MODEL_DOWNLOAD_EVENT, ModelDownloadProgress { done, total });
         }
     })
-    .await?;
+    .await
+    .map_err(|e| {
+        log::warn!("download do modelo {:?} falhou: {e}", model);
+        e
+    })?;
+    log::info!("modelo {:?} baixado", model);
     transcription_info(&state)
 }

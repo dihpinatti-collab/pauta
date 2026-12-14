@@ -62,9 +62,6 @@ pub fn run() {
     let statuses = new_status_map();
     let token_cache = TokenCache::new();
 
-    log::info!("Pauta {} iniciado", env!("CARGO_PKG_VERSION"));
-    log::info!("Banco de dados: {}", path.display());
-
     let state = AppState {
         db: Arc::clone(&database),
         statuses: Arc::clone(&statuses),
@@ -97,6 +94,9 @@ pub fn run() {
         .manage(state)
         .manage(commands_meetings::LiveState::default())
         .setup(move |app| {
+            // Só aqui o plugin de log já está ativo; antes disso as linhas se perdem.
+            log::info!("Pauta {} iniciado", env!("CARGO_PKG_VERSION"));
+            log::info!("Banco de dados: {}", path.display());
             let handle = app.handle().clone();
             let db_bg = Arc::clone(&database);
             let statuses_bg = Arc::clone(&statuses);
