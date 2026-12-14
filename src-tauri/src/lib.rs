@@ -19,6 +19,7 @@ pub mod meetings;
 pub mod norms;
 pub mod openai;
 pub mod secrets;
+pub mod single_instance;
 pub mod transcription;
 #[cfg(feature = "desktop")]
 pub mod tray;
@@ -54,6 +55,11 @@ fn sweep_recordings(db: &Database) {
 #[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Antes de tudo: uma segunda cópia só acorda a primeira e sai. Ela não pode chegar a
+    // `close_orphan_meetings`, que encerraria a reunião que a primeira está gravando.
+    let Some(instance) = single_instance::acquire(single_instance::APP_NAME) else {
+        return;
+    };
     let path = db_path().expect("Não foi possível preparar %APPDATA%\\Pauta");
     let database = Arc::new(Database::open(&path).expect("Falha ao abrir banco SQLite do Pauta"));
     // Nenhuma reunião grava ainda: as que ficaram sem fim (app fechado no meio) deixam de
@@ -167,8 +173,16 @@ pub fn run() {
             main_window.on_window_event(move |e| {
                 if let WindowEvent::CloseRequested { api, .. } = e {
                     api.prevent_close();
+                    // No log: "a janela sumiu" quase sempre é este fechar para a bandeja.
+                    log::info!("janela principal: pedido de fechar, vai para a bandeja");
                     let _ = main_hide.hide();
                 }
+            });
+            // Abrir o Pauta de novo traz esta janela para a frente.
+            let reopen = app.handle().clone();
+            instance.on_second_launch(move || {
+                log::info!("o Pauta foi aberto de novo: mostrando a janela principal");
+                tray::show_main(&reopen);
             });
             tray::setup(app)?;
 
@@ -239,7 +253,6 @@ pub fn run() {
             commands_meetings::stop_live_meeting,
             commands_meetings::get_recording_info,
             commands_meetings::transcribe_recording,
-            commands_meetings::set_meeting_confidential,
             commands_meetings::get_transcription_info,
             commands_meetings::set_transcription_settings,
             commands_meetings::download_local_model,

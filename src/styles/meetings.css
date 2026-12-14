@@ -49,7 +49,6 @@
 .mhead h2 { margin: 0; font-size: 20px; font-weight: 650; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
 .mhead .meta { margin: 4px 0 0; color: var(--ink-2); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .mhead .meta .dotsep { color: var(--chrome-edge); }
-.mhead .meta .lock { display: inline-flex; gap: 4px; align-items: center; color: var(--ink-3); }
 .mhead .meta svg.i { width: 14px; height: 14px; }
 .mhead .stamp { flex: none; margin-top: 0; }
 .stamp.interrupted { color: var(--urgent-deep); border-color: var(--urgent); }

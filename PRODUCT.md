@@ -31,7 +31,7 @@ O diferencial não é gravar: é responder certo. Base tributária local (LC 214
 ## Operating Context
 
 - Captura: o próprio Pauta grava microfone e som do sistema (WASAPI), em dois canais, e guarda o áudio cifrado no PC (local-first).
-- Transcrição: ao vivo pela OpenAI Realtime (rápida, paga, com teto mensal). Depois, para "Transcrever de novo" e para reuniões sigilosas (só local, sem nada sair do PC), um motor local escolhido em Preferências: Whisper no processador, Whisper na placa de vídeo ou Parakeet, com o recomendado vindo da medição no PC (decisão do usuário, 2026-12-14).
+- Transcrição: ao vivo pela OpenAI Realtime (rápida, paga, com teto mensal). O caminho principal é a chave da OpenAI (decisão do usuário, 2026-12-14). Toda reunião segue o mesmo fluxo: não há reunião "sigilosa" (removida a pedido do usuário, 2026-12-14). Sem chave, a reunião só grava e um motor local escolhido em Preferências transcreve ao encerrar; o mesmo motor serve ao "Transcrever de novo". Hoje só o Whisper no processador está disponível.
 - Ata e resumo: Claude Desktop/Claude Code pela assinatura, via o servidor MCP `pauta-mcp`, que lê as reuniões e só grava rascunho de ata (aprovar continua no Pauta).
 - Respostas com fonte durante a reunião: OpenAI (exceção paga aprovada, com teto mensal).
 - E-mail: Thunderbird com Microsoft/Outlook, Gmail e um provedor IMAP; Claude lê via conector Gmail e MCP IMAP.

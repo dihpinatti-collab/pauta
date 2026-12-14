@@ -127,7 +127,7 @@ pub enum EngineKind {
     Openai,
 }
 
-/// Motor local preferido, usado na reunião sigilosa e no "Transcrever depois".
+/// Motor local preferido, usado na reunião que só gravou e no "Transcrever depois".
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalEngine {
@@ -203,10 +203,11 @@ pub fn engines(has_key: bool, model_downloaded: bool, model: models::WhisperMode
             id: "openai".into(),
             name: "OpenAI".into(),
             available: has_key,
-            unavailable_reason: (!has_key).then(|| "Falta a chave da OpenAI em Preferências.".to_string()),
+            unavailable_reason: (!has_key).then(|| "Falta a chave da OpenAI em Reuniões › OpenAI e custos.".to_string()),
             downloaded: true,
             approx_mb: 0,
-            recommended: false,
+            // Caminho principal: com chave, é o recomendado; sem chave, o local.
+            recommended: has_key,
             speed_hint: Some("Em tempo real, na nuvem.".into()),
         },
         EngineInfo {
@@ -217,7 +218,7 @@ pub fn engines(has_key: bool, model_downloaded: bool, model: models::WhisperMode
                 .then(|| "Esta versão do Pauta foi compilada sem o motor local.".to_string()),
             downloaded: model_downloaded,
             approx_mb: model.approx_mb(),
-            recommended: true,
+            recommended: !has_key && local::AVAILABLE,
             speed_hint: None,
         },
         not_yet("whisper_gpu", "Whisper na placa de vídeo", model.approx_mb()),
@@ -256,8 +257,8 @@ pub fn enqueue_transcription(
     jobs.enqueue(JobKind::TranscribeRecording, Some(meeting_id), Some(&id))
 }
 
-/// Fim da reunião: a sigilosa, ou a que só gravou (sem chave ou com o ao vivo fora do
-/// ar), entra sozinha na fila com o motor local preferido. `live_transcribed` = o ao
+/// Fim da reunião: a que só gravou (sem chave ou com o ao vivo fora do ar) entra sozinha
+/// na fila com o motor local preferido. `live_transcribed` = o ao
 /// vivo funcionou até o fim. `local_available` = o motor local está nesta compilação;
 /// sem ele, nada entra na fila (a pessoa usa "Transcrever depois").
 pub fn enqueue_after_stop(
@@ -267,8 +268,8 @@ pub fn enqueue_after_stop(
     live_transcribed: bool,
     local_available: bool,
 ) -> PautaResult<Option<Job>> {
-    let summary = db.get_meeting_detail(meeting_id)?.summary;
-    if live_transcribed && !summary.confidential {
+    db.get_meeting_detail(meeting_id)?;
+    if live_transcribed {
         return Ok(None);
     }
     let engine = db.get_transcription_settings()?.local_engine;
@@ -358,10 +359,11 @@ mod tests {
         assert_eq!(ids, vec!["openai", "whisper_cpu", "whisper_gpu", "parakeet"]);
         let by = |id: &str| list.iter().find(|e| e.id == id).unwrap().clone();
         assert!(by("openai").available);
+        assert!(by("openai").recommended, "com chave, a OpenAI é o caminho principal");
         assert_eq!(by("openai").name, "OpenAI");
         assert_eq!(by("whisper_cpu").name, "Whisper no processador");
         assert_eq!(by("whisper_cpu").available, local::AVAILABLE);
-        assert!(by("whisper_cpu").recommended);
+        assert!(!by("whisper_cpu").recommended);
         assert!(!by("whisper_cpu").downloaded);
         assert_eq!(by("whisper_cpu").approx_mb, models::WhisperModel::Small.approx_mb());
         for id in ["whisper_gpu", "parakeet"] {
@@ -374,11 +376,12 @@ mod tests {
         assert!(!no_key[0].available);
         assert!(no_key[0].unavailable_reason.is_some());
         assert!(no_key[1].downloaded);
+        assert_eq!(no_key[1].recommended, local::AVAILABLE, "sem chave, o local é o recomendado");
     }
 
     fn meeting(db: &Database) -> String {
         db.create_meeting(&crate::meetings::CreateMeetingInput {
-            title: "Sigilo".into(),
+            title: "Reunião".into(),
             client_name: "Cliente".into(),
             platform: crate::meetings::MeetingPlatform::Teams,
             mode: crate::meetings::MeetingMode::Remota,
@@ -393,17 +396,14 @@ mod tests {
     }
 
     #[test]
-    fn confidential_meeting_is_queued_for_local_transcription_on_stop() {
+    fn recorded_only_meeting_is_queued_for_local_transcription_on_stop() {
         let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
         let q = JobQueue::new(db.clone(), |_| {}).unwrap();
         let normal = meeting(&db);
-        let secret = meeting(&db);
         let only_recorded = meeting(&db);
-        db.set_meeting_confidential(&secret, true).unwrap();
         assert!(enqueue_after_stop(&q, &db, &normal, true, true).unwrap().is_none(), "ao vivo deu certo");
-        let j = enqueue_after_stop(&q, &db, &secret, true, true).unwrap().expect("sigilosa vai para a fila");
-        assert_eq!((j.kind, j.meeting_id.as_deref(), j.arg.as_deref()), (JobKind::TranscribeRecording, Some(secret.as_str()), Some("whisper_cpu")));
-        assert!(enqueue_after_stop(&q, &db, &only_recorded, false, true).unwrap().is_some(), "só gravou");
+        let j = enqueue_after_stop(&q, &db, &only_recorded, false, true).unwrap().expect("só gravou: vai para a fila");
+        assert_eq!((j.kind, j.meeting_id.as_deref(), j.arg.as_deref()), (JobKind::TranscribeRecording, Some(only_recorded.as_str()), Some("whisper_cpu")));
         let other = meeting(&db);
         assert!(enqueue_after_stop(&q, &db, &other, false, false).unwrap().is_none(), "sem motor local");
     }

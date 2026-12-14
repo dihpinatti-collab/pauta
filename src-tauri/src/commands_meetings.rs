@@ -40,7 +40,7 @@ pub struct LiveState {
 
 struct LiveInfo {
     client: String,
-    confidential: bool,
+    record_only: bool,
     clock: LiveClock,
     stopping: bool,
 }
@@ -67,7 +67,7 @@ impl LiveState {
                 client: i.client.clone(),
                 started_at: i.clock.started_at_ms,
                 paused_ms: i.clock.paused_ms(now),
-                confidential: i.confidential,
+                record_only: i.record_only,
             },
             None => LiveSnapshot { meeting_id: Some(id), started_at: now, ..Default::default() },
         }
@@ -116,31 +116,13 @@ pub fn get_live_state(live: State<'_, LiveState>) -> LiveSnapshot {
 /// Aviso de gravação conforme o motor ao vivo: com chave da OpenAI, a reunião normal é
 /// transcrita por ela (o áudio sai do PC); sem chave, só grava e a transcrição é local.
 #[tauri::command]
-pub fn get_lgpd_notice(confidential: Option<bool>) -> PautaResult<String> {
-    // Sigilosa: nada vai à OpenAI, então o aviso é o local, haja chave ou não.
-    let engine = if confidential != Some(true) && openai::load_api_key().is_ok() {
+pub fn get_lgpd_notice() -> PautaResult<String> {
+    let engine = if openai::load_api_key().is_ok() {
         EngineKind::Openai
     } else {
         EngineKind::Local
     };
     Ok(crate::meetings::lgpd_notice_text(engine).to_string())
-}
-
-/// Marca ou desmarca a reunião como sigilosa (nada sai do PC). Recusado com a reunião
-/// ao vivo, porque o motor já foi escolhido no início.
-#[tauri::command]
-pub fn set_meeting_confidential(
-    state: State<'_, AppState>,
-    live: State<'_, LiveState>,
-    meeting_id: String,
-    confidential: bool,
-) -> PautaResult<MeetingSummary> {
-    if live.current.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == meeting_id) {
-        return Err(PautaError::Config(
-            "Esta reunião está sendo gravada agora. Encerre a gravação antes de mudar o sigilo.".into(),
-        ));
-    }
-    state.db.set_meeting_confidential(&meeting_id, confidential)
 }
 
 #[tauri::command]
@@ -485,22 +467,16 @@ pub async fn start_live_meeting(
         return Err(PautaError::Config("A reunião não tem o aviso de transcrição confirmado.".into()));
     }
     let settings = state.db.get_openai_settings()?;
-    let confidential = detail.summary.confidential;
-    // A gravação local sempre acontece. Reunião sigilosa: nada sai do PC (sem transcrição
-    // ao vivo, sem respostas da OpenAI, sem detecção de perguntas); a transcrição é local,
-    // no fim. Reunião normal: o ao vivo é sempre a OpenAI, se a chave, o modelo e o teto
-    // permitirem; senão a reunião só grava e o motivo aparece na hora.
-    let key = if confidential { None } else { openai::load_api_key().ok() };
+    // A gravação local sempre acontece. O ao vivo é sempre a OpenAI, se a chave, o modelo
+    // e o teto permitirem; senão a reunião só grava, o motivo aparece na hora e o motor
+    // local transcreve a gravação no fim.
+    let key = openai::load_api_key().ok();
     let client = match &key {
         Some(k) => Some(Arc::new(OpenAiClient::new(k.clone(), settings.clone())?)),
         None => None,
     };
     let sent = Arc::new(AtomicU64::new(0));
-    let engine = if confidential {
-        Err(String::new())
-    } else {
-        build_engine(&state.db, &settings, key.as_deref(), sent.clone(), "openai").await
-    };
+    let engine = build_engine(&state.db, &settings, key.as_deref(), sent.clone(), "openai").await;
     let live_on = engine.is_ok();
     let recording_dir = crate::audio::recording::meeting_dir(&crate::audio::recording::recordings_dir()?, &meeting_id);
 
@@ -510,7 +486,7 @@ pub async fn start_live_meeting(
     *live.current.lock().unwrap() = Some((meeting_id.clone(), control.clone()));
     *live.info.lock().unwrap() = Some(LiveInfo {
         client: detail.summary.client_name.clone(),
-        confidential,
+        record_only: !live_on,
         clock: LiveClock::new(now_ms()),
         stopping: false,
     });
@@ -523,15 +499,13 @@ pub async fn start_live_meeting(
     let mut cfg = match engine {
         Ok(e) if live_only_others => LiveConfig::with_engines(None, Some(e)),
         Ok(e) => LiveConfig::with_engines(Some(e.clone()), Some(e)),
-        // Sigilosa: só grava, sem motivo de interrupção (não é uma falha).
-        Err(_) if confidential => LiveConfig::with_engines(None, None),
         Err(reason) => {
             let mut c = LiveConfig::with_engines(None, None);
             c.transcription_off_reason = Some(reason);
             c
         }
     };
-    // A gravação local cifrada acontece sempre, também na sigilosa.
+    // A gravação local cifrada acontece sempre.
     cfg.sent_bytes = sent;
     cfg.recording_dir = Some(recording_dir);
     let db = Arc::clone(&state.db);
@@ -572,7 +546,7 @@ pub async fn start_live_meeting(
                     log::warn!("canal Eu não entrou na fila: {e}");
                 }
             }
-            // Sigilosa, ou só gravou: transcrição local da gravação inteira, na fila.
+            // Só gravou: transcrição local da gravação inteira, na fila.
             if let Err(e) = transcription::enqueue_after_stop(&jobs, &db, &mid, live_ok, transcription::local::AVAILABLE) {
                 log::warn!("transcrição local depois da reunião não entrou na fila: {e}");
             }

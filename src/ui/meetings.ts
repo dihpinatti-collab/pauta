@@ -47,7 +47,6 @@ interface NewDraft {
   client: string;
   title: string;
   mode: MeetingMode;
-  confidential: boolean;
   consent: boolean;
   notice: string;
   detected: Platform | null;
@@ -107,7 +106,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
   // estado ao vivo
   let liveId: string | null = null;
   let livePaused = false;
-  let liveConfidential = false;
+  /** Só grava (sem chave ou sem ao vivo): o motor local transcreve ao encerrar. */
+  let liveRecordOnly = false;
   let liveStart = 0;
   // Tempo pausado não conta no relógio; "Encerrando" vale do clique até o fim chegar.
   let pausedMs = 0;
@@ -233,7 +233,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
     const j = jobs.find((x) => x.meeting_id === m.id && isTranscribe(x) && jobIsOpen(x));
     if (j) return `<span class="st">${j.state === "queued" ? "Na fila para transcrever" : `Transcrevendo <span class="num">${pctOf(j)}%</span>`}</span>`;
     if (m.pending_questions > 0) return `<span class="st warn">${m.pending_questions} ${plural(m.pending_questions, "pergunta")}</span>`;
-    if (m.confidential) return `<span class="st">${icon("i-lock")}Sigilosa</span>`;
     if (m.minutes_approved) return `<span class="st ok">${icon("i-check")}Ata aprovada</span>`;
     return `<span class="st"></span>`;
   }
@@ -387,9 +386,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     const sep = `<span class="dotsep" aria-hidden="true">·</span>`;
     return `<div class="mhead"><div class="tx">
         <h2><button type="button" class="title-edit" id="titleEdit" title="Clique para renomear">${esc(m.title)}</button></h2>
-        <p class="meta">${mark(m.platform)}<span>${esc(m.client_name || "Sem cliente")}</span>${sep}<span>${PNAME[m.platform]}</span>${sep}<span class="num">${ddmm(m.started_at)} ${hhmm(m.started_at)}</span>${
-          m.confidential ? `${sep}<span class="lock">${icon("i-lock")}Sigilosa</span>` : ""
-        }</p>
+        <p class="meta">${mark(m.platform)}<span>${esc(m.client_name || "Sem cliente")}</span>${sep}<span>${PNAME[m.platform]}</span>${sep}<span class="num">${ddmm(m.started_at)} ${hhmm(m.started_at)}</span></p>
         ${m.end_reason ? `<p class="end-reason" role="note">Interrompida: ${esc(m.end_reason)}</p>` : ""}
       </div>${
         showStamp
@@ -402,20 +399,14 @@ export function setupMeetings(hooks: MeetingsHooks) {
   function preparar() {
     if (!current) {
       const d = draft!;
-      const local = tinfo?.engines.find((e) => e.id === tinfo!.settings.local_engine);
-      const warn = d.confidential
-        ? local && !local.downloaded
-          ? `O motor local (${local.name}) ainda não foi baixado: a reunião grava e a transcrição espera o download. Baixe em Preferências › Transcrição.`
-          : ""
-        : !d.hasKey
-          ? "Sem chave da OpenAI: a reunião só grava e a transcrição fica para depois. Informe em Reuniões › OpenAI e custos."
-          : "";
+      const warn = d.hasKey
+        ? ""
+        : "Sem chave da OpenAI: a reunião só grava e o motor local transcreve ao encerrar. Informe a chave em Reuniões › OpenAI e custos.";
       return `<div class="narrow"><div class="start">
         <div class="opt"><span>Onde</span><div class="seg" role="group" aria-label="Onde é a reunião">
           <button type="button" data-where="presencial" aria-pressed="${d.mode === "presencial"}">Na sala</button>
           <button type="button" data-where="remota" aria-pressed="${d.mode === "remota"}">Chamada neste PC</button></div>
           <span class="muted">${d.mode === "presencial" ? "Só o microfone grava." : d.detected ? `${PNAME[d.detected]} detectado.` : "Microfone e som do computador em canais separados."}</span></div>
-        <label class="check"><input type="checkbox" id="newConf"${d.confidential ? " checked" : ""} /><span>Sigilosa: só local<small>Sem transcrição ao vivo. O motor local transcreve ao encerrar.</small></span></label>
         <label class="check"><input type="checkbox" id="newConsent"${d.consent ? " checked" : ""} /><span>Avisei os participantes que a reunião será gravada<small>Exigido pela LGPD. ${esc(d.notice)}</small></span></label>
         ${warn ? `<p class="warn-line">${esc(warn)}</p>` : ""}
         <div><button class="btn primary" type="button" id="startRec"${d.consent && !d.busy ? "" : " disabled"}>${icon("i-mic")}Gravar</button></div>
@@ -433,7 +424,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
               .join("")}</ul></div>`
           : ""
       }
-      <div class="start"><label class="check"><input type="checkbox" id="confChk"${m.confidential ? " checked" : ""}${m.id === liveId ? " disabled" : ""} /><span>Sigilosa: só local<small>A OpenAI some de “Transcrever de novo”. Só o motor local transcreve esta reunião.</small></span></label></div>
     </div>`;
   }
 
@@ -441,7 +431,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
   function liveStateText() {
     if (liveStopping) return "Encerrando…";
     if (livePaused) return "Pausada";
-    return liveConfidential ? "Só gravando · sigilosa" : "Transcrevendo ao vivo";
+    return liveRecordOnly ? "Só gravando" : "Transcrevendo ao vivo";
   }
 
   function liveButtons(small = false) {
@@ -461,7 +451,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         <span class="st">${liveStateText()}</span>${liveButtons()}</div>
       <div class="cols">
         <div class="sec"><h3>Transcrição</h3><div class="tx scroll" id="liveTx">${
-          liveConfidential
+          liveRecordOnly
             ? `<p class="empty-line">Só o áudio é gravado. O motor local transcreve ao encerrar.</p>`
             : turns.length || livePartial
               ? turns.map((t) => turnHtml(t)).join("") + (livePartial ? `<div class="turn partial"><span class="tm"></span><span class="who"></span><span>${esc(livePartial)}</span></div>` : "")
@@ -470,7 +460,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         <div class="sec"><h3>Perguntas do cliente <span class="count">${qs.length || ""}</span></h3>${
           qs.length
             ? qs.map((q) => qaHtml(q, q.answer ? `<button class="link" type="button" data-copy="${esc(q.id)}">Copiar com citação</button>` : "")).join("")
-            : `<p class="empty-line">${liveConfidential ? "Sem detecção em reunião sigilosa." : "Aparecem aqui quando o cliente perguntar."}</p>`
+            : `<p class="empty-line">${liveRecordOnly ? "Sem detecção sem a transcrição ao vivo." : "Aparecem aqui quando o cliente perguntar."}</p>`
         }</div>
       </div>`;
   }
@@ -613,19 +603,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (!current) return bindDraft();
     const m = current.summary;
     $("#titleEdit", viewEl).onclick = () => editTitle(m.id, m.title);
-    const conf = viewEl.querySelector<HTMLInputElement>("#confChk");
-    if (conf)
-      conf.onchange = async () => {
-        conf.disabled = true;
-        try {
-          current!.summary = await mapi.setMeetingConfidential(m.id, conf.checked);
-          hooks.toast(conf.checked ? "Reunião marcada como sigilosa: só o motor local." : "Reunião deixou de ser sigilosa.");
-        } catch (e) {
-          conf.checked = !conf.checked;
-          showErr(e);
-        }
-        renderMeeting();
-      };
     if (step !== "revisar") return;
     const reTx = viewEl.querySelector<HTMLButtonElement>("#reTx");
     if (reTx) reTx.onclick = () => void askRetranscribe();
@@ -711,14 +688,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
         renderMeeting();
       };
     });
-    const conf = $<HTMLInputElement>("#newConf", viewEl);
-    conf.onchange = async () => {
-      d.confidential = conf.checked;
-      // O aviso muda (com ou sem OpenAI): o consentimento dado ao texto anterior não vale.
-      d.consent = false;
-      d.notice = await mapi.getLgpdNotice(d.confidential).catch(() => d.notice);
-      renderMeeting();
-    };
     const consent = $<HTMLInputElement>("#newConsent", viewEl);
     consent.onchange = () => {
       d.consent = consent.checked;
@@ -948,7 +917,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
   // ---------- Nova gravação ----------
   /**
    * Abre o Preparar de uma reunião nova: Cliente e Assunto no topo, onde é a conversa,
-   * sigilosa e o aviso LGPD. Só "Gravar" cria a reunião e começa a gravar.
+   * o aviso LGPD. Só "Gravar" cria a reunião e começa a gravar.
    */
   async function openNewMeeting(preset?: MeetingMode) {
     if (liveId) {
@@ -969,7 +938,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     }
     current = null;
     draft = {
-      client: "", title: "", mode: preset ?? (detected ? "remota" : "presencial"), confidential: false, consent: false,
+      client: "", title: "", mode: preset ?? (detected ? "remota" : "presencial"), consent: false,
       notice, detected, hasKey: Boolean(status?.has_key), busy: false,
     };
     screen = "meeting";
@@ -998,12 +967,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
     let created: MeetingSummary | null = null;
     try {
       created = await mapi.createMeeting(input);
-      // Sigilosa antes de começar: o backend não abre a transcrição ao vivo.
-      if (d.confidential) created = await mapi.setMeetingConfidential(created.id, true);
       const st = await mapi.startLive(created.id);
       liveId = st.meeting_id;
       livePaused = false;
-      liveConfidential = d.confidential;
+      // O retrato do backend (`record_only`) confirma logo depois; sem chave, só grava.
+      liveRecordOnly = !d.hasKey;
       livePartial = "";
       resetLiveClock();
       renderLiveNav();
@@ -1027,14 +995,14 @@ export function setupMeetings(hooks: MeetingsHooks) {
       hooks.alert("Sem gravação local", "Esta reunião não tem gravação neste computador para transcrever de novo.");
       return;
     }
-    const engines = (info?.engines ?? []).filter((e) => !m.confidential || e.id !== "openai");
+    const engines = info?.engines ?? [];
     const usable = engines.filter((e) => e.available);
     const pick =
       usable.find((e) => e.recommended) ?? usable.find((e) => e.id === info?.settings.local_engine) ?? usable[0];
     const d = dialog("retxDlg", "Transcrever de novo");
     d.querySelector(".dbody")!.innerHTML = engines.length
       ? `${engineChoices(engines, "eng", pick?.id ?? null, (e) => (e.id === "openai" ? "" : e.downloaded ? "Baixado" : `Baixa ${e.approx_mb} MB`))}
-        <p class="dnote">As falas atuais só são trocadas quando a nova transcrição terminar.</p>`
+        <p class="dnote">As falas atuais só são trocadas quando a nova transcrição terminar.${m.minutes_approved ? " Aí a ata aprovada volta para rascunho, para você revisar com o texto novo." : ""}</p>`
       : `<p>Nenhum motor de transcrição disponível.</p>`;
     d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="retxGo"${pick ? "" : " disabled"}>Transcrever</button>`;
     d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
@@ -1175,7 +1143,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         liveId = null;
         livePaused = false;
         liveStopping = false;
-        liveConfidential = false;
+        liveRecordOnly = false;
         livePartial = "";
         armedUntil = 0;
         renderLiveNav();
@@ -1388,7 +1356,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       if (!s) return;
       const pct = Math.min(100, Math.round(s.budget.fraction * 100));
       d.querySelector(".dbody")!.innerHTML = `
-        <p>Usada só nas reuniões: transcrição ao vivo e respostas com fonte. Nunca em reuniões sigilosas. A chave fica cifrada neste computador.</p>
+        <p>Usada só nas reuniões: transcrição ao vivo e respostas com fonte. A chave fica cifrada neste computador.</p>
         <div class="budget-grid">
           <span>Chave</span><span>${s.has_key ? `<span class="num">${esc(s.masked_key ?? "")}</span> <button class="btn sm" type="button" id="keyDel">Remover</button>` : `<input id="keyIn" type="password" placeholder="sk-…" autocomplete="off" />`}</span>
           <span>Gasto em ${esc(s.budget.month)}</span><span class="num">${usd(s.budget.spent_usd)} de ${usd(s.budget.limit_usd)} (${pct}%)</span>
@@ -1482,10 +1450,10 @@ export function setupMeetings(hooks: MeetingsHooks) {
       const locals = t.engines.filter((e) => e.id !== "openai");
       d.querySelector(".dbody")!.innerHTML = `
         <p class="dsub">Ao vivo</p>
-        <p class="muted">OpenAI, ${s?.has_key ? "conectada" : "sem chave"}. Desligada em reuniões sigilosas. <button class="link" type="button" id="toOpenAi">OpenAI e custos…</button></p>
+        <p class="muted">OpenAI, ${s?.has_key ? "conectada" : "sem chave"}. <button class="link" type="button" id="toOpenAi">OpenAI e custos…</button></p>
         <p class="dsub">Motor local</p>
         ${engineChoices(locals, "loc", st.local_engine, sideOf)}
-        <p class="dnote">Usado em “Transcrever de novo” e em reuniões sigilosas. <button class="link" type="button" id="remeasure">Medir de novo</button></p>
+        <p class="dnote">Usado em “Transcrever de novo” e nas reuniões gravadas sem a OpenAI. <button class="link" type="button" id="remeasure">Medir de novo</button></p>
         <label class="check"><input type="checkbox" id="onlyOthers"${st.live_only_others ? " checked" : ""} /><span>Ao vivo, só a outra parte<small>O canal Eu fica na gravação e é transcrito ao encerrar. Metade do áudio vai à OpenAI.</small></span></label>
         ${msg ? `<p class="err-line">${esc(msg)}</p>` : ""}`;
       d.querySelector(".dfoot")!.innerHTML = `<button class="btn primary" type="button" data-x>Fechar</button>`;
@@ -1569,7 +1537,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     liveId = s.meeting_id;
     livePaused = s.paused;
     liveStopping = s.stopping;
-    liveConfidential = Boolean(s.confidential);
+    liveRecordOnly = Boolean(s.record_only);
     liveStart = s.started_at;
     pausedMs = s.paused_ms;
     pausedAt = s.paused || s.stopping ? Date.now() : 0;
