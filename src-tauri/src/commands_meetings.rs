@@ -148,10 +148,22 @@ pub fn create_meeting(state: State<'_, AppState>, input: CreateMeetingInput) -> 
 }
 
 #[tauri::command]
-pub fn delete_meeting(state: State<'_, AppState>, live: State<'_, LiveState>, meeting_id: String) -> PautaResult<()> {
+pub fn delete_meeting(
+    state: State<'_, AppState>,
+    live: State<'_, LiveState>,
+    jobs: State<'_, Arc<JobQueue>>,
+    meeting_id: String,
+) -> PautaResult<()> {
     if let Some((id, _)) = live.current.lock().unwrap().as_ref() {
         if *id == meeting_id {
             return Err(PautaError::Config("Encerre a reunião ao vivo antes de excluí-la.".into()));
+        }
+    }
+    // Trabalhos desta reunião ainda abertos são cancelados, em vez de falharem por
+    // "reunião não encontrada" depois.
+    for j in jobs.list()? {
+        if j.meeting_id.as_deref() == Some(meeting_id.as_str()) && matches!(j.state, crate::jobs::JobState::Queued | crate::jobs::JobState::Running) {
+            let _ = jobs.cancel(&j.id);
         }
     }
     state.db.delete_meeting(&meeting_id)?;

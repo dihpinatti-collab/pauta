@@ -5,6 +5,7 @@
 //! Nova gravação nunca começa por aqui: a bandeja e o flyout só abrem a janela principal
 //! no diálogo de nova reunião, onde o aviso de consentimento (LGPD) é obrigatório.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,7 @@ use tauri_plugin_positioner::{Position, WindowExt};
 use crate::commands::AppState;
 use crate::commands_meetings::{emit_live_state, LiveState};
 use crate::error::PautaResult;
+use crate::jobs::{Job, JobKind, JobState};
 use crate::live_state::{badge_rgba, LiveSnapshot, TrayMode};
 
 /// A janela principal abre o diálogo de nova reunião; carga: "presencial", "remota" ou nulo.
@@ -26,6 +28,8 @@ pub const OPEN_NEW_EVENT: &str = "pauta://open-new-meeting";
 pub const CONFIRM_QUIT_EVENT: &str = "pauta://confirm-quit";
 /// O flyout abre já com a confirmação de encerrar (pedido pelo menu da bandeja).
 pub const CONFIRM_STOP_EVENT: &str = "pauta://confirm-stop";
+/// A janela principal abre a gaveta da Reunião, onde a fila aparece.
+pub const OPEN_DRAWER_EVENT: &str = "pauta://open-drawer";
 
 const TRAY_ID: &str = "pauta";
 const FLYOUT: &str = "flyout";
@@ -36,6 +40,11 @@ const MINIBAR: &str = "minibar";
 pub struct ShellState {
     pause: Mutex<Option<MenuItem<Wry>>>,
     stop: Mutex<Option<MenuItem<Wry>>>,
+    fila: Mutex<Option<MenuItem<Wry>>>,
+    /// Último estado ao vivo (modo do ícone e cliente), para recompor a dica quando a fila muda.
+    live: Mutex<(Option<TrayMode>, String)>,
+    /// Trabalhos abertos (na fila ou rodando), pelo id, na ordem em que chegaram.
+    jobs: Mutex<BTreeMap<String, Job>>,
     /// Ícone original em RGBA, base das variações com ponto.
     base_icon: Mutex<Option<(Vec<u8>, u32, u32)>>,
     /// Reunião em que o diretor escondeu a barra mínima.
@@ -85,6 +94,10 @@ fn on_menu(app: &AppHandle, ev: MenuEvent) {
             let _ = app.emit_to(FLYOUT, CONFIRM_STOP_EVENT, ());
         }
         "abrir" => show_main(app),
+        "fila" => {
+            show_main(app);
+            let _ = app.emit_to("main", OPEN_DRAWER_EVENT, ());
+        }
         "sair" => quit(app),
         _ => {}
     }
@@ -132,6 +145,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
 
     let pause = MenuItem::with_id(handle, "pausar", "Pausar", false, None::<&str>)?;
     let stop = MenuItem::with_id(handle, "encerrar", "Encerrar", false, None::<&str>)?;
+    let fila = MenuItem::with_id(handle, "fila", "Nenhum trabalho na fila", false, None::<&str>)?;
     let menu = Menu::with_items(
         handle,
         &[
@@ -141,8 +155,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
             &pause,
             &stop,
             &PredefinedMenuItem::separator(handle)?,
-            // Preparado para a fila de trabalhos, ligada depois.
-            &MenuItem::with_id(handle, "fila", "Trabalhos na fila", false, None::<&str>)?,
+            &fila,
             &PredefinedMenuItem::separator(handle)?,
             &MenuItem::with_id(handle, "abrir", "Abrir o Pauta", true, None::<&str>)?,
             &MenuItem::with_id(handle, "sair", "Sair", true, None::<&str>)?,
@@ -150,6 +163,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     )?;
     *st.pause.lock().unwrap() = Some(pause);
     *st.stop.lock().unwrap() = Some(stop);
+    *st.fila.lock().unwrap() = Some(fila);
 
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip(TrayMode::Parado.tooltip(""))
@@ -208,19 +222,21 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
             log::warn!("atalho global {key:?} indisponível: {e}");
         }
     }
+    // Trabalhos que voltaram para a fila na abertura (o worker sobe antes da bandeja).
+    if let Some(q) = handle.try_state::<std::sync::Arc<crate::jobs::JobQueue>>() {
+        for j in q.list().unwrap_or_default() {
+            on_job(handle, &j);
+        }
+    }
     Ok(())
 }
 
 /// Ícone, dica e menu da bandeja e a barra mínima acompanham o estado ao vivo.
 pub fn on_live_state(app: &AppHandle, s: &LiveSnapshot) {
     let mode = TrayMode::of(s);
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(mode.tooltip(&s.client)));
-        if let Some(icon) = icon_for(app, mode) {
-            let _ = tray.set_icon(Some(icon));
-        }
-    }
     let Some(st) = app.try_state::<ShellState>() else { return };
+    *st.live.lock().unwrap() = (Some(mode), s.client.clone());
+    refresh_icon(app);
     let live = matches!(mode, TrayMode::Gravando | TrayMode::Pausado);
     if let Some(p) = st.pause.lock().unwrap().as_ref() {
         let _ = p.set_enabled(live);
@@ -323,4 +339,62 @@ pub async fn quit_app(app: AppHandle) -> PautaResult<()> {
     }
     app.exit(0);
     Ok(())
+}
+
+/// Texto curto de um trabalho para a dica e o menu: "transcrevendo 40%".
+fn job_text(j: &Job) -> String {
+    let what = match j.kind {
+        JobKind::DownloadModel => "baixando o modelo",
+        JobKind::TranscribeRecording | JobKind::TranscribeDirector => "transcrevendo",
+    };
+    if j.state == JobState::Running && j.total > 0 {
+        format!("{what} {}%", (j.done * 100 / j.total).min(100))
+    } else {
+        what.to_string()
+    }
+}
+
+/// Ícone e dica: a reunião ao vivo manda; sem ela, a fila aberta mostra "processando".
+fn refresh_icon(app: &AppHandle) {
+    let Some(st) = app.try_state::<ShellState>() else { return };
+    let (live_mode, client) = st.live.lock().unwrap().clone();
+    let live_mode = live_mode.unwrap_or(TrayMode::Parado);
+    let jobs = st.jobs.lock().unwrap();
+    let (mode, tip) = if live_mode == TrayMode::Parado && !jobs.is_empty() {
+        let first = jobs.values().find(|j| j.state == JobState::Running).or_else(|| jobs.values().next()).unwrap();
+        let more = if jobs.len() > 1 { format!(" · {} na fila", jobs.len()) } else { String::new() };
+        (TrayMode::Processando, format!("Pauta · {}{more}", job_text(first)))
+    } else {
+        (live_mode, live_mode.tooltip(&client))
+    };
+    drop(jobs);
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(tip));
+        if let Some(icon) = icon_for(app, mode) {
+            let _ = tray.set_icon(Some(icon));
+        }
+    }
+}
+
+/// Um trabalho da fila mudou: atualiza o item "Trabalhos na fila", o ícone e a dica.
+pub fn on_job(app: &AppHandle, job: &Job) {
+    let Some(st) = app.try_state::<ShellState>() else { return };
+    {
+        let mut jobs = st.jobs.lock().unwrap();
+        if matches!(job.state, JobState::Queued | JobState::Running) {
+            jobs.insert(job.id.clone(), job.clone());
+        } else {
+            jobs.remove(&job.id);
+        }
+        if let Some(item) = st.fila.lock().unwrap().as_ref() {
+            let text = match jobs.len() {
+                0 => "Nenhum trabalho na fila".to_string(),
+                1 => format!("Fila: {}", job_text(jobs.values().next().unwrap())),
+                n => format!("Fila: {n} trabalhos"),
+            };
+            let _ = item.set_text(text);
+            let _ = item.set_enabled(!jobs.is_empty());
+        }
+    }
+    refresh_icon(app);
 }

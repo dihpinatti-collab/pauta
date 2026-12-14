@@ -974,8 +974,40 @@ export function setupMeetings(hooks: MeetingsHooks) {
   }
 
   /** Fila de trabalhos: atualiza a reunião aberta e avisa quando uma transcrição termina. */
+  /** Fila na gaveta da Reunião: cada trabalho aberto com andamento e Cancelar. */
+  function renderJobsBox() {
+    const open = jobs.filter(jobIsOpen);
+    const what = (j: Job) => {
+      if (j.kind === "download_model") return `Baixar o modelo ${j.arg ?? ""}`.trim();
+      const m = list.find((x) => x.id === j.meeting_id);
+      const who = m ? m.client_name || m.title : "reunião";
+      return j.kind === "transcribe_director" ? `Canal Eu · ${who}` : `Transcrever · ${who}`;
+    };
+    const status = (j: Job) => {
+      if (j.state === "queued") return `Na fila (${jobPosition(jobs, j.id)}º)`;
+      if (!j.total) return "Começando…";
+      return j.kind === "download_model" ? `${Math.round((j.done / j.total) * 100)}%` : `${j.done} de ${j.total} falas`;
+    };
+    setJobsBox(
+      open
+        .map(
+          (j) => `<div class="job-row"><div class="job-t"><b>${esc(what(j))}</b><span class="muted num">${esc(status(j))}</span>
+            <button class="btn" type="button" data-cancel-job="${esc(j.id)}">Cancelar</button></div>
+            <div class="meter-bar"><i style="width:${j.total ? Math.min(100, Math.round((j.done / j.total) * 100)) : 0}%"></i></div></div>`,
+        )
+        .join(""),
+    );
+    document.querySelectorAll<HTMLButtonElement>("#jobsBox [data-cancel-job]").forEach((b) => {
+      b.onclick = () => {
+        b.disabled = true;
+        void mapi.cancelJob(b.dataset.cancelJob!).catch((e) => showErr(e));
+      };
+    });
+  }
+
   function onJobChange(list: Job[], changed: Job | null) {
     jobs = list;
+    renderJobsBox();
     if (selected) drawRecJob(selected);
     if (!changed || changed.kind !== "transcribe_recording" || jobIsOpen(changed)) return;
     if (changed.state === "done") hooks.toast("Gravação transcrita.");
@@ -1470,6 +1502,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     flush,
     enter,
     enterNorms,
+    openDrawer: () => setDrawer(true),
     leave,
     setSearch: (q: string) => {
       if (!normsMode) search = q;

@@ -143,6 +143,7 @@ pub fn run() {
             let jobs_handle = app.handle().clone();
             let jobs = crate::jobs::JobQueue::new(Arc::clone(&database), move |job| {
                 let _ = jobs_handle.emit(commands_meetings::JOBS_EVENT, job);
+                crate::tray::on_job(&jobs_handle, job);
             })?;
             jobs.start(Arc::new(commands_meetings::AppJobRunner { app: app.handle().clone(), db: Arc::clone(&database) }))?;
             app.manage(jobs);

@@ -619,6 +619,7 @@ async function bootstrap(): Promise<void> {
 
   // Bandeja, flyout e Ctrl+Alt+G: abrem aqui o diálogo de nova reunião (com o aviso LGPD).
   void meetingsApi.onOpenNewMeeting((mode) => meetingsView?.openNewMeeting(mode ?? undefined));
+  void meetingsApi.onOpenDrawer(() => meetingsView?.openDrawer());
   // "Sair" na bandeja com gravação em andamento.
   void meetingsApi.onConfirmQuit(async () => {
     const ok = await openNoticeDialog({

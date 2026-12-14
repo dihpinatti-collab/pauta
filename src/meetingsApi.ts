@@ -285,6 +285,8 @@ export interface MeetingsApi {
   quitApp(): Promise<void>;
   onOpenNewMeeting(handler: (mode: MeetingMode | null) => void): Promise<UnlistenFn>;
   onConfirmQuit(handler: () => void): Promise<UnlistenFn>;
+  /** "Fila" no menu da bandeja: abrir a gaveta da Reunião, onde a fila aparece. */
+  onOpenDrawer(handler: () => void): Promise<UnlistenFn>;
   onConfirmStop(handler: () => void): Promise<UnlistenFn>;
   listNorms(): Promise<NormSummary[]>;
   getNorm(normId: string): Promise<NormDetail>;
@@ -339,6 +341,7 @@ const realApi: MeetingsApi = {
   quitApp: () => invoke("quit_app"),
   onOpenNewMeeting: (handler) => listen<MeetingMode | null>("pauta://open-new-meeting", (e) => handler(e.payload)),
   onConfirmQuit: (handler) => listen("pauta://confirm-quit", () => handler()),
+  onOpenDrawer: (handler) => listen("pauta://open-drawer", () => handler()),
   onConfirmStop: (handler) => listen("pauta://confirm-stop", () => handler()),
   listNorms: () => invoke("list_norms"),
   getNorm: (normId) => invoke("get_norm", { normId }),
@@ -628,6 +631,7 @@ function createMock(): MeetingsApi {
     quitApp: async () => {},
     onOpenNewMeeting: async () => () => {},
     onConfirmQuit: async () => () => {},
+    onOpenDrawer: async () => () => {},
     onConfirmStop: async () => () => {},
     getRecordingInfo: async (id) => (id === "m2" ? { has_recording: true, seconds: 1840 } : { has_recording: false, seconds: 0 }),
     transcribeRecording: async (id) => enqueue("transcribe_recording", id, null),

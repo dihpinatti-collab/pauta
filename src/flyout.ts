@@ -2,7 +2,7 @@
 // pergunta do cliente. Sem reunião, só os atalhos de nova gravação (o aviso LGPD
 // acontece na janela principal).
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { meetingsApi as mapi, type MeetingMode } from "./meetingsApi";
+import { jobIsOpen, meetingsApi as mapi, onJobs, type MeetingMode } from "./meetingsApi";
 import { copyWithCitation, lastQuestion, questionHtml, watchLive, type LiveView } from "./shellLive";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -55,6 +55,18 @@ $("confirmYes").onclick = () => {
   void mapi.stopLive().catch(() => {});
 };
 $("open").onclick = () => void mapi.showMainWindow();
+// Fila de trabalhos no rodapé: "Transcrevendo 40% · 2 na fila".
+void onJobs((jobs) => {
+  const open = jobs.filter(jobIsOpen);
+  const run = open.find((j) => j.state === "running");
+  let text = "";
+  if (run) {
+    const what = run.kind === "download_model" ? "Baixando o modelo" : "Transcrevendo";
+    text = run.total ? `${what} ${Math.round((run.done / run.total) * 100)}%` : `${what}…`;
+  } else if (open.length) text = "Trabalhos na fila";
+  if (open.length > 1) text += ` · ${open.length} na fila`;
+  $("jobs").textContent = text;
+});
 // "Encerrar" no menu da bandeja abre o flyout já na confirmação.
 void mapi.onConfirmStop(() => {
   if (view.snap.meeting_id) $("stop").click();

@@ -230,6 +230,10 @@ dialog.rec-dlg { width: min(440px, calc(100vw - 32px)); }
 .panel .muted { color: var(--ink-3); font-size: 12.5px; margin: 0 0 10px; }
 .jobs-box { background: #fff; border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; }
 .jobs-box .muted { margin: 0; }
+.jobs-box .job-row + .job-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.jobs-box .job-t { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.jobs-box .job-t b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.jobs-box .job-t .btn { font-size: 12px; padding: 3px 8px; }
 
 /* menu: reunião ao vivo no topo */
 .side .live-nav { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--chrome-lo); }
