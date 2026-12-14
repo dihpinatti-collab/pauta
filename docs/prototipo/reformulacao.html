@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pauta — protótipo do novo desenho</title>
+<style>
+/* Tokens de src/styles/tokens.css (DESIGN.md). Versão enxuta: menos caixas, menos selos, uma ação por momento. */
+:root{
+ --chrome:rgba(236,241,245,.74);--chrome-solid:#ECF1F5;--chrome-lo:#C9D1D9;--chrome-edge:#B3BCC6;
+ --menubar-glass:rgba(255,255,255,.55);--drawer-glass:rgba(245,248,250,.86);--dialog-glass:rgba(240,244,247,.9);
+ --button-face-low:#F1F5F8;--button-pressed:#E2E9EF;--box-edge:#7D8894;
+ --paper:#FFFFFF;--rule:#E1E7EC;--row-rule:#EEF2F5;--row-hover:#F3F7FA;--scroll-thumb:#C9D3DC;
+ --ink:#1C2026;--ink-2:#48505A;--ink-3:#5A636E;--toast-ink:rgba(28,32,38,.88);
+ --stamp:#5B7C99;--stamp-tint:#E7EEF4;--stamp-deep:#46647F;--stamp-primary-top:#52728E;--stamp-primary-hover:#4D6C88;
+ --urgent:#9C2B2B;--urgent-deep:#7A1F1F;--done:#2E6A4E;--warn:#8A5A12;
+ --r:10px;--glass-blur:saturate(1.5) blur(28px);
+ --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+ --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+ --ease:cubic-bezier(.16,1,.3,1);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:13px/1.45 var(--sans);color:var(--ink);background-color:#D7E1EA;
+ background-image:radial-gradient(60% 55% at 18% 8%,#F7FAFC 0%,rgba(247,250,252,0) 70%),radial-gradient(55% 60% at 88% 92%,#BFCFDD 0%,rgba(191,207,221,0) 70%);
+ -webkit-font-smoothing:antialiased;display:flex;flex-direction:column;overflow:hidden;user-select:none}
+::selection{background:var(--stamp-deep);color:#fff}
+:focus-visible{outline:2px solid var(--stamp);outline-offset:2px}
+button,input,textarea{font:inherit;color:inherit}
+p{margin:0}
+svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--ink-3)}
+.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
+
+/* barra de menu */
+.menubar{height:26px;flex:none;display:flex;align-items:center;gap:2px;padding:0 8px;position:relative;z-index:60;background:var(--menubar-glass);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border-bottom:1px solid rgba(120,135,150,.28)}
+.menubar .brand{display:flex;align-items:center;gap:6px;font-weight:700;padding:0 10px 0 4px}
+.menubar .brand svg{width:14px;height:14px;color:var(--stamp)}
+.mw{position:relative}
+.menubar .m{border:0;background:none;padding:2px 10px;height:22px;border-radius:5px;cursor:default}
+.menubar .m:hover,.menubar .m[aria-expanded="true"]{background:var(--stamp-deep);color:#fff}
+.pop{position:absolute;top:24px;left:0;min-width:220px;padding:4px;background:var(--paper);border:1px solid var(--chrome-edge);border-radius:6px;box-shadow:0 12px 32px rgba(52,78,104,.18);display:flex;flex-direction:column}
+.pop button{border:0;background:none;text-align:left;padding:5px 10px;border-radius:4px;cursor:default;display:flex;justify-content:space-between;gap:24px}
+.pop button:hover{background:var(--stamp-deep);color:#fff}
+.pop button:hover .num{color:#fff}
+.pop .num{color:var(--ink-3);font-size:12px}
+.menubar .right{margin-left:auto;color:var(--ink-2)}
+
+/* janela */
+.desk{flex:1;min-height:0;padding:16px;display:flex}
+.window{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--chrome);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border:1px solid rgba(70,90,110,.3);border-radius:var(--r);overflow:hidden;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 28px 70px rgba(52,78,104,.2),0 3px 10px rgba(52,78,104,.1)}
+.titlebar{height:28px;flex:none;position:relative;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--chrome-lo);
+ background:repeating-linear-gradient(to bottom,transparent 0 1px,rgba(150,166,182,.32) 1px 2px) 0 8px/100% 12px no-repeat}
+.titlebar .box{position:absolute;left:12px;top:7px;width:13px;height:13px;border:1px solid var(--box-edge);border-radius:3px;background:linear-gradient(#FFFFFF,#E4EAEF);box-shadow:inset 0 1px 0 #fff}
+.titlebar .box.zoom{left:auto;right:12px}
+.titlebar h1{margin:0;font-size:13px;font-weight:600;padding:0 12px;line-height:20px;background:var(--chrome-solid);border-radius:4px}
+.toolbar{flex:none;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--chrome-lo);box-shadow:inset 0 1px 0 rgba(255,255,255,.7)}
+.toolbar .l,.toolbar .r{display:flex;align-items:center;gap:8px}
+.toolbar .r{justify-content:flex-end}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border:1px solid var(--chrome-edge);border-radius:7px;background:linear-gradient(#FFFFFF,var(--button-face-low));box-shadow:inset 0 1px 0 #fff,0 1px 2px rgba(52,78,104,.1);cursor:default;white-space:nowrap;transition:background .15s var(--ease)}
+.btn:hover:not(:disabled){background:#fff}
+.btn:active:not(:disabled){background:var(--button-pressed);box-shadow:inset 0 1px 2px rgba(52,78,104,.18)}
+.btn:disabled{color:var(--ink-3);opacity:.55;cursor:not-allowed}
+.btn.primary{background:linear-gradient(var(--stamp-primary-top),var(--stamp-deep));border-color:var(--stamp-deep);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 1px 3px rgba(70,100,127,.3)}
+.btn.primary:disabled{color:#fff;opacity:.5}
+.btn.primary:hover:not(:disabled){background:var(--stamp-primary-hover)}
+.btn.danger{color:var(--urgent)}
+.btn.danger.armed{background:var(--urgent);border-color:var(--urgent-deep);color:#fff}
+.btn.icon{width:28px;padding:0}
+.btn.sm{height:24px;padding:0 8px;font-size:12px}
+.link{border:0;background:none;padding:0;color:var(--stamp-deep);cursor:default;font-size:12.5px}
+.link:hover{text-decoration:underline;text-underline-offset:2px}
+.link:disabled{color:var(--ink-3);text-decoration:none;cursor:not-allowed}
+
+/* controle segmentado (etapas e modo) */
+.seg{display:inline-flex;padding:2px;gap:2px;background:rgba(214,223,231,.7);border:1px solid var(--chrome-edge);border-radius:7px;box-shadow:inset 0 1px 2px rgba(52,78,104,.08)}
+.seg button{border:0;background:none;height:22px;padding:0 14px;border-radius:5px;cursor:default;color:var(--ink-2);display:inline-flex;align-items:center;gap:6px}
+.seg button:hover:not(:disabled):not([aria-pressed="true"]){color:var(--ink)}
+.seg button[aria-pressed="true"]{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(52,78,104,.18)}
+.seg button:disabled{color:var(--ink-3);opacity:.5}
+
+.search{display:flex;align-items:center;gap:6px;height:28px;width:240px;padding:0 10px;background:rgba(255,255,255,.85);border:1px solid var(--chrome-edge);border-radius:7px;box-shadow:inset 0 1px 2px rgba(52,78,104,.1)}
+.search input{border:0;outline:0;flex:1;min-width:0;background:none}
+.search input::placeholder{color:var(--ink-3)}
+.search:focus-within{outline:2px solid var(--stamp);outline-offset:1px}
+.search svg{color:var(--ink-3)}
+
+.body{flex:1;min-height:0;display:flex}
+.side{width:208px;flex:none;display:flex;flex-direction:column;border-right:1px solid var(--chrome-lo);padding:14px 0}
+.side h2{margin:14px 16px 4px;font-size:11px;font-weight:600;color:var(--ink-3);letter-spacing:.06em;text-transform:uppercase}
+.side h2:first-child{margin-top:0}
+.side ul{list-style:none;margin:0;padding:0 8px}
+.side li button{width:100%;display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border:0;background:none;text-align:left;cursor:default;border-radius:6px}
+.side li button:hover{background:rgba(255,255,255,.6)}
+.side li button[aria-current="true"]{background:var(--stamp-deep);color:#fff}
+.side li button[aria-current="true"] .count{color:#fff}
+.side .label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .live-row{color:var(--urgent);font-weight:600;margin-bottom:6px}
+.side .live-row .count{color:var(--urgent)}
+.count{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:12px;color:var(--ink-3)}
+.live{width:8px;height:8px;border-radius:50%;background:var(--urgent);box-shadow:0 0 0 3px rgba(156,43,43,.16);flex:none;display:inline-block}
+.live.paused{background:var(--chrome-lo);box-shadow:none}
+.mark{width:12px;height:12px;flex:none;display:inline-block;color:var(--stamp)}
+.mark svg{width:12px;height:12px;display:block;overflow:visible}
+
+/* papel */
+.pane{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--paper)}
+.rows{flex:1;min-height:0}
+.group{position:sticky;top:0;z-index:1;padding:6px 16px 4px;font-size:12px;font-weight:600;color:var(--ink-3);background:rgba(255,255,255,.94);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-bottom:1px solid var(--rule)}
+.row{width:100%;display:grid;grid-template-columns:40px minmax(150px,200px) minmax(0,1fr) 170px 120px;align-items:center;height:36px;border:0;border-bottom:1px solid var(--row-rule);background:none;text-align:left;cursor:default;padding:0;transition:background .12s var(--ease)}
+.row:hover{background:var(--row-hover)}
+.row>*{padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.row>.mk{display:flex;justify-content:center}
+.row .cli{font-weight:600}
+.row .subj{color:var(--ink-2)}
+.row .st{display:flex;align-items:center;gap:6px;color:var(--ink-3);font-size:12.5px}
+.row .st.warn{color:var(--warn)}
+.row .st.rec{color:var(--urgent);font-weight:600}
+.row .st svg{width:14px;height:14px}
+.row .st.ok{color:var(--done)}
+.row .when{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:12px;color:var(--ink-3);text-align:right;padding-right:16px}
+.row.mail{grid-template-columns:24px 24px minmax(150px,200px) minmax(0,1fr) 90px}
+.row.mail .ud{display:flex;justify-content:flex-end;padding:0}
+.row.mail .ud i{width:7px;height:7px;border-radius:50%;background:var(--stamp)}
+.row.mail .cli{font-weight:400}
+.row.mail.unread .cli,.row.mail.unread .subj b{font-weight:650}
+.row.mail .subj b{color:var(--ink);font-weight:500}
+
+/* reunião */
+.meet{flex:1;min-height:0;padding:28px 40px 32px}
+.head{display:flex;gap:24px;align-items:flex-start;margin-bottom:24px}
+.head .tx{flex:1;min-width:0}
+.head h2{margin:0;font-size:20px;font-weight:650;line-height:1.3;letter-spacing:-.01em;text-wrap:balance}
+.head .meta{margin-top:4px;color:var(--ink-2);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.head .meta .dotsep{color:var(--chrome-edge)}
+.head .meta svg.i{width:14px;height:14px}
+.stamp{transform:rotate(-2deg);color:var(--stamp-deep);border:1.5px solid var(--stamp);border-radius:4px;padding:6px 10px 5px;font-family:var(--mono);font-size:11px;line-height:1.35;letter-spacing:.04em;text-transform:uppercase;text-align:center;box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 2.5px rgba(91,124,153,.55);background:rgba(231,238,244,.55);mix-blend-mode:multiply;flex:none}
+.stamp b{display:block;font-size:15px;letter-spacing:.06em}
+.stamp.press{animation:press .32s var(--ease)}
+@keyframes press{0%{transform:rotate(-2deg) scale(1.35);opacity:0;filter:blur(2px)}60%{opacity:1;filter:blur(0)}100%{transform:rotate(-2deg) scale(1)}}
+.narrow{max-width:640px}
+.sec{margin-bottom:28px}
+.sec h3{margin:0 0 8px;font-size:13px;font-weight:600;display:flex;align-items:baseline;gap:8px}
+.sec h3 .count{font-weight:400}
+.sec h3 .grow{flex:1}
+.lines{list-style:none;margin:0;padding:0;border-top:1px solid var(--rule)}
+.lines li{display:flex;gap:16px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--row-rule)}
+.lines li .num{font-size:12px;color:var(--ink-3)}
+.cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:40px;align-items:start}
+
+/* início da gravação: uma faixa só */
+.start{border-top:1px solid var(--rule);padding-top:20px;display:flex;flex-direction:column;gap:14px}
+.start .opt{display:flex;align-items:center;gap:12px;color:var(--ink-2)}
+.check{display:flex;gap:8px;align-items:flex-start;color:var(--ink)}
+.check input{margin:2px 0 0;accent-color:var(--stamp-deep)}
+.check small{display:block;color:var(--ink-3);font-size:12px}
+
+/* gravando */
+.recbar{display:flex;align-items:center;gap:14px;padding-bottom:20px;margin-bottom:22px;border-bottom:1px solid var(--rule)}
+.recbar .clock{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:28px;font-weight:600;letter-spacing:.01em;line-height:1}
+.recbar .live{width:10px;height:10px}
+.recbar .st{flex:1;color:var(--ink-2)}
+.turn{display:grid;grid-template-columns:44px 52px 1fr;gap:8px;padding:5px 0;font-size:13.5px;line-height:1.5}
+.turn .tm{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);padding-top:2px}
+.turn .who{color:var(--ink-3)}
+.turn.other .who{color:var(--stamp-deep);font-weight:600}
+.turn mark{background:var(--stamp-tint);color:inherit;border-radius:2px}
+.tx{max-height:46vh}
+.empty{color:var(--ink-3);padding:4px 0}
+
+/* pergunta: sem cartão, separada por régua */
+.qa{padding:12px 0 14px;border-top:1px solid var(--rule)}
+.qa:first-of-type{border-top:0;padding-top:2px}
+.qa .qq{font-weight:600;margin-bottom:6px}
+.qa .ans{margin-bottom:8px}
+.cite{border:1px solid rgba(91,124,153,.4);border-radius:6px;background:var(--stamp-tint);padding:7px 10px;font-size:12.5px}
+.cite .ref{display:block;font-family:var(--mono);font-size:11px;color:var(--stamp-deep);margin-bottom:2px}
+.cite q{quotes:"“" "”";color:var(--ink-2)}
+.qa .foot{display:flex;align-items:center;justify-content:space-between;margin-top:8px;gap:8px}
+.seal{font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--warn);border:1.5px solid currentColor;padding:1px 5px;transform:rotate(-1.5deg)}
+.qa .tm{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);margin-right:6px;font-weight:400}
+
+/* andamento */
+.progress{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
+.progress .ln{display:flex;align-items:baseline;gap:8px;color:var(--ink-2);font-size:12.5px}
+.progress .ln .grow{flex:1}
+.meter{height:3px;border-radius:2px;background:var(--rule);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--stamp);transition:width .3s var(--ease)}
+.ata p{margin:0 0 6px;color:var(--ink-2)}
+.ata b{color:var(--ink);font-weight:600}
+.ok-line{color:var(--done);display:inline-flex;gap:6px;align-items:center;font-size:12.5px}
+
+/* barra de status */
+.status{flex:none;height:26px;display:flex;align-items:center;gap:16px;padding:0 14px;font-size:12px;color:var(--ink-2);border-top:1px solid var(--chrome-lo)}
+.status .grow{flex:1}
+.status .qbtn{all:unset;display:inline-flex;align-items:center;gap:8px;cursor:default;padding:0 4px;border-radius:4px}
+.status .qbtn:focus-visible{outline:2px solid var(--stamp)}
+.status .qbtn .meter{width:56px}
+.st-note{color:var(--warn)}
+
+/* diálogo */
+.backdrop{position:fixed;inset:0;z-index:70;background:rgba(200,214,226,.45);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:24px}
+.dialog{border:1px solid rgba(70,90,110,.3);border-radius:var(--r);background:var(--dialog-glass);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);width:min(480px,92vw);max-height:calc(100vh - 48px);display:flex;flex-direction:column;box-shadow:0 30px 80px rgba(52,78,104,.3),0 4px 12px rgba(52,78,104,.12);user-select:text;overflow:hidden}
+.dbody{padding:18px 22px;overflow:auto}
+.dbody .lead{color:var(--ink-2)}
+.dfoot{display:flex;justify-content:flex-end;gap:8px;padding:12px 22px;border-top:1px solid var(--chrome-lo)}
+.choices{background:#fff;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.choices label{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-bottom:1px solid var(--row-rule);cursor:default}
+.choices label:last-child{border-bottom:0}
+.choices label:has(input:checked){background:var(--stamp-tint)}
+.choices input{margin:2px 0 0;accent-color:var(--stamp-deep)}
+.choices .t{flex:1;min-width:0}
+.choices .t small{display:block;color:var(--ink-3);font-size:12px}
+.choices .rec{color:var(--stamp-deep);font-size:12px;font-weight:600;margin-left:6px}
+.choices .s{font-size:12px;color:var(--ink-3);white-space:nowrap;align-self:center}
+.dnote{margin-top:10px;font-size:12px;color:var(--ink-3)}
+.field{display:grid;grid-template-columns:72px 1fr;align-items:center;gap:8px;margin-bottom:8px}
+.field label{color:var(--ink-2)}
+.field input,.field textarea{height:28px;padding:0 8px;border:1px solid var(--chrome-edge);border-radius:6px;box-shadow:inset 0 1px 2px rgba(52,78,104,.08);background:#fff;min-width:0}
+.field textarea{height:auto;min-height:140px;padding:6px 8px;line-height:1.5;resize:vertical}
+.field.top{align-items:start}.field.top label{padding-top:5px}
+.dsub{margin:0 0 6px;font-size:13px;font-weight:600}
+.dsub+.choices,.dsub+p{margin-bottom:16px}
+.jobs{list-style:none;margin:0;padding:0}
+.jobs li{display:grid;grid-template-columns:minmax(0,1fr) 150px auto;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--row-rule)}
+.jobs li:last-child{border-bottom:0}
+.jobs small{display:block;color:var(--ink-3);font-size:12px}
+
+.toast{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);background:var(--toast-ink);color:#fff;padding:8px 14px;border-radius:8px;box-shadow:0 10px 30px rgba(52,78,104,.3);z-index:90}
+
+/* fora do app (simulado) */
+.taskbar{flex:none;height:40px;display:flex;align-items:center;gap:10px;padding:0 8px 0 12px;background:rgba(238,242,246,.86);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border-top:1px solid rgba(120,135,150,.3);font-size:12px;color:var(--ink-3);position:relative;z-index:50;white-space:nowrap}
+.taskbar .grow{flex:1}
+.trayicon{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border:0;border-radius:6px;background:none;cursor:default;color:var(--ink)}
+.trayicon:hover,.trayicon[aria-expanded="true"]{background:rgba(255,255,255,.75)}
+.trayicon>svg{color:var(--stamp)}
+.clockw{text-align:right;line-height:1.25;color:var(--ink);padding:0 4px}
+.float{position:fixed;z-index:55;background:var(--drawer-glass);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border:1px solid rgba(70,90,110,.3);border-radius:var(--r);box-shadow:0 24px 60px rgba(52,78,104,.24),0 3px 10px rgba(52,78,104,.1)}
+.float .lbl{position:absolute;top:-18px;left:2px;font-size:11px;color:var(--ink-3)}
+.mini{top:42px;right:28px;display:flex;align-items:center;gap:10px;height:40px;padding:0 6px 0 12px}
+.mini .clock{font-size:15px;font-weight:600}
+.fly{right:8px;bottom:48px;width:300px;padding:14px 16px}
+.fly .top{display:flex;align-items:center;gap:8px}
+.fly .clock{margin-left:auto;font-size:20px;font-weight:600}
+.fly .sub{margin:2px 0 12px;color:var(--ink-2)}
+.fly .acts{display:flex;gap:8px}
+.fly .acts .btn{flex:1}
+.fly .foot{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:10px;border-top:1px solid var(--chrome-lo);color:var(--ink-3);font-size:12px}
+.guide{left:8px;bottom:48px;width:230px;padding:6px}
+.guide ol{margin:0;padding:0;list-style:none;counter-reset:g}
+.guide li button{all:unset;display:flex;gap:8px;width:calc(100% - 16px);padding:5px 8px;border-radius:5px;cursor:default;counter-increment:g}
+.guide li button::before{content:counter(g);font-family:var(--mono);font-size:11px;color:var(--ink-3);width:10px}
+.guide li button:hover{background:var(--stamp-deep);color:#fff}
+.guide li button:hover::before{color:#fff}
+.guide li button:focus-visible{outline:2px solid var(--stamp)}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-stamp" viewBox="0 0 16 16"><path d="M6 2h4v4.5l1.5 2.5h-7L6 6.5z"/><path d="M2.5 11h11v2.5h-11z"/></symbol>
+  <symbol id="i-reply" viewBox="0 0 16 16"><path d="M6.5 4 2.5 8l4 4"/><path d="M2.5 8H10a3.5 3.5 0 0 1 3.5 3.5V13"/></symbol>
+  <symbol id="i-fwd" viewBox="0 0 16 16"><path d="M9.5 4l4 4-4 4"/><path d="M13.5 8H6A3.5 3.5 0 0 0 2.5 11.5V13"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 16 16"><path d="M2 3h12v3H2z"/><path d="M3 6v7h10V6"/><path d="M6.5 8.5h3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.5 4h11"/><path d="M6 4V2.5h4V4"/><path d="M3.5 4l.8 9.5h7.4l.8-9.5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9.5 4 3h8l2 6.5V13H2z"/><path d="M2 9.5h3.5l1 1.5h3l1-1.5H14"/></symbol>
+  <symbol id="i-sent" viewBox="0 0 16 16"><path d="M14 2 2 7l5 2 2 5z"/><path d="M14 2 7 9"/></symbol>
+  <symbol id="i-box" viewBox="0 0 16 16"><path d="M2 4h12v9H2z"/><path d="M2 4l1-2h10l1 2"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 16 16"><path d="M10.5 4.5 5.8 9.2a1.5 1.5 0 0 0 2.1 2.1l5-5a3 3 0 0 0-4.2-4.2l-5 5a4.5 4.5 0 0 0 6.4 6.4l3.4-3.4"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 2.5V6H9.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7" rx="2"/><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5V15"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8 13 3.6v4c0 3-2.2 5.3-5 6.6-2.8-1.3-5-3.6-5-6.6v-4z"/><path d="m5.8 8 1.6 1.6 3-3.2"/></symbol>
+  <symbol id="i-book" viewBox="0 0 16 16"><path d="M2.5 3h4.2A1.8 1.8 0 0 1 8 4.8V13a1.8 1.8 0 0 0-1.3-.6H2.5z"/><path d="M13.5 3H9.3A1.8 1.8 0 0 0 8 4.8V13a1.8 1.8 0 0 1 1.3-.6h4.2z"/></symbol>
+  <symbol id="i-pend" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.5l2 1.5"/></symbol>
+  <symbol id="p-meet" viewBox="0 0 10 10"><polygon points="2,1.5 9,5 2,8.5" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="p-teams" viewBox="0 0 10 10"><rect x="1" y="2.5" width="5" height="5" fill="currentColor" stroke="none"/><rect x="5" y="1" width="4" height="4" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+  <symbol id="p-zoom" viewBox="0 0 10 10"><rect x="1" y="2" width="8" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="5" r="1.4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="p-whatsapp" viewBox="0 0 10 10"><path d="M1.5 2h7v5.2h-4L2.2 9V7.2h-.7z" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+  <symbol id="p-outra" viewBox="0 0 10 10"><path d="M2.2 1.5h1.8l.8 2-1.1.8a5 5 0 0 0 2 2l.8-1.1 2 .8v1.8a1 1 0 0 1-1 1A7.5 7.5 0 0 1 1.2 2.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.2"/></symbol>
+  <symbol id="p-presencial" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="5" r="1.5" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="m-outlook" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="m-gmail" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="m-imap" viewBox="0 0 10 10"><path d="M5 .9 9.1 5 5 9.1.9 5z" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+</svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></symbol>
+ <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1"/></symbol>
+ <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+ <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+ <symbol id="i-chev" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></symbol>
+</svg>
+
+<header class="menubar" id="menubar"></header>
+<div class="desk"><div class="window" role="application" aria-label="Janela do Pauta">
+ <div class="titlebar"><span class="box" aria-hidden="true"></span><h1 id="wtitle">Reuniões</h1><span class="box zoom" aria-hidden="true"></span></div>
+ <div class="toolbar" id="toolbar"></div>
+ <div class="body"><nav class="side" id="side" aria-label="Seções"></nav><main class="pane" id="main"></main></div>
+ <footer class="status" id="status"></footer>
+</div></div>
+<div class="taskbar" id="taskbar" aria-label="Barra de tarefas do Windows (simulada)"></div>
+<div id="floats"></div><div id="modal"></div><div id="toast" aria-live="polite"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=s=>{const m=Math.floor(s/60),x=s%60;return String(m).padStart(2,'0')+':'+String(x).padStart(2,'0')};
+const ic=id=>`<svg class="i" aria-hidden="true"><use href="#${id}"/></svg>`;
+const mk=id=>`<span class="mark"><svg aria-hidden="true"><use href="#${id}"/></svg></span>`;
+const pl=(n,s,p)=>n===1?s:(p||s+'s');
+
+const ENGINES=[
+ {id:'openai',nome:'OpenAI',sub:'nuvem · tempo real · cerca de US$ 1 por hora',local:false},
+ {id:'wcpu',nome:'Whisper no processador',sub:'~6 min por 10 min de áudio',tam:'574 MB',local:true,baixado:true},
+ {id:'wgpu',nome:'Whisper na placa de vídeo',sub:'~2 min por 10 min de áudio',tam:'574 MB',local:true,baixado:false},
+ {id:'para',nome:'Parakeet',sub:'~1 min por 10 min de áudio',tam:'640 MB',local:true,baixado:true,rec:true},
+];
+const engName=id=>ENGINES.find(e=>e.id===id).nome;
+const SCRIPT=[
+ ['Eu','Bom dia. Como combinamos, a conversa está sendo gravada para a ata.'],
+ ['Cliente','Perfeito. Queria começar pelo crédito de IBS e CBS nas obras em andamento.'],
+ ['Eu','Certo. Hoje vocês apuram PIS e Cofins no regime cumulativo nas obras antigas, correto?'],
+ ['Cliente','Isso. E a dúvida é: a partir de 2027, a gente consegue tomar crédito de CBS sobre o cimento comprado em 2026?'],
+ ['Eu','Vou conferir o ponto exato da regra de transição e já te digo.'],
+ ['Cliente','Outra coisa: o teste de 2026, com 0,9% de CBS e 0,1% de IBS, gera recolhimento efetivo?'],
+ ['Eu','Em 2026 o valor é destacado na nota, mas pode ser compensado.'],
+ ['Cliente','Ótimo, isso alivia o caixa este ano.'],
+];
+const QS=[
+ {at:3,texto:'A partir de 2027, dá para tomar crédito de CBS sobre insumo comprado em 2026?',resp:'Em regra, não. O crédito de CBS nasce com a operação tributada pela CBS; compras de 2026 seguem o regime de PIS/Cofins.',ref:'LC 214/2025 · arts. 47 e 378 · exemplo'},
+ {at:5,texto:'O teste de 2026 com 0,9% de CBS e 0,1% de IBS gera recolhimento efetivo?',resp:'Não, se o contribuinte cumprir as obrigações acessórias: o valor destacado é compensável.',ref:'LC 214/2025 · art. 346 · exemplo'},
+];
+const TRECHO='Trecho de exemplo da base legal; no app vem da norma conferida.';
+const MAILS=[
+ {de:'Rede Beta Farmácias',ac:'m-outlook',as:'Dúvida sobre split payment',pv:'Bom dia, sobre a retenção no recebimento…',h:'08:12',novo:true},
+ {de:'Construtora Alfa',ac:'m-gmail',as:'Pauta da reunião de hoje',pv:'Seguem as duas perguntas que queremos tratar…',h:'07:40',novo:true},
+ {de:'Delta Alimentos',ac:'m-imap',as:'Lista de NCMs da cesta básica',pv:'Anexo a planilha com os itens que vendemos…',h:'ontem',novo:false},
+ {de:'Épsilon Engenharia',ac:'m-outlook',as:'Re: ata de 09/12',pv:'Recebida, obrigado. Uma correção no item 3…',h:'09/12',novo:false},
+];
+const S={
+ view:'reunioes',filter:'todas',fora:true,flyout:false,guide:false,menu:null,
+ meetings:[
+  {id:1,quando:'hoje',data:'14/12',hora:'09:30',dur:'48 min',plat:'p-teams',platN:'Teams',cliente:'Rede Beta Farmácias',titulo:'Split payment e capital de giro',estado:'revisar',pend:2,sig:false},
+  {id:2,quando:'hoje',data:'14/12',hora:'14:00',dur:'',plat:'p-presencial',platN:'Presencial',cliente:'Construtora Alfa',titulo:'Créditos de IBS/CBS em obras',estado:'preparar',pend:0,sig:false,
+   part:'Marina Souto e Tiago Ramos',escopo:'Créditos de IBS e CBS nas obras em andamento, o teste de 2026 e o regime de transição.',
+   emailq:['Cimento comprado em 2026 gera crédito de CBS em 2027?','O destaque de 2026 vira desembolso?']},
+  {id:3,quando:'prox',data:'15/12',hora:'10:00',dur:'',plat:'p-meet',platN:'Meet',cliente:'Grupo Gama Logística',titulo:'Imposto Seletivo e frota',estado:'preparar',pend:0,sig:true},
+  {id:4,quando:'prox',data:'17/12',hora:'16:30',dur:'',plat:'p-zoom',platN:'Zoom',cliente:'Delta Alimentos',titulo:'Cesta básica nacional',estado:'preparar',pend:0,sig:false},
+  {id:5,quando:'ant',data:'09/12',hora:'09:30',dur:'55 min',plat:'p-teams',platN:'Teams',cliente:'Épsilon Engenharia',titulo:'Regime de transição 2029–2032',estado:'concluida',pend:0,sig:false,ataOk:true},
+  {id:6,quando:'ant',data:'05/12',hora:'15:00',dur:'31 min',plat:'p-presencial',platN:'Presencial',cliente:'Rede Beta Farmácias',titulo:'Primeira conversa',estado:'concluida',pend:1,sig:false},
+ ],
+ cur:null,step:'preparar',modo:'sala',aviso:false,rec:null,jobs:[],search:'',armed:0
+};
+let tick=null,jobTimer=null,jid=1;
+const meeting=()=>S.meetings.find(m=>m.id===S.cur);
+const activeJob=()=>S.jobs.find(j=>j.estado==='rodando');
+const jobOf=m=>S.jobs.find(x=>x.mid===m.id&&x.estado==='rodando');
+const platOf=m=>m.id===2?(S.modo==='sala'?['p-presencial','Presencial']:['p-teams','Chamada neste PC']):[m.plat,m.platN];
+function toast(t){$('#toast').innerHTML=`<div class="toast" role="status">${esc(t)}</div>`;clearTimeout(toast.t);toast.t=setTimeout(()=>$('#toast').innerHTML='',2600)}
+const soon=()=>toast('Fora do escopo deste protótipo.');
+
+/* menu */
+const MENUS={arquivo:[['Nova gravação','Ctrl+N','novaGravacao()'],['Preferências…','Ctrl+,','openPrefs()']],
+ reunioes:[['Todas as reuniões','',"S.filter='todas';go('reunioes')"],['Perguntas pendentes','',"S.filter='pend';go('reunioes')"],['Fila de trabalhos','','openQueue()']]};
+function renderMenubar(){
+ const m=(k,t)=>`<div class="mw"><button class="m" aria-haspopup="menu" aria-expanded="${S.menu===k}" onclick="event.stopPropagation();S.menu=S.menu==='${k}'?null:'${k}';renderMenubar()">${t}</button>${S.menu===k?`<div class="pop" role="menu">${MENUS[k].map(([a,b,c])=>`<button role="menuitem" onclick="S.menu=null;${c.replace(/"/g,'&quot;')}">${a}<span class="num">${b}</span></button>`).join('')}</div>`:''}</div>`;
+ $('#menubar').innerHTML=`<span class="brand">${ic('i-stamp')}Pauta</span>${m('arquivo','Arquivo')}${m('reunioes','Reuniões')}<button class="m" onclick="go('email')">E-mail</button><button class="m" onclick="soon()">Ajuda</button><span class="right num">seg 14 dez · 14:02</span>`;
+}
+document.addEventListener('click',()=>{if(S.menu){S.menu=null;renderMenubar()}});
+
+/* lateral */
+function renderSide(){
+ const r=S.rec,pend=S.meetings.reduce((a,m)=>a+m.pend,0),cur=(v,f)=>S.view===v&&(!f||S.filter===f);
+ $('#side').innerHTML=`${r?`<ul><li><button class="live-row" onclick="openMeeting(2,'gravar')"><span class="live ${r.paused?'paused':''}"></span><span class="label">${r.paused?'Pausada':'Gravando'}</span><span class="count">${fmt(r.sec)}</span></button></li></ul>`:''}
+ <h2>Reuniões</h2><ul>
+  <li><button ${cur('reunioes','todas')||S.view==='reuniao'?'aria-current="true"':''} onclick="S.filter='todas';go('reunioes')">${ic('i-mic')}<span class="label">Todas</span></button></li>
+  <li><button ${cur('reunioes','pend')?'aria-current="true"':''} onclick="S.filter='pend';go('reunioes')">${ic('i-pend')}<span class="label">Perguntas pendentes</span><span class="count">${pend||''}</span></button></li></ul>
+ <h2>E-mail</h2><ul><li><button ${cur('email')?'aria-current="true"':''} onclick="go('email')">${ic('i-inbox')}<span class="label">Entrada</span><span class="count">${MAILS.filter(m=>m.novo).length}</span></button></li></ul>`;
+}
+function go(v){S.view=v;S.search='';render()}
+
+/* barra de ferramentas: uma ação principal por tela */
+function renderToolbar(){
+ const srch=ph=>`<label class="search">${ic('i-search')}<input placeholder="${ph}" aria-label="${ph}"></label>`;
+ if(S.view==='reuniao'){
+  const reached={preparar:0,gravando:1,revisar:2,concluida:2}[meeting().estado];
+  $('#toolbar').innerHTML=`<div class="l"><button class="btn icon" onclick="go('reunioes')" aria-label="Voltar a Reuniões" title="Reuniões">${ic('i-chev')}</button></div>
+  <div class="seg" role="group" aria-label="Etapa">${[['preparar','Preparar'],['gravar','Gravar'],['revisar','Revisar']].map(([k,t],i)=>`<button aria-pressed="${S.step===k}" ${i<=reached?'':'disabled'} onclick="S.step='${k}';render()">${k==='gravar'&&S.rec?`<span class="live ${S.rec.paused?'paused':''}"></span>`:''}${t}</button>`).join('')}</div><div class="r"></div>`;
+  return;
+ }
+ if(S.view==='email'){$('#toolbar').innerHTML=`<div class="l"><button class="btn" onclick="soon()">${ic('i-reply')}Responder</button></div><div></div><div class="r">${srch('Buscar nos e-mails')}</div>`;return}
+ $('#toolbar').innerHTML=`<div class="l"><button class="btn primary" onclick="novaGravacao()">${ic('i-mic')}Nova gravação</button></div><div></div><div class="r">${srch('Buscar nas reuniões')}</div>`;
+}
+
+/* lista: um estado só por linha, o mais importante */
+function stateOf(m){
+ const j=jobOf(m);
+ if(S.rec&&m.id===2)return `<span class="st rec"><span class="live ${S.rec.paused?'paused':''}"></span>${S.rec.paused?'Pausada':'Gravando'} <span class="num">${fmt(S.rec.sec)}</span></span>`;
+ if(j)return `<span class="st">Transcrevendo <span class="num">${Math.floor(j.pct)}%</span></span>`;
+ if(m.pend)return `<span class="st warn">${m.pend} ${pl(m.pend,'pergunta')}</span>`;
+ if(m.sig)return `<span class="st">${ic('i-lock')}Sigilosa</span>`;
+ if(m.ataOk)return `<span class="st ok">${ic('i-check')}Ata aprovada</span>`;
+ return '<span class="st"></span>';
+}
+function vReunioes(){
+ const list=S.meetings.filter(m=>S.filter!=='pend'||m.pend);
+ const grp=(k,t)=>{const l=list.filter(m=>m.quando===k);return l.length?`<div class="group">${t}</div>${l.map(m=>`<button class="row" onclick="openMeeting(${m.id})"><span class="mk">${mk(platOf(m)[0])}</span><span class="cli">${esc(m.cliente)}</span><span class="subj">${esc(m.titulo)}</span>${stateOf(m)}<span class="when">${k==='hoje'?m.hora:m.data+' '+m.hora}</span></button>`).join('')}`:''};
+ const b=grp('hoje','Hoje')+grp('prox','Próximas')+grp('ant','Anteriores');
+ return `<div class="rows scroll">${b||'<p class="muted" style="padding:24px 16px">Nenhuma pergunta pendente.</p>'}</div>`;
+}
+function novaGravacao(){reset(false);openMeeting(2,'preparar')}
+function openMeeting(id,step){S.cur=id;S.view='reuniao';S.search='';S.flyout=false;const m=meeting();S.step=step||({preparar:'preparar',gravando:'gravar',revisar:'revisar',concluida:'revisar'}[m.estado]);render()}
+
+/* reunião */
+function vReuniao(){
+ const m=meeting(),p=platOf(m),rev=S.step==='revisar'&&['revisar','concluida'].includes(m.estado);
+ const press=m.justStamped;m.justStamped=false;
+ const head=`<div class="head"><div class="tx"><h2>${esc(m.titulo)}</h2><p class="meta">${mk(p[0])}<span>${esc(m.cliente)}</span><span class="dotsep">·</span><span>${esc(p[1])}</span><span class="dotsep">·</span><span class="num">${m.data} ${m.hora}</span>${m.sig?`<span class="dotsep">·</span><span class="muted" style="display:inline-flex;gap:4px;align-items:center">${ic('i-lock')}Sigilosa</span>`:''}</p></div>
+  ${rev?`<div class="stamp ${press?'press':''}" aria-label="Gravada às ${m.hora}">Gravada<b class="num">${m.hora}</b>${m.data}/2026 · ${m.dur||'—'}</div>`:''}</div>`;
+ return `<div class="meet scroll" id="mbody">${head}${({preparar:vPreparar,gravar:vGravar,revisar:vRevisar}[S.step])(m)}</div>`;
+}
+function vPreparar(m){
+ const eq=m.emailq||[];
+ return `<div class="narrow">
+ <div class="sec"><h3>Escopo</h3><p>${esc(m.escopo||'Sem escopo definido.')}</p>${m.part?`<p class="muted" style="margin-top:6px">Com ${esc(m.part)}.</p>`:''}</div>
+ ${eq.length?`<div class="sec"><h3>Perguntas que chegaram por e-mail <span class="count">${eq.length}</span></h3><ul class="lines">${eq.map(q=>`<li><span>${esc(q)}</span><span class="num">07:40</span></li>`).join('')}</ul></div>`:''}
+ <div class="start">
+  <div class="opt"><span>Onde</span><div class="seg" role="group" aria-label="Onde é a reunião"><button aria-pressed="${S.modo==='sala'}" onclick="S.modo='sala';render()">Na sala</button><button aria-pressed="${S.modo==='pc'}" onclick="S.modo='pc';render()">Chamada neste PC</button></div></div>
+  <label class="check"><input type="checkbox" ${m.sig?'checked':''} onchange="meeting().sig=this.checked;render()"><span>Sigilosa: só local<small>Sem transcrição ao vivo. O motor local transcreve ao encerrar.</small></span></label>
+  <label class="check"><input type="checkbox" ${S.aviso?'checked':''} onchange="S.aviso=this.checked;render()"><span>Avisei os participantes que a reunião será gravada<small>Exigido pela LGPD. O áudio fica cifrado neste PC por 90 dias${m.sig?'.':'; a transcrição ao vivo usa a OpenAI.'}</small></span></label>
+  <div><button class="btn primary" ${S.aviso?'':'disabled'} onclick="startRec()">${ic('i-mic')}Gravar</button></div>
+ </div></div>`;
+}
+function startRec(){const m=meeting();m.estado='gravando';S.rec={sec:0,paused:false,falas:[],qs:[],i:0,sig:m.sig};S.armed=0;S.step='gravar';render();clearInterval(tick);tick=setInterval(recTick,1000)}
+function recTick(){
+ const r=S.rec;if(!r||r.paused)return;r.sec++;
+ if(r.sec%3===0&&r.i<SCRIPT.length){if(!r.sig)r.falas.push({t:r.sec,who:SCRIPT[r.i][0],txt:SCRIPT[r.i][1]});const q=QS.find(q=>q.at===r.i);if(q&&!r.sig)r.qs.unshift({...q,t:r.sec});r.i++}
+ const tx=$('#tx'),end=tx?tx.scrollTop+tx.clientHeight>=tx.scrollHeight-8:true,mb=$('#mbody')?.scrollTop;
+ render();const t2=$('#tx');if(t2&&end)t2.scrollTop=t2.scrollHeight;const m2=$('#mbody');if(m2&&mb)m2.scrollTop=mb;
+}
+const armed=()=>S.armed&&Date.now()<S.armed;
+const endBtn=(c='')=>`<button class="btn danger ${armed()?'armed':''} ${c}" onclick="pressEnd()">${ic('i-stop')}${armed()?'Confirmar':'Encerrar'}</button>`;
+const pauseBtn=(c='')=>`<button class="btn ${c}" onclick="togglePause()">${ic(S.rec.paused?'i-play':'i-pause')}${S.rec.paused?'Retomar':'Pausar'}</button>`;
+function pressEnd(){if(armed()){endRec();return}S.armed=Date.now()+3000;render();setTimeout(()=>{if(S.armed&&Date.now()>=S.armed){S.armed=0;render()}},3050)}
+const turn=(f,hl=x=>esc(x))=>`<div class="turn ${f.who==='Cliente'?'other':''}"><span class="tm">${fmt(f.t)}</span><span class="who">${f.who}</span><span>${hl(f.txt)}</span></div>`;
+const qa=(q,act)=>`<div class="qa"><p class="qq"><span class="tm">${fmt(q.t||q.at*3+3)}</span>${esc(q.texto)}</p><p class="ans">${esc(q.resp)}</p><div class="cite"><span class="ref">${esc(q.ref)}</span><q>${TRECHO}</q></div><div class="foot"><span class="seal">Não revisado</span>${act}</div></div>`;
+function vGravar(m){
+ const r=S.rec;
+ if(!r)return `<p class="muted">Gravação encerrada.</p>`;
+ return `<div class="recbar"><span class="live ${r.paused?'paused':''}" aria-hidden="true"></span><span class="clock" role="timer">${fmt(r.sec)}</span>
+  <span class="st">${r.sig?'Só gravando · sigilosa':r.paused?'Pausada':'Transcrevendo ao vivo'}</span>${pauseBtn()}${endBtn()}</div>
+ <div class="cols"><div class="sec"><h3>Transcrição</h3><div class="tx scroll" id="tx">${r.sig?'<p class="empty">Só o áudio é gravado. O motor local transcreve ao encerrar.</p>':r.falas.length?r.falas.map(f=>turn(f)).join(''):'<p class="empty">Aguardando a primeira fala…</p>'}</div></div>
+  <div class="sec"><h3>Perguntas do cliente <span class="count">${r.qs.length||''}</span></h3>${r.qs.length?r.qs.map((q,i)=>qa(q,`<button class="link" onclick="copyQ(${i})">${q.copiado?'Copiado':'Copiar com citação'}</button>`)).join(''):`<p class="empty">${r.sig?'Sem detecção em reunião sigilosa.':'Aparecem aqui quando o cliente perguntar.'}</p>`}</div></div>`;
+}
+function copyQ(i){const q=S.rec.qs[i];q.copiado=true;navigator.clipboard?.writeText(`${q.resp} (Fonte: ${q.ref})`).catch(()=>{});render()}
+function togglePause(){S.rec.paused=!S.rec.paused;render()}
+function endRec(){
+ clearInterval(tick);S.armed=0;const m=S.meetings.find(x=>x.id===2),r=S.rec;
+ m.estado='revisar';m.dur=Math.max(1,Math.round(r.sec/60))+' min';
+ m.falasList=r.falas.length?r.falas:SCRIPT.map((s,i)=>({t:i*3+3,who:s[0],txt:s[1]}));
+ m.qs=r.qs.length?r.qs.slice().reverse():QS.map(q=>({...q}));m.pend=m.qs.length;m.justStamped=true;
+ S.rec=null;S.cur=2;S.view='reuniao';S.step='revisar';
+ if(r.sig){m.falasList=[];startJob(m,'para');return}render();
+}
+function demo(m){if(!m.falasList)m.falasList=SCRIPT.map((s,i)=>({t:i*3+3,who:s[0],txt:s[1]}));if(!m.qs)m.qs=QS.slice(0,m.pend).map(q=>({...q}))}
+function vRevisar(m){
+ demo(m);const j=jobOf(m),q=S.search.trim().toLowerCase();
+ const falas=m.falasList.filter(f=>!q||f.txt.toLowerCase().includes(q));
+ const hl=t=>q?esc(t).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi'),x=>`<mark>${x}</mark>`):esc(t);
+ const pend=m.qs.filter(x=>!x.respondida);
+ return `<div class="cols"><div class="sec">
+  <h3>Transcrição <span class="count">${m.falasList.length} ${pl(m.falasList.length,'fala')} · ${esc(m.motor||'OpenAI')}</span><span class="grow"></span><button class="link" ${j?'disabled':''} onclick="askRetranscribe()">Transcrever de novo</button></h3>
+  ${j?`<div class="progress" aria-live="polite"><div class="ln"><span>${esc(engName(j.eng))}: <span class="num">${j.feitas} de ${j.total}</span> falas · faltam ~<span class="num">${Math.max(1,Math.ceil((100-j.pct)/100*j.durTotal))} s</span></span><span class="grow"></span><button class="link" onclick="cancelJob(${j.id})">Cancelar</button></div><div class="meter"><i style="width:${j.pct}%"></i></div></div>`:''}
+  ${m.falasList.length>6?`<label class="search" style="width:100%;margin-bottom:10px;background:#fff">${ic('i-search')}<input type="search" placeholder="Buscar na transcrição" value="${esc(S.search)}" oninput="S.search=this.value;render();const i=document.querySelector('#mbody input[type=search]');i.focus();i.setSelectionRange(i.value.length,i.value.length)" aria-label="Buscar na transcrição"></label>`:''}
+  <div class="tx scroll">${falas.length?falas.map(f=>turn(f,hl)).join(''):`<p class="empty">${j?'As falas aparecem quando terminar.':m.falasList.length?'Nada encontrado.':'Sem transcrição.'}</p>`}</div>
+ </div><div>
+  <div class="sec"><h3>Perguntas pendentes <span class="count">${pend.length||''}</span></h3>${pend.length?pend.map(x=>qa(x,`<button class="link" onclick="replyQ(${m.qs.indexOf(x)})">Responder por e-mail</button>`)).join(''):'<p class="empty">Nenhuma.</p>'}</div>
+  <div class="sec ata"><h3>Ata</h3><p><b>Assuntos.</b> Créditos de IBS/CBS nas obras; o teste de 2026.</p><p><b>Encaminhamentos.</b> Confirmar a transição do crédito de insumos de 2026; enviar nota sobre a compensação do destaque.</p>
+  <div style="margin-top:12px">${m.ataOk?`<span class="ok-line">${ic('i-check')}Ata aprovada</span>`:`<button class="btn primary" onclick="approveAta()">Aprovar ata</button>`}</div></div>
+ </div></div>`;
+}
+function approveAta(){const m=meeting();m.ataOk=true;if(!m.qs.some(q=>!q.respondida))m.estado='concluida';toast('Ata aprovada.');render()}
+function replyQ(i){
+ const m=meeting(),q=m.qs[i];
+ modal('Responder por e-mail',`<div class="field"><label for="fp">Para</label><input id="fp" value="contato@cliente.exemplo"></div>
+ <div class="field"><label for="fa">Assunto</label><input id="fa" value="${esc(q.texto)}"></div>
+ <div class="field top"><label for="ft">Mensagem</label><textarea id="ft">Prezados,\n\n${esc(q.resp)}\n\nFonte: ${esc(q.ref)}</textarea></div>`,
+ `<button class="btn" onclick="closeModal()">Cancelar</button><button class="btn primary" onclick="saveReply(${i})">Salvar rascunho</button>`);
+}
+function saveReply(i){const m=meeting();m.qs[i].respondida=true;m.pend=m.qs.filter(x=>!x.respondida).length;if(m.ataOk&&!m.pend)m.estado='concluida';closeModal();toast('Rascunho salvo em E-mail. Nada foi enviado.');render()}
+
+/* motores e fila */
+function engChoices(name,sel,openai){
+ return `<div class="choices" role="radiogroup" aria-label="Motor">${ENGINES.filter(e=>openai||e.local).map(e=>`<label><input type="radio" name="${name}" value="${e.id}" ${e.id===sel?'checked':''}><span class="t">${e.nome}${e.rec?'<span class="rec">Recomendado</span>':''}<small>${e.sub}${e.local?' · estimativa deste PC':''}</small></span>
+  <span class="s">${!e.local?'':e.baixado?'Baixado':e.baixando!=null?`<span class="num">${e.baixando}%</span>`:name==='pref'?`<button class="link" onclick="event.preventDefault();baixar('${e.id}')">Baixar ${e.tam}</button>`:`Baixa ${e.tam}`}</span></label>`).join('')}</div>`;
+}
+function askRetranscribe(){
+ const m=meeting();
+ modal('Transcrever de novo',`${engChoices('eng','para',!m.sig)}<p class="dnote">As falas atuais só são trocadas quando a nova transcrição terminar.</p>`,
+ `<button class="btn" onclick="closeModal()">Cancelar</button><button class="btn primary" onclick="startJob(meeting(),document.querySelector('input[name=eng]:checked').value);closeModal()">Transcrever</button>`);
+}
+function startJob(m,eng){S.jobs.push({id:jid++,mid:m.id,cli:m.cliente,eng,pct:0,feitas:0,total:35,durTotal:20,estado:'rodando'});clearInterval(jobTimer);jobTimer=setInterval(jobTick,500);render()}
+function jobTick(){
+ const j=activeJob();if(!j){clearInterval(jobTimer);return}
+ j.pct=Math.min(100,j.pct+2.5);j.feitas=Math.round(j.pct/100*j.total);
+ if(j.pct>=100){j.estado='concluido';const m=S.meetings.find(x=>x.id===j.mid);m.falasList=Array.from({length:j.total},(_,i)=>({t:i*80+5,who:i%2?'Eu':'Cliente',txt:SCRIPT[i%SCRIPT.length][1]}));m.motor=engName(j.eng);toast('Transcrição concluída: '+j.cli+'.')}
+ const mb=$('#mbody')?.scrollTop;render();const m2=$('#mbody');if(m2&&mb)m2.scrollTop=mb;
+}
+function cancelJob(id){S.jobs.find(x=>x.id===id).estado='cancelado';toast('Cancelada. As falas atuais ficam.');render()}
+function openQueue(){openQueue.on=true;renderQueue()}
+function renderQueue(){
+ const rows=S.jobs.slice().reverse().map(j=>`<li><span>${esc(j.cli)}<small>${esc(engName(j.eng))}</small></span><span>${j.estado==='rodando'?`<div class="meter"><i style="width:${j.pct}%"></i></div>`:`<span class="muted">${j.estado==='concluido'?'Concluída':'Cancelada'}</span>`}</span>
+  <span>${j.estado==='rodando'?`<button class="link" onclick="cancelJob(${j.id})">Cancelar</button>`:`<button class="link" onclick="closeModal();openMeeting(${j.mid},'revisar')">Abrir</button>`}</span></li>`).join('');
+ modal('Fila de trabalhos',rows?`<ul class="jobs">${rows}</ul>`:'<p class="lead">Nada na fila.</p>',`<button class="btn" onclick="closeModal()">Fechar</button>`,true);
+}
+function modal(title,body,foot,keep){
+ if(!keep){openQueue.on=false;openPrefs.on=false}
+ const had=!!$('#modal .dialog');
+ $('#modal').innerHTML=`<div class="backdrop" onclick="if(event.target===this)closeModal()"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dT"><div class="titlebar"><span class="box" aria-hidden="true"></span><h1 id="dT">${esc(title)}</h1></div><div class="dbody">${body}</div><div class="dfoot">${foot}</div></div></div>`;
+ if(!had)($('#modal .field input')||$('#modal .dfoot .primary')||$('#modal .dfoot button'))?.focus();
+}
+function closeModal(){$('#modal').innerHTML='';openQueue.on=false;openPrefs.on=false}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();if(S.menu){S.menu=null;renderMenubar()}}});
+
+/* preferências: só o que importa para transcrever */
+function openPrefs(){openPrefs.on=true;renderPrefs()}
+function renderPrefs(){
+ modal('Preferências',`<p class="dsub">Ao vivo</p><p class="muted">OpenAI, conectada. Desligada em reuniões sigilosas.</p>
+ <p class="dsub">Motor local</p>${engChoices('pref','para',false)}<p class="dnote">Usado em “Transcrever de novo” e em reuniões sigilosas. <button class="link" onclick="toast('Medição refeita (simulada). O Parakeet continua o mais rápido.')">Medir de novo</button></p>`,
+ `<button class="btn" onclick="closeModal()">Fechar</button>`,true);
+}
+function baixar(id){const e=ENGINES.find(x=>x.id===id);e.baixando=0;const t=setInterval(()=>{e.baixando+=10;if(e.baixando>=100){clearInterval(t);delete e.baixando;e.baixado=true}if(openPrefs.on)renderPrefs()},400);renderPrefs()}
+
+/* e-mail */
+function vEmail(){
+ return `<div class="rows scroll"><div class="group">Hoje</div>${MAILS.map((m,i)=>(i===2?'<div class="group">Anteriores</div>':'')+`<button class="row mail ${m.novo?'unread':''}" onclick="toast('Abrir a mensagem: fora do escopo deste protótipo.')"><span class="ud">${m.novo?'<i></i>':''}</span><span class="mk">${mk(m.ac)}</span><span class="cli">${esc(m.de)}</span><span class="subj"><b>${esc(m.as)}</b> — ${esc(m.pv)}</span><span class="when">${m.h}</span></button>`).join('')}</div>`;
+}
+
+/* status: só aparece o que está acontecendo */
+function renderStatus(){
+ const j=activeJob();
+ $('#status').innerHTML=`<span>${S.view==='email'?`${MAILS.filter(m=>m.novo).length} e-mails novos`:`${S.meetings.length} reuniões`}</span><span class="grow"></span>
+ ${j?`<button class="qbtn" onclick="openQueue()">Transcrevendo ${esc(j.cli)} <span class="num">${Math.floor(j.pct)}%</span><span class="meter"><i style="width:${j.pct}%"></i></span></button>`:''}<span class="st-note">Protótipo · dados de exemplo</span>`;
+}
+
+/* fora do app */
+function renderOut(){
+ const r=S.rec,j=activeJob(),nq=r?r.qs.length:0,cli='Construtora Alfa';
+ const mini=S.fora&&r?`<div class="float mini" role="region" aria-label="Barra mínima"><span class="lbl">Barra mínima</span><span class="live ${r.paused?'paused':''}"></span><span class="clock num">${fmt(r.sec)}</span>${nq?`<button class="link" onclick="openMeeting(2,'gravar')">${nq} ${pl(nq,'pergunta')}</button>`:''}${pauseBtn('sm')}${endBtn('sm')}</div>`:'';
+ const fly=S.fora&&S.flyout?`<div class="float fly" role="region" aria-label="Painel da bandeja"><span class="lbl">Painel da bandeja</span>
+  ${r?`<div class="top"><span class="live ${r.paused?'paused':''}"></span><b>${esc(cli)}</b><span class="clock num">${fmt(r.sec)}</span></div><p class="sub">${r.paused?'Pausada':r.sig?'Só gravando':'Transcrevendo ao vivo'}${nq?` · ${nq} ${pl(nq,'pergunta')}`:''}</p><div class="acts">${pauseBtn()}${endBtn()}</div>`
+  :`<div class="acts"><button class="btn primary" onclick="novaGravacao()">${ic('i-mic')}Nova gravação</button></div>`}
+  <div class="foot"><span>${j?`Transcrevendo <span class="num">${Math.floor(j.pct)}%</span>`:'Nada na fila'}</span><button class="link" onclick="S.flyout=false;if(S.rec)openMeeting(2,'gravar');else render()">Abrir o Pauta</button></div></div>`:'';
+ const steps=['Gravar uma reunião','Transcrever de novo','E-mail','Preferências','Fora do app em sincronia'];
+ const guide=S.guide?`<div class="float guide" role="menu" aria-label="Roteiro do protótipo"><ol>${steps.map((t,i)=>`<li><button role="menuitem" onclick="flow('${'abcde'[i]}')">${t}</button></li>`).join('')}</ol></div>`:'';
+ $('#floats').innerHTML=mini+fly+guide;
+ $('#taskbar').innerHTML=`<button class="btn sm" aria-expanded="${S.guide}" onclick="S.guide=!S.guide;renderOut()">Roteiro do protótipo</button><span>Barra de tarefas do Windows, simulada</span><span class="grow"></span>
+  <label class="check" style="align-items:center;color:var(--ink-3)"><input type="checkbox" ${S.fora?'checked':''} onchange="S.fora=this.checked;renderOut()" style="margin:0">Bandeja e barra mínima</label>
+  <button class="trayicon" aria-expanded="${S.flyout&&S.fora}" onclick="S.flyout=!S.flyout;S.fora=true;renderOut()" aria-label="Pauta na bandeja">${ic('i-stamp')}${r?`<span class="live ${r.paused?'paused':''}"></span>`:j?`<span class="num">${Math.floor(j.pct)}%</span>`:''}</button><span class="clockw num">14:02<br>14/12/2026</span>`;
+}
+
+/* roteiro */
+function reset(all=true){
+ clearInterval(tick);clearInterval(jobTimer);S.rec=null;S.search='';S.aviso=false;S.armed=0;closeModal();if(all)S.jobs=[];
+ const a=S.meetings.find(m=>m.id===2);Object.assign(a,{estado:'preparar',pend:0,sig:false,dur:''});['falasList','qs','motor','ataOk','justStamped'].forEach(k=>delete a[k]);
+ if(all){const b=S.meetings.find(m=>m.id===1);Object.assign(b,{estado:'revisar',pend:2});['falasList','qs','motor','ataOk'].forEach(k=>delete b[k])}
+}
+function flow(k){
+ reset();S.flyout=false;S.guide=false;S.filter='todas';
+ if(k==='a')S.view='reunioes';
+ if(k==='b'){openMeeting(1,'revisar');askRetranscribe();return}
+ if(k==='c')S.view='email';
+ if(k==='d'){S.view='reunioes';render();openPrefs();return}
+ if(k==='e'){S.cur=2;S.view='reuniao';S.aviso=true;S.fora=true;S.flyout=true;startRec();for(let i=0;i<10;i++)recTick();return}
+ render();
+}
+function render(){
+ const m=S.view==='reuniao'?meeting():null;
+ $('#wtitle').textContent=S.view==='email'?'Entrada':m?m.cliente:S.filter==='pend'?'Perguntas pendentes':'Reuniões';
+ renderMenubar();renderSide();renderToolbar();
+ $('#main').innerHTML=({reunioes:vReunioes,reuniao:vReuniao,email:vEmail}[S.view])();
+ renderStatus();renderOut();if(openQueue.on)renderQueue();
+}
+render();
+</script>
+</body>
+</html>
