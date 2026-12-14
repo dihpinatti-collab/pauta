@@ -24,6 +24,10 @@ export interface MeetingSummary {
   turns_count: number;
   /** Por que a reunião foi interrompida (transcrição caiu, app fechado). `null` = fim normal. */
   end_reason: string | null;
+  /** Sigilosa: só local. Sem transcrição ao vivo; o motor local transcreve ao encerrar. */
+  confidential: boolean;
+  /** Ata aprovada. Opcional: o backend ainda não manda; sem ele a lista não mostra o estado. */
+  minutes_approved: boolean;
 }
 
 export interface QuestionSource {
@@ -148,18 +152,34 @@ export interface OpenAiStatus {
   key_warning?: string | null;
 }
 
-export type EngineKind = "local" | "openai";
 export type WhisperModel = "base" | "small" | "medium" | "large_v3_turbo";
+/** Motor de transcrição. A OpenAI é o motor ao vivo; os outros rodam neste computador. */
+export type EngineId = "openai" | "whisper_cpu" | "whisper_gpu" | "parakeet";
+export type LocalEngineId = Exclude<EngineId, "openai">;
 
 export interface TranscriptionSettings {
-  engine: EngineKind;
+  /** Motor local usado em "Transcrever de novo" e nas reuniões sigilosas. */
+  local_engine: LocalEngineId;
   local_model: WhisperModel;
   /** Só o canal Outros vai ao vivo; o canal Eu é transcrito no fim a partir da gravação. */
   live_only_others: boolean;
 }
 
+export interface EngineInfo {
+  id: EngineId;
+  name: string;
+  available: boolean;
+  unavailable_reason?: string | null;
+  downloaded: boolean;
+  approx_mb: number;
+  recommended: boolean;
+  /** Ex.: "~1 min por 10 min de áudio". */
+  speed_hint?: string | null;
+}
+
 export interface TranscriptionInfo {
   settings: TranscriptionSettings;
+  engines: EngineInfo[];
   local_available: boolean;
   model: { model: WhisperModel; downloaded: boolean; approx_mb: number; path: string };
   cost_per_hour_local: number;
@@ -176,12 +196,48 @@ export interface LiveStatus {
   paused: boolean;
 }
 
+/** Retrato do estado ao vivo, emitido pelo backend em `pauta://live-state`. */
+export interface LiveSnapshot {
+  meeting_id: string | null;
+  paused: boolean;
+  /** Encerramento pedido: o Pauta está salvando e transcrevendo o fim. */
+  stopping: boolean;
+  client: string;
+  /** Início da gravação em ms desde 1970. */
+  started_at: number;
+  /** Tempo pausado até o retrato, contando a pausa em curso. */
+  paused_ms: number;
+  /** Reunião sigilosa: só grava, sem transcrição ao vivo. Opcional no tipo para os retratos
+   *  montados nas janelas pequenas (shellLive); o backend sempre manda. */
+  confidential?: boolean;
+}
+
+/** Tempo gravado (sem as pausas) de um retrato recebido em `receivedAt` (ms). */
+export function liveElapsed(s: LiveSnapshot, receivedAt: number, now = Date.now()): number {
+  const end = s.paused || s.stopping ? receivedAt : now;
+  return Math.max(0, end - s.started_at - s.paused_ms);
+}
+
+export function formatClock(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}` : `${p(Math.floor(s / 60))}:${p(s % 60)}`;
+}
+
+/** Texto de "Copiar com citação", igual ao da gaveta do Agente. */
+export function citationText(q: MeetingQuestion): string {
+  const refs = q.sources.map((s) => `${s.title}, ${s.locator} (${s.source_url})`).join("; ");
+  return `${q.answer ?? ""}\n\nFonte: ${refs}`;
+}
+
 export type LiveUpdate =
   | { kind: "partial"; origin: TurnOrigin; text: string }
   | { kind: "turn"; turn: MeetingTurn }
   | { kind: "question"; question: MeetingQuestion }
   | { kind: "cost"; month_spent_usd: number; month_limit_usd: number; warn: boolean }
   | { kind: "error"; message: string }
+  /** Nenhuma voz captada desde o início: microfone ou saída de áudio errados. */
+  | { kind: "no_voice"; message: string }
   | { kind: "reconnected"; origin: TurnOrigin }
   | { kind: "ended" }
   /** Só a outra parte foi ao vivo: o canal Eu foi transcrito da gravação depois do fim. */
@@ -195,18 +251,41 @@ export interface ContextSuggestion {
   participants: { name: string; email: string; evidence: string }[];
 }
 
+/** Trabalho da fila (transcrição da gravação, canal Eu no fim, download do modelo). */
+export type JobKind = "transcribe_recording" | "transcribe_director" | "download_model";
+export type JobState = "queued" | "running" | "done" | "failed" | "canceled";
+export interface Job {
+  id: string;
+  kind: JobKind;
+  meeting_id: string | null;
+  state: JobState;
+  /** Falas transcritas ou bytes baixados, de `total` (0 = ainda não se sabe). */
+  done: number;
+  total: number;
+  error: string | null;
+  created_at: string;
+  /** Parâmetro do trabalho (o modelo, no download; o motor, na transcrição). */
+  arg: string | null;
+  /** Quando começou a rodar, em ms desde 1970. Base da estimativa de tempo restante. */
+  started_at?: number | null;
+}
+
+export const jobIsOpen = (j: Job) => j.state === "queued" || j.state === "running";
+
 export interface MeetingsApi {
   detectCallPlatform(): Promise<Platform | null>;
   suggestContext(meetingId: string): Promise<ContextSuggestion>;
   updateMeetingInfo(meetingId: string, title: string | null, platform: Platform | null): Promise<void>;
   addParticipant(meetingId: string, name: string, email: string | null): Promise<void>;
   setMeetingClient(meetingId: string, clientName: string, clientKey: string | null): Promise<void>;
-  getLgpdNotice(): Promise<string>;
+  /** Texto do aviso LGPD. Sigilosa: o texto local (nada vai à OpenAI). */
+  getLgpdNotice(confidential?: boolean): Promise<string>;
   listMeetings(search: string, onlyPending: boolean): Promise<MeetingSummary[]>;
   listMeetingsForEmail(email: string): Promise<MeetingSummary[]>;
   getMeeting(meetingId: string): Promise<MeetingDetail>;
   createMeeting(input: CreateMeetingInput): Promise<MeetingSummary>;
   deleteMeeting(meetingId: string): Promise<void>;
+  setMeetingConfidential(meetingId: string, confidential: boolean): Promise<MeetingSummary>;
   setQuestionState(questionId: string, value: QuestionState): Promise<void>;
   saveMinutes(meetingId: string, draft: string, approved: boolean): Promise<unknown>;
   getLiveStatus(): Promise<LiveStatus>;
@@ -215,14 +294,29 @@ export interface MeetingsApi {
   stopLive(): Promise<void>;
   /** Gravação local da reunião (blocos cifrados, uma trilha por canal). */
   getRecordingInfo(meetingId: string): Promise<RecordingInfo>;
-  /** "Transcrever depois": transcreve a gravação e substitui as falas. Devolve quantas falas. */
-  transcribeRecording(meetingId: string): Promise<number>;
+  /** "Transcrever de novo": põe a transcrição da gravação na fila, com o motor escolhido. Devolve o id do trabalho. */
+  transcribeRecording(meetingId: string, engine?: EngineId): Promise<string>;
   getTranscriptionInfo(): Promise<TranscriptionInfo>;
   setTranscriptionSettings(settings: TranscriptionSettings): Promise<TranscriptionInfo>;
-  /** Baixa o modelo local (só depois do consentimento). */
-  downloadLocalModel(): Promise<TranscriptionInfo>;
-  onModelDownload(handler: (p: { done: number; total: number }) => void): Promise<UnlistenFn>;
+  /** Põe o download do modelo local na fila (só depois do consentimento). Devolve o id do trabalho. */
+  downloadLocalModel(): Promise<string>;
+  listJobs(): Promise<Job[]>;
+  cancelJob(jobId: string): Promise<Job>;
+  /** Cada trabalho alterado (evento `pauta://jobs`). Para a lista inteira, use `onJobs`. */
+  onJob(handler: (job: Job) => void): Promise<UnlistenFn>;
   onLive(handler: (u: LiveUpdate) => void): Promise<UnlistenFn>;
+  getLiveState(): Promise<LiveSnapshot>;
+  onLiveState(handler: (s: LiveSnapshot) => void): Promise<UnlistenFn>;
+  /** Bandeja e atalhos: abrir a janela principal, nova gravação (só abre o diálogo), sair. */
+  showMainWindow(): Promise<void>;
+  openNewRecording(mode: MeetingMode | null): Promise<void>;
+  hideMinibar(): Promise<void>;
+  quitApp(): Promise<void>;
+  onOpenNewMeeting(handler: (mode: MeetingMode | null) => void): Promise<UnlistenFn>;
+  onConfirmQuit(handler: () => void): Promise<UnlistenFn>;
+  /** "Fila" no menu da bandeja: abrir a Fila de trabalhos. */
+  onOpenDrawer(handler: () => void): Promise<UnlistenFn>;
+  onConfirmStop(handler: () => void): Promise<UnlistenFn>;
   listNorms(): Promise<NormSummary[]>;
   getNorm(normId: string): Promise<NormDetail>;
   saveNorm(input: unknown): Promise<NormDetail>;
@@ -247,12 +341,13 @@ const realApi: MeetingsApi = {
   updateMeetingInfo: (meetingId, title, platform) => invoke("update_meeting_info", { meetingId, title, platform }),
   addParticipant: (meetingId, name, email) => invoke("add_meeting_participant", { meetingId, name, email }),
   setMeetingClient: (meetingId, clientName, clientKey) => invoke("set_meeting_client", { meetingId, clientName, clientKey }),
-  getLgpdNotice: () => invoke("get_lgpd_notice"),
+  getLgpdNotice: (confidential) => invoke("get_lgpd_notice", { confidential: confidential ?? null }),
   listMeetings: (search, onlyPending) => invoke("list_meetings", { search: search || null, onlyPending }),
   listMeetingsForEmail: (email) => invoke("list_meetings_for_email", { email }),
   getMeeting: (meetingId) => invoke("get_meeting", { meetingId }),
   createMeeting: (input) => invoke("create_meeting", { input }),
   deleteMeeting: (meetingId) => invoke("delete_meeting", { meetingId }),
+  setMeetingConfidential: (meetingId, confidential) => invoke("set_meeting_confidential", { meetingId, confidential }),
   setQuestionState: (questionId, value) => invoke("set_question_state", { questionId, value }),
   saveMinutes: (meetingId, draft, approved) => invoke("save_minutes", { meetingId, draft, approved }),
   getLiveStatus: () => invoke("get_live_status"),
@@ -260,12 +355,24 @@ const realApi: MeetingsApi = {
   pauseLive: (paused) => invoke("pause_live_meeting", { paused }),
   stopLive: () => invoke("stop_live_meeting"),
   getRecordingInfo: (meetingId) => invoke("get_recording_info", { meetingId }),
-  transcribeRecording: (meetingId) => invoke("transcribe_recording", { meetingId }),
+  transcribeRecording: (meetingId, engine) => invoke("transcribe_recording", { meetingId, engine: engine ?? null }),
   getTranscriptionInfo: () => invoke("get_transcription_info"),
   setTranscriptionSettings: (settings) => invoke("set_transcription_settings", { settings }),
   downloadLocalModel: () => invoke("download_local_model"),
-  onModelDownload: (handler) => listen<{ done: number; total: number }>("pauta://model-download", (e) => handler(e.payload)),
+  listJobs: () => invoke("list_jobs"),
+  cancelJob: (jobId) => invoke("cancel_job", { jobId }),
+  onJob: (handler) => listen<Job>("pauta://jobs", (e) => handler(e.payload)),
   onLive: (handler) => listen<LiveUpdate>("pauta://meeting-live", (e) => handler(e.payload)),
+  getLiveState: () => invoke("get_live_state"),
+  onLiveState: (handler) => listen<LiveSnapshot>("pauta://live-state", (e) => handler(e.payload)),
+  showMainWindow: () => invoke("show_main_window"),
+  openNewRecording: (mode) => invoke("open_new_recording", { mode }),
+  hideMinibar: () => invoke("hide_minibar"),
+  quitApp: () => invoke("quit_app"),
+  onOpenNewMeeting: (handler) => listen<MeetingMode | null>("pauta://open-new-meeting", (e) => handler(e.payload)),
+  onConfirmQuit: (handler) => listen("pauta://confirm-quit", () => handler()),
+  onOpenDrawer: (handler) => listen("pauta://open-drawer", () => handler()),
+  onConfirmStop: (handler) => listen("pauta://confirm-stop", () => handler()),
   listNorms: () => invoke("list_norms"),
   getNorm: (normId) => invoke("get_norm", { normId }),
   saveNorm: (input) => invoke("save_norm", { input }),
@@ -304,21 +411,25 @@ function createMock(): MeetingsApi {
         platform: "teams", mode: "remota", started_at: at(0, 14, 0), ended_at: at(0, 14, 42),
         scope: "Revisar a cláusula 7.2 do contrato de fornecimento e créditos de uso e consumo.",
         cost_usd: 0.84, client_key: "clienteexemplo.com.br", expires_at: at(-90, 14, 0),
-        pending_questions: 1, total_questions: 2, turns_count: 4, end_reason: null,
+        pending_questions: 1, total_questions: 2, turns_count: 8, end_reason: null, confidential: false, minutes_approved: false,
       },
       participants: [{ id: "p1", name: "Marina Lopes", email: "marina@clienteexemplo.com.br" }],
       consent: { recorded_at: at(0, 14, 0), participants: "Marina Lopes", mode: "remota", notice_text: notice, confirmed: true },
       turns: [
         { id: "t1", seq: 1, origin: "outros", at_iso: at(0, 14, 2), text: "Queremos alinhar a cláusula 7.2 antes de assinar." },
         { id: "t2", seq: 2, origin: "diretor", at_iso: at(0, 14, 4), text: "Vamos separar o impacto da transição e a regra de crédito." },
-        { id: "t3", seq: 3, origin: "outros", at_iso: at(0, 14, 18), text: "Temos crédito de CBS sobre o estoque de abertura?" },
-        { id: "t4", seq: 4, origin: "outros", at_iso: at(0, 14, 26), text: "Precisamos ajustar o preço líquido já na renovação de janeiro?" },
+        { id: "t3", seq: 3, origin: "outros", at_iso: at(0, 14, 9), text: "Perfeito. O fornecedor quer repassar a CBS cheia já em janeiro." },
+        { id: "t4", seq: 4, origin: "diretor", at_iso: at(0, 14, 12), text: "Em 2027 a CBS entra com alíquota plena, então o repasse precisa estar no contrato." },
+        { id: "t5", seq: 5, origin: "outros", at_iso: at(0, 14, 15), text: "E o estoque que compramos em 2026?" },
+        { id: "t6", seq: 6, origin: "outros", at_iso: at(0, 14, 18), text: "Temos crédito de CBS sobre o estoque de abertura?" },
+        { id: "t7", seq: 7, origin: "diretor", at_iso: at(0, 14, 21), text: "Há regra específica para o estoque de abertura; vou conferir o artigo." },
+        { id: "t8", seq: 8, origin: "outros", at_iso: at(0, 14, 26), text: "Precisamos ajustar o preço líquido já na renovação de janeiro?" },
       ],
       questions: [
         { id: "q1", seq: 1, excerpt: "Temos crédito de CBS sobre o estoque de abertura?", at_iso: at(0, 14, 18), state: "respondida",
           answer: "Pode haver crédito sobre o estoque de abertura, observados inventário e escrituração [1].", sources: [cite] },
         { id: "q2", seq: 2, excerpt: "Precisamos ajustar o preço líquido já na renovação de janeiro?", at_iso: at(0, 14, 26), state: "pendente",
-          answer: null, sources: [] },
+          answer: "Sim, se o contrato não prever o repasse: o preço líquido muda com a alíquota da CBS a partir de 2027 [1].", sources: [cite] },
       ],
       minutes: { id: "a1", draft: "Escopo: revisão da cláusula 7.2.\nPendências: enviar minuta revisada (Diretor).", approved: false, updated_at: at(0, 15, 0) },
       related_emails: [
@@ -331,11 +442,36 @@ function createMock(): MeetingsApi {
         platform: "presencial", mode: "presencial", started_at: at(1, 16, 0), ended_at: at(1, 16, 50),
         scope: "Simular a retenção na liquidação financeira.", cost_usd: 0.52, client_key: null, expires_at: at(-89, 16, 0),
         pending_questions: 0, total_questions: 0, turns_count: 0,
-        end_reason: "A conta da OpenAI está sem créditos ou atingiu a cota da API. (insufficient_quota)",
+        end_reason: "A conta da OpenAI está sem créditos ou atingiu a cota da API. (insufficient_quota)", confidential: false, minutes_approved: false,
       },
       participants: [{ id: "p2", name: "Paulo Mendes", email: null }],
       consent: { recorded_at: at(1, 16, 0), participants: "Paulo Mendes", mode: "presencial", notice_text: notice, confirmed: true },
       turns: [], questions: [], minutes: null, related_emails: [],
+    },
+    {
+      summary: {
+        id: "m3", title: "Imposto Seletivo e frota", client_name: "Grupo Gama Logística",
+        platform: "meet", mode: "remota", started_at: at(3, 10, 0), ended_at: at(3, 10, 38),
+        scope: "Incidência do Imposto Seletivo sobre a renovação da frota.", cost_usd: 0, client_key: null, expires_at: at(-87, 10, 0),
+        pending_questions: 0, total_questions: 0, turns_count: 2, end_reason: null, confidential: true, minutes_approved: true,
+      },
+      participants: [], consent: { recorded_at: at(3, 10, 0), participants: "", mode: "remota", notice_text: notice, confirmed: true },
+      turns: [
+        { id: "t31", seq: 1, origin: "outros", at_iso: at(3, 10, 3), text: "A troca dos caminhões entra no Imposto Seletivo?" },
+        { id: "t32", seq: 2, origin: "diretor", at_iso: at(3, 10, 5), text: "Veículos de carga têm tratamento próprio; vou mandar a referência." },
+      ],
+      questions: [], minutes: { id: "a3", draft: "Escopo: Imposto Seletivo na frota.\nEncaminhamento: enviar a referência por e-mail.", approved: true, updated_at: at(3, 11, 0) },
+      related_emails: [],
+    },
+    {
+      summary: {
+        id: "m4", title: "Regime de transição 2029–2032", client_name: "Épsilon Engenharia",
+        platform: "zoom", mode: "remota", started_at: at(5, 9, 30), ended_at: at(5, 10, 25),
+        scope: "", cost_usd: 1.1, client_key: null, expires_at: at(-85, 9, 30),
+        pending_questions: 0, total_questions: 0, turns_count: 0, end_reason: null, confidential: false, minutes_approved: true,
+      },
+      participants: [], consent: null, turns: [], questions: [],
+      minutes: { id: "a4", draft: "Assuntos: transição 2029–2032.", approved: true, updated_at: at(5, 11, 0) }, related_emails: [],
     },
   ];
   const norms: NormSummary[] = [
@@ -355,18 +491,78 @@ function createMock(): MeetingsApi {
   };
   const find = (id: string) => details.find((d) => d.summary.id === id)!;
   const fail = (msg: string) => Promise.reject(msg);
+  const pendingOf = (d: MeetingDetail) => d.questions.filter((q) => q.state === "pendente").length;
   // Gravação simulada: uma conversa roteirizada para ver o fluxo sem microfone nem OpenAI.
   let liveHandler: ((u: LiveUpdate) => void) | null = null;
-  let tSettings: TranscriptionSettings = { engine: "local", local_model: "small", live_only_others: false };
-  let tDownloaded = false;
-  let dlHandler: ((p: { done: number; total: number }) => void) | null = null;
-  const MB = { base: 148, small: 488, medium: 1533, large_v3_turbo: 574 };
+  let stateHandler: ((s: LiveSnapshot) => void) | null = null;
+  const idle: LiveSnapshot = { meeting_id: null, paused: false, stopping: false, client: "", started_at: 0, paused_ms: 0, confidential: false };
+  let mockState: LiveSnapshot = { ...idle };
+  let mockPausedAt = 0;
+  const emitState = () => {
+    const now = Date.now();
+    stateHandler?.({ ...mockState, paused_ms: mockState.paused_ms + (mockPausedAt ? now - mockPausedAt : 0) });
+  };
+  let tSettings: TranscriptionSettings = { local_engine: "parakeet", local_model: "small", live_only_others: false };
+  const ENGINES: EngineInfo[] = [
+    { id: "openai", name: "OpenAI", available: true, downloaded: true, approx_mb: 0, recommended: false, speed_hint: "Na nuvem, cerca de US$ 1 por hora" },
+    { id: "whisper_cpu", name: "Whisper no processador", available: true, downloaded: true, approx_mb: 574, recommended: false, speed_hint: "~6 min por 10 min de áudio" },
+    { id: "whisper_gpu", name: "Whisper na placa de vídeo", available: false, unavailable_reason: "Nenhuma placa de vídeo compatível neste computador", downloaded: false, approx_mb: 574, recommended: false, speed_hint: "~2 min por 10 min de áudio" },
+    { id: "parakeet", name: "Parakeet", available: true, downloaded: false, approx_mb: 640, recommended: true, speed_hint: "~1 min por 10 min de áudio" },
+  ];
+  // Fila simulada: um trabalho por vez, com progresso e cancelamento. As falas novas só
+  // substituem as atuais quando a transcrição termina.
+  const jobs: Job[] = [];
+  const jobHandlers = new Set<(j: Job) => void>();
+  const canceled = new Set<string>();
+  const emitJob = (j: Job) => jobHandlers.forEach((h) => h({ ...j }));
+  let jobsBusy = false;
+  const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+  const runJobs = async () => {
+    if (jobsBusy) return;
+    jobsBusy = true;
+    for (let j = jobs.find((x) => x.state === "queued"); j; j = jobs.find((x) => x.state === "queued")) {
+      j.state = "running";
+      j.started_at = Date.now();
+      const download = j.kind === "download_model";
+      const eng = ENGINES.find((e) => e.id === j!.arg);
+      j.total = download ? (eng?.approx_mb ?? 500) * 1048576 : 35;
+      emitJob(j);
+      const d = j.meeting_id ? details.find((x) => x.summary.id === j!.meeting_id) : undefined;
+      const fresh: MeetingTurn[] = [];
+      const steps = download ? 20 : j.total;
+      for (let i = 1; i <= steps && !canceled.has(j.id); i++) {
+        await sleep(download ? 250 : 400);
+        fresh.push({ id: `t${Date.now()}${i}`, seq: i, origin: i % 2 ? "outros" : "diretor", at_iso: new Date().toISOString(), text: `Fala transcrita da gravação, número ${i}.` });
+        j.done = download ? Math.round((j.total * i) / steps) : i;
+        emitJob(j);
+      }
+      j.state = canceled.has(j.id) ? "canceled" : "done";
+      if (j.state === "done" && download && eng) eng.downloaded = true;
+      if (j.state === "done" && d && j.kind === "transcribe_recording") {
+        d.turns = fresh;
+        d.summary.turns_count = fresh.length;
+      }
+      emitJob(j);
+    }
+    jobsBusy = false;
+  };
+  const enqueue = (kind: JobKind, meetingId: string | null, arg: string | null): string => {
+    const open = jobs.find((x) => jobIsOpen(x) && x.kind === kind && x.meeting_id === meetingId && x.arg === arg);
+    if (open) return open.id;
+    const j: Job = { id: `j${Date.now()}`, kind, meeting_id: meetingId, state: "queued", done: 0, total: 0, error: null, created_at: new Date().toISOString(), arg, started_at: null };
+    jobs.push(j);
+    emitJob(j);
+    void runJobs();
+    return j.id;
+  };
   const tInfo = (): TranscriptionInfo => {
     const ch = tSettings.live_only_others ? 1 : 2;
+    const local = ENGINES.find((e) => e.id === tSettings.local_engine)!;
     return {
       settings: { ...tSettings },
+      engines: ENGINES.map((e) => ({ ...e })),
       local_available: true,
-      model: { model: tSettings.local_model, downloaded: tDownloaded, approx_mb: MB[tSettings.local_model], path: "" },
+      model: { model: tSettings.local_model, downloaded: local.downloaded, approx_mb: local.approx_mb, path: "" },
       cost_per_hour_local: 0,
       cost_per_hour_openai: 0.017 * 60 * ch,
     };
@@ -383,6 +579,8 @@ function createMock(): MeetingsApi {
       question: { id: `q${Date.now()}`, seq: 1, excerpt: "Como fica a cláusula 7.2 na transição do IBS?", at_iso: new Date().toISOString(), state: "pendente", answer: "Na transição, o contrato deve prever o repasse do IBS conforme o cronograma de alíquotas [1].", sources: [cite] },
     })],
     [15000, { kind: "cost", month_spent_usd: 14.31, month_limit_usd: 50, warn: false }],
+    [18000, () => turn("diretor", "Isso. O cronograma vai de 2029 a 2032.")],
+    [22000, () => turn("outros", "E o crédito do estoque de abertura entra quando?")],
   ];
   const turn = (origin: "outros" | "diretor", text: string): LiveUpdate => {
     const d = find(liveId!);
@@ -417,13 +615,13 @@ function createMock(): MeetingsApi {
       find(id).summary.client_name = name;
       find(id).summary.client_key = key;
     },
-    getLgpdNotice: async () =>
-      tSettings.engine === "local"
-        ? "Esta reunião será gravada e transcrita neste computador. O áudio fica gravado cifrado neste computador e não é enviado a nenhum serviço externo. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento."
-        : "Esta reunião será gravada e transcrita. O áudio fica gravado cifrado neste computador e também é enviado aos servidores da OpenAI (EUA) para a transcrição. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.",
+    getLgpdNotice: async (confidential) =>
+      confidential
+        ? "Esta reunião será gravada. O áudio fica gravado cifrado neste computador e é transcrito aqui mesmo, sem ser enviado a nenhum servidor. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento."
+        : "Esta reunião será gravada e transcrita. O áudio fica gravado cifrado neste computador e também é enviado aos servidores da OpenAI (EUA) para a transcrição ao vivo. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.",
     listMeetings: async (search, onlyPending) =>
       details
-        .map((d) => d.summary)
+        .map((d) => ({ ...d.summary }))
         .filter((m) => !onlyPending || m.pending_questions > 0)
         .filter((m) => !search || `${m.client_name} ${m.title} ${m.scope}`.toLowerCase().includes(search.toLowerCase())),
     listMeetingsForEmail: async (email) => {
@@ -433,74 +631,125 @@ function createMock(): MeetingsApi {
         .filter((d) => d.participants.some((p) => p.email && (p.email === e || p.email.endsWith(`@${dom}`))))
         .map((d) => d.summary);
     },
-    getMeeting: async (id) => find(id),
+    getMeeting: async (id) => {
+      const d = details.find((x) => x.summary.id === id);
+      return d ? structuredClone(d) : fail("Reunião não encontrada.");
+    },
     createMeeting: async (input) => {
       const now = new Date();
       const summary: MeetingSummary = {
         id: `m${now.getTime()}`, title: input.title || "Nova gravação", client_name: input.client_name, platform: input.platform, mode: input.mode,
         started_at: now.toISOString(), ended_at: null, scope: input.scope, cost_usd: 0, client_key: null,
         expires_at: new Date(now.getTime() + 90 * 86400000).toISOString(), pending_questions: 0, total_questions: 0, turns_count: 0, end_reason: null,
+        confidential: false, minutes_approved: false,
       };
       details.unshift({
         summary, participants: [], consent: { recorded_at: now.toISOString(), participants: "", mode: input.mode, notice_text: input.consent_notice_text, confirmed: true },
         turns: [], questions: [], minutes: null, related_emails: [],
       });
-      return summary;
+      return { ...summary };
     },
     deleteMeeting: async (id) => {
       const i = details.findIndex((d) => d.summary.id === id);
       if (i >= 0) details.splice(i, 1);
     },
+    setMeetingConfidential: async (id, confidential) => {
+      const d = find(id);
+      d.summary.confidential = confidential;
+      if (liveId === id) mockState.confidential = confidential;
+      return { ...d.summary };
+    },
     setQuestionState: async (qid, value) => {
-      for (const d of details) for (const q of d.questions) if (q.id === qid) q.state = value;
+      for (const d of details)
+        for (const q of d.questions)
+          if (q.id === qid) {
+            q.state = value;
+            d.summary.pending_questions = pendingOf(d);
+          }
     },
     saveMinutes: async (id, draft, approved) => {
-      find(id).minutes = { id: "a", draft, approved, updated_at: new Date().toISOString() };
+      const d = find(id);
+      d.minutes = { id: "a", draft, approved, updated_at: new Date().toISOString() };
+      d.summary.minutes_approved = approved;
     },
     getLiveStatus: async () => ({ meeting_id: liveId, paused: false }),
     startLive: async (id) => {
       liveId = id;
-      liveTimers = script.map(([ms, u]) =>
-        window.setTimeout(() => {
-          const ev = typeof u === "function" ? u() : u;
-          if (ev.kind === "question") {
-            const d = find(id);
-            d.questions.push(ev.question);
-            d.summary.total_questions = d.questions.length;
-            d.summary.pending_questions = d.questions.filter((q) => q.state === "pendente").length;
-          }
-          liveHandler?.(ev);
-        }, ms),
-      );
+      const conf = find(id).summary.confidential;
+      // Sigilosa: só grava. Nada de transcrição nem de pergunta ao vivo.
+      liveTimers = conf
+        ? []
+        : script.map(([ms, u]) =>
+            window.setTimeout(() => {
+              const ev = typeof u === "function" ? u() : u;
+              if (ev.kind === "question") {
+                const d = find(id);
+                d.questions.push(ev.question);
+                d.summary.total_questions = d.questions.length;
+                d.summary.pending_questions = pendingOf(d);
+              }
+              liveHandler?.(ev);
+            }, ms),
+          );
+      mockState = { meeting_id: id, paused: false, stopping: false, client: find(id).summary.client_name, started_at: Date.now(), paused_ms: 0, confidential: conf };
+      mockPausedAt = 0;
+      emitState();
       return { meeting_id: id, paused: false };
     },
-    pauseLive: async (paused) => ({ meeting_id: liveId, paused }),
+    pauseLive: async (paused) => {
+      const now = Date.now();
+      if (paused && !mockPausedAt) mockPausedAt = now;
+      if (!paused && mockPausedAt) (mockState.paused_ms += now - mockPausedAt), (mockPausedAt = 0);
+      mockState.paused = paused;
+      emitState();
+      return { meeting_id: liveId, paused };
+    },
     stopLive: async () => {
       liveTimers.forEach((t) => window.clearTimeout(t));
-      if (liveId) find(liveId).summary.ended_at = new Date().toISOString();
+      const id = liveId;
+      if (id) find(id).summary.ended_at = new Date().toISOString();
       liveId = null;
       liveHandler?.({ kind: "ended" });
+      mockState = { ...idle };
+      mockPausedAt = 0;
+      emitState();
+      // Sigilosa: o backend enfileira sozinho a transcrição local ao encerrar.
+      if (id && find(id).summary.confidential) enqueue("transcribe_recording", id, tSettings.local_engine);
     },
-    getRecordingInfo: async (id) => (id === "m2" ? { has_recording: true, seconds: 1840 } : { has_recording: false, seconds: 0 }),
-    transcribeRecording: async () => {
-      throw "Modo de demonstração: a transcrição da gravação só roda no app instalado.";
+    getLiveState: async () => ({ ...mockState, paused_ms: mockState.paused_ms + (mockPausedAt ? Date.now() - mockPausedAt : 0) }),
+    onLiveState: async (h) => {
+      stateHandler = h;
+      return () => (stateHandler = null);
     },
+    showMainWindow: async () => {},
+    openNewRecording: async () => {},
+    hideMinibar: async () => {},
+    quitApp: async () => {},
+    onOpenNewMeeting: async () => () => {},
+    onConfirmQuit: async () => () => {},
+    onOpenDrawer: async () => () => {},
+    onConfirmStop: async () => () => {},
+    getRecordingInfo: async (id) =>
+      details.some((d) => d.summary.id === id && d.summary.ended_at) ? { has_recording: true, seconds: 1840 } : { has_recording: false, seconds: 0 },
+    transcribeRecording: async (id, engine) => enqueue("transcribe_recording", id, engine ?? tSettings.local_engine),
     getTranscriptionInfo: async () => tInfo(),
     setTranscriptionSettings: async (st) => {
       tSettings = { ...st };
       return tInfo();
     },
-    downloadLocalModel: async () => {
-      for (let i = 1; i <= 5; i++) {
-        await new Promise((r) => window.setTimeout(r, 250));
-        dlHandler?.({ done: i * 100, total: 500 });
-      }
-      tDownloaded = true;
-      return tInfo();
+    downloadLocalModel: async () => enqueue("download_model", null, tSettings.local_engine),
+    listJobs: async () => jobs.map((j) => ({ ...j })),
+    cancelJob: async (id) => {
+      const j = jobs.find((x) => x.id === id)!;
+      if (j.state === "queued") {
+        j.state = "canceled";
+        emitJob(j);
+      } else if (j.state === "running") canceled.add(id);
+      return { ...j };
     },
-    onModelDownload: async (h) => {
-      dlHandler = h;
-      return () => (dlHandler = null);
+    onJob: async (h) => {
+      jobHandlers.add(h);
+      return () => jobHandlers.delete(h);
     },
     onLive: async (h) => {
       liveHandler = h;
@@ -510,7 +759,10 @@ function createMock(): MeetingsApi {
     getNorm: async (id) => ({ summary: norms.find((n) => n.id === id)!, chunks: [] }),
     saveNorm: () => fail("Prévia no navegador."),
     deleteNorm: () => fail("Prévia no navegador."),
-    searchNorms: async () => [],
+    searchNorms: async (query) =>
+      query.trim()
+        ? [{ norm_id: "n1", title: "LC 214/2025", source: "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm", locator: "art. 26", text: "Exemplo da API simulada: trecho da norma que mencionaria “" + query + "”.", is_valid_official: true }]
+        : [],
     importNormFile: () => fail("Prévia no navegador: importação só no app."),
     listTraining: async () => training,
     submitTraining: async (itemId, answer) => {
@@ -532,3 +784,34 @@ const isTauriRuntime =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>);
 
 export const meetingsApi: MeetingsApi = isTauriRuntime ? realApi : createMock();
+/** Modo de demonstração: fora do Tauri, com dados de exemplo. */
+export const isDemo = !isTauriRuntime;
+
+/**
+ * Assina a fila de trabalhos: chama `handler` com a lista inteira (na ordem da fila) logo
+ * ao assinar e a cada trabalho alterado, que vem em `changed`. Serve à tela da reunião,
+ * às Preferências e a quem mais mostrar a fila (lateral, bandeja).
+ */
+export async function onJobs(handler: (jobs: Job[], changed: Job | null) => void): Promise<UnlistenFn> {
+  let list: Job[] = [];
+  let ready = false;
+  const early: Job[] = [];
+  const apply = (j: Job) => {
+    const i = list.findIndex((x) => x.id === j.id);
+    if (i >= 0) list[i] = j;
+    else list.push(j);
+  };
+  const off = await meetingsApi.onJob((j) => {
+    if (!ready) return void early.push(j);
+    apply(j);
+    handler([...list], j);
+  });
+  list = await meetingsApi.listJobs().catch(() => []);
+  early.forEach(apply);
+  ready = true;
+  handler([...list], null);
+  return off;
+}
+
+/** Posição na fila (1 = o que está rodando ou o próximo). */
+export const jobPosition = (jobs: Job[], id: string) => jobs.filter(jobIsOpen).findIndex((j) => j.id === id) + 1;

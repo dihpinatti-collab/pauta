@@ -565,6 +565,25 @@ impl Database {
         Ok(val.as_deref() == Some("true"))
     }
 
+    /// "Mostrar barra flutuante durante a gravação": ligada por padrão.
+    pub fn get_show_minibar(&self) -> PautaResult<bool> {
+        let conn = self.lock()?;
+        let val: Option<String> = conn
+            .query_row("SELECT value FROM app_preferences WHERE key = 'show_minibar'", [], |r| r.get(0))
+            .optional()?;
+        Ok(val.as_deref() != Some("false"))
+    }
+
+    pub fn set_show_minibar(&self, enabled: bool) -> PautaResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO app_preferences (key, value) VALUES ('show_minibar', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![if enabled { "true" } else { "false" }],
+        )?;
+        Ok(())
+    }
+
     pub fn set_mark_read_on_server(&self, enabled: bool) -> PautaResult<()> {
         let conn = self.lock()?;
         conn.execute(
@@ -599,5 +618,20 @@ impl Database {
 
         tx.commit()?;
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod preferencias_tests {
+    use crate::db::Database;
+
+    #[test]
+    fn barra_flutuante_ligada_por_padrao_e_guardada() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(db.get_show_minibar().unwrap());
+        db.set_show_minibar(false).unwrap();
+        assert!(!db.get_show_minibar().unwrap());
+        db.set_show_minibar(true).unwrap();
+        assert!(db.get_show_minibar().unwrap());
     }
 }

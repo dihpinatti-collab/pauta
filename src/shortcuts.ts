@@ -4,7 +4,8 @@ export function setupShortcuts(handlers: {
   onArchive: () => void;
   onFocusSearch: () => void;
   onEscape: () => void;
-  onToggleAgent: () => void;
+  onNewRecording: () => void;
+  onPrefs: () => void;
   onDelete: () => void;
 }): void {
   window.addEventListener("keydown", (e) => {
@@ -21,11 +22,18 @@ export function setupShortcuts(handlers: {
       return;
     }
 
-    // Ctrl+J abre e fecha a gaveta do Agente.
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
-      e.preventDefault();
-      handlers.onToggleAgent();
-      return;
+    // Ctrl+N: Nova gravação. Ctrl+,: Preferências. Valem também dentro dos campos.
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      if (e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        handlers.onNewRecording();
+        return;
+      }
+      if (e.key === ",") {
+        e.preventDefault();
+        handlers.onPrefs();
+        return;
+      }
     }
 
     if (inInput) return;

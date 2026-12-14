@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Pauta</title>
+  <link rel="stylesheet" href="/src/styles/tokens.css" />
+  <link rel="stylesheet" href="/src/styles/shell.css" />
+</head>
+<body class="flyout">
+<main>
+  <section id="live" hidden>
+    <header class="top">
+      <span class="dot" id="dot" aria-hidden="true"></span>
+      <b id="client"></b>
+      <span class="num clock" id="clock"></span>
+    </header>
+    <p class="sub" id="sub"></p>
+    <div class="acts">
+      <button class="btn" type="button" id="pause">Pausar</button>
+      <button class="btn danger" type="button" id="stop">Encerrar</button>
+    </div>
+  </section>
+  <section id="idle">
+    <button class="btn primary wide" type="button" id="new">Nova gravação</button>
+  </section>
+  <footer class="foot"><span id="jobs">Nada na fila</span><button class="btn link" type="button" id="open">Abrir o Pauta</button></footer>
+</main>
+<script type="module" src="/src/flyout.ts"></script>
+</body>
+</html>

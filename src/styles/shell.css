@@ -1,0 +1,62 @@
+/* Janelas pequenas da bandeja: painel (flyout) e barra mínima. Vidro e botões do app;
+   só o ponto de gravação tem cor. Sem animação, então nada a reduzir em prefers-reduced-motion. */
+* { box-sizing: border-box; }
+html, body { margin: 0; font: 13px/1.4 var(--sans); color: var(--ink); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; padding: 0 12px; font: inherit; color: var(--ink); cursor: default;
+  border: 1px solid var(--chrome-edge); border-radius: 7px;
+  background: linear-gradient(#FFFFFF, var(--button-face-low));
+  box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(52, 78, 104, 0.1);
+}
+.btn:hover:not(:disabled) { background: #fff; }
+.btn:active:not(:disabled) { background: var(--button-pressed); box-shadow: inset 0 1px 2px rgba(52, 78, 104, 0.18); }
+.btn:disabled { color: var(--ink-3); opacity: 0.55; }
+.btn.primary {
+  background: linear-gradient(var(--stamp-primary-top), var(--stamp-deep));
+  border-color: var(--stamp-deep); color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 3px rgba(70, 100, 127, 0.3);
+}
+.btn.primary:hover:not(:disabled) { background: var(--stamp-primary-hover); }
+.btn.primary:active:not(:disabled) { background: var(--stamp-deep); }
+.btn.danger { color: var(--urgent); }
+.btn.danger.armed { background: var(--urgent); border-color: var(--urgent-deep); color: #fff; }
+.btn.link { border-color: transparent; background: transparent; box-shadow: none; color: var(--stamp-deep); padding: 0 6px; }
+.btn.link:hover:not(:disabled) { background: var(--stamp-tint); }
+.btn:focus-visible { outline: 2px solid var(--stamp); outline-offset: 1px; }
+
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--chrome-lo); flex: none; }
+.rec .dot { background: var(--urgent); }
+.paused .dot { background: var(--ink-3); }
+.stopping .dot { background: var(--stamp); }
+
+/* Painel da bandeja */
+body.flyout { background: var(--drawer-glass); border: 1px solid rgba(70, 90, 110, 0.3); height: 100vh; overflow: hidden; }
+.flyout main { display: flex; flex-direction: column; height: 100%; padding: 14px 16px 10px; }
+.flyout .top { display: flex; align-items: center; gap: 8px; }
+.flyout .top b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flyout .clock { margin-left: auto; font-size: 20px; font-weight: 600; }
+.flyout .sub { margin: 2px 0 12px; color: var(--ink-2); }
+.flyout .acts { display: flex; gap: 8px; }
+.flyout .acts .btn { flex: 1; }
+.flyout .btn.wide { width: 100%; height: 32px; }
+.flyout .foot {
+  display: flex; justify-content: space-between; align-items: center; margin-top: auto;
+  padding-top: 8px; border-top: 1px solid var(--chrome-lo); color: var(--ink-3); font-size: 12px;
+}
+.flyout .foot .btn { height: 24px; font-size: 12px; }
+
+/* Barra mínima */
+body.minibar { background: transparent; overflow: hidden; }
+.minibar .bar {
+  height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; user-select: none;
+  background: var(--drawer-glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(70, 90, 110, 0.3); border-radius: 10px;
+}
+.minibar .clock { font-size: 15px; font-weight: 600; }
+.minibar .grow { flex: 1; align-self: stretch; }
+.minibar .bar .btn { height: 26px; padding: 0 10px; }
+.minibar .bar .btn.link { padding: 0 6px; }

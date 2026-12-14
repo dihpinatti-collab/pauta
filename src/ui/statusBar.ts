@@ -30,6 +30,8 @@ export function renderStatusBar(): void {
   }
 
   if (!accountsEl) return;
+  // O estado das contas é da seção E-mail; em Reuniões a barra fica só com a contagem e a fila.
+  accountsEl.hidden = state.view !== "mail";
 
   if (state.accounts.length === 0) {
     accountsEl.textContent = "Nenhuma conta conectada";

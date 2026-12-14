@@ -20,9 +20,9 @@ Futuro (confirmado como intenção): outros escritórios ou clientes, quando o a
 
 ## Product Purpose
 
-Primordialmente, uma **caixa de entrada consolidada**: todos os e-mails de todas as contas (Microsoft/Outlook, Gmail, IMAP) caem num lugar só, como chegaram. O app não resume e não reescreve os e-mails; só os junta (decisão do usuário, 2026-12-11).
+Primordialmente, o lugar das **reuniões com clientes** (decisão do usuário, 2026-12-14, que substitui a de 2026-12-11): o app abre em Reuniões, e cada reunião tem uma tela com três etapas, Preparar, Gravar e Revisar. A **caixa de entrada consolidada** continua como seção secundária: todos os e-mails de todas as contas (Microsoft/Outlook, Gmail, IMAP) caem num lugar só, como chegaram. O app não resume e não reescreve os e-mails; só os junta (decisão do usuário, 2026-12-11).
 
-A caixa é só de e-mail; o WhatsApp fica fora do mockup (módulo separado no futuro). O agente vive numa gaveta lateral recolhível, à direita da caixa, e é um anexo dela: ouve as reuniões pelo áudio do PC (sem bot na chamada), detecta perguntas tributárias e responde sob pedido com citação literal da norma. Sucesso: nenhum e-mail se perde entre contas, e quando há dúvida tributária a resposta com fonte está a um clique.
+A caixa é só de e-mail; o WhatsApp fica fora (módulo separado no futuro). Durante a reunião, o app ouve pelo áudio do PC (sem bot na chamada), detecta perguntas tributárias e mostra a resposta com citação literal da norma. Fora da janela, a bandeja e a barra mínima repetem só o essencial da gravação. O protótipo aprovado está em `docs/prototipo/reformulacao.html`. Sucesso: começar a gravar em dois cliques, nunca perder o andamento de uma transcrição, e a resposta com fonte a um clique.
 
 ## Positioning
 
@@ -31,7 +31,7 @@ O diferencial não é gravar: é responder certo. Base tributária local (LC 214
 ## Operating Context
 
 - Captura: o próprio Pauta grava microfone e som do sistema (WASAPI), em dois canais, e guarda o áudio cifrado no PC (local-first).
-- Transcrição: motor local whisper.cpp (padrão quando compilado com ele, sem custo, sem enviar áudio) ou OpenAI Realtime (pago, opcional). Escolha em Preferências › Transcrição.
+- Transcrição: ao vivo pela OpenAI Realtime (rápida, paga, com teto mensal). Depois, para "Transcrever de novo" e para reuniões sigilosas (só local, sem nada sair do PC), um motor local escolhido em Preferências: Whisper no processador, Whisper na placa de vídeo ou Parakeet, com o recomendado vindo da medição no PC (decisão do usuário, 2026-12-14).
 - Ata e resumo: Claude Desktop/Claude Code pela assinatura, via o servidor MCP `pauta-mcp`, que lê as reuniões e só grava rascunho de ata (aprovar continua no Pauta).
 - Respostas com fonte durante a reunião: OpenAI (exceção paga aprovada, com teto mensal).
 - E-mail: Thunderbird com Microsoft/Outlook, Gmail e um provedor IMAP; Claude lê via conector Gmail e MCP IMAP.

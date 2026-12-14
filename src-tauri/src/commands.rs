@@ -66,6 +66,8 @@ pub struct InboxCounts {
 #[derive(Debug, Serialize)]
 pub struct AppPreferences {
     pub mark_read_on_server: bool,
+    /// Barra flutuante durante a gravação (ligada por padrão).
+    pub show_minibar: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -417,7 +419,14 @@ pub fn get_inbox_counts(state: State<'_, AppState>) -> PautaResult<InboxCounts> 
 pub fn get_preferences(state: State<'_, AppState>) -> PautaResult<AppPreferences> {
     Ok(AppPreferences {
         mark_read_on_server: state.db.get_mark_read_on_server()?,
+        show_minibar: state.db.get_show_minibar()?,
     })
+}
+
+#[tauri::command]
+pub fn set_show_minibar(state: State<'_, AppState>, enabled: bool) -> PautaResult<AppPreferences> {
+    state.db.set_show_minibar(enabled)?;
+    get_preferences(state)
 }
 
 #[tauri::command]
@@ -425,6 +434,7 @@ pub fn set_mark_read_on_server(state: State<'_, AppState>, enabled: bool) -> Pau
     state.db.set_mark_read_on_server(enabled)?;
     Ok(AppPreferences {
         mark_read_on_server: enabled,
+        show_minibar: state.db.get_show_minibar()?,
     })
 }
 

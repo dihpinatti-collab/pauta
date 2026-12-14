@@ -114,6 +114,10 @@ impl TranscriptionEngine for LocalWhisperEngine {
         false
     }
 
+    fn prefers_blocks(&self) -> bool {
+        true
+    }
+
     fn run_live<'a>(
         &'a self,
         audio: &'a mut mpsc::Receiver<Vec<u8>>,

@@ -29,7 +29,7 @@ Pré-condição: Pauta instalado; microfone funcionando; reunião presencial ou 
 3. Leia o aviso de transcrição e clique em **Avisei, gravar**.
 4. Fale e peça a outra pessoa que fale. Repita a frase: "Podemos retificar dezembro para atualizar o PUC de Cofins, PER/DCOMP e EFD-Contribuições?".
 5. Confira a transcrição na ficha da reunião e o indicador de nível do microfone.
-6. Abra a gaveta do Agente (**Ctrl+J**) e confira que a pergunta aparece no canal certo.
+6. Abra a gaveta da Reunião (**Ctrl+J**) e confira que a pergunta aparece no canal certo.
 7. Clique em **Encerrar** e abra a aba **Ata**.
 8. Repita com o motor Local whisper e com o OpenAI Realtime.
 
@@ -69,7 +69,7 @@ Esperado: os dois lados transcritos; sem eco; gravação local íntegra, se ativ
 
 ## Caso 3. Conta da OpenAI sem créditos
 
-Pré-condição: chave de uma conta OpenAI sem saldo cadastrada em Agente › OpenAI e custos.
+Pré-condição: chave de uma conta OpenAI sem saldo cadastrada em Reuniões › OpenAI e custos.
 
 1. Em **Preferências › Transcrição**, escolha **OpenAI**. Clique em **Nova gravação** e em **Avisei, gravar**.
 2. Fale por 30 segundos.
@@ -171,7 +171,7 @@ Observação geral e versão do Pauta: ______________
 
 ## Caso 9. Custo mostrado pelo Pauta x painel da OpenAI
 
-Pré-condição: projeto OpenAI de teste sem outro uso no dia; registro do custo atual em Agente › OpenAI e custos antes de começar.
+Pré-condição: projeto OpenAI de teste sem outro uso no dia; registro do custo atual em Reuniões › OpenAI e custos antes de começar.
 
 1. Anote o gasto do mês mostrado pelo Pauta e o do painel de uso da OpenAI (usage) antes.
 2. Faça uma gravação de 10 minutos com o motor OpenAI.

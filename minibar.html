@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Pauta · gravação</title>
+  <link rel="stylesheet" href="/src/styles/tokens.css" />
+  <link rel="stylesheet" href="/src/styles/shell.css" />
+</head>
+<body class="minibar">
+<div class="bar" data-tauri-drag-region>
+  <span class="dot" id="dot" aria-hidden="true" data-tauri-drag-region></span>
+  <span class="num clock" id="clock" data-tauri-drag-region></span>
+  <button class="btn link" type="button" id="count" hidden></button>
+  <span class="grow" data-tauri-drag-region></span>
+  <button class="btn" type="button" id="pause">Pausar</button>
+  <button class="btn danger" type="button" id="stop">Encerrar</button>
+</div>
+<script type="module" src="/src/minibar.ts"></script>
+</body>
+</html>
