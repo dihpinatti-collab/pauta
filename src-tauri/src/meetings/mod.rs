@@ -225,6 +225,9 @@ pub struct MeetingSummary {
     /// Reunião sigilosa: nada sai do PC (sem ao vivo, sem OpenAI); transcrição local no fim.
     #[serde(default)]
     pub confidential: bool,
+    /// A ata foi aprovada (a lista mostra "Ata aprovada").
+    #[serde(default)]
+    pub minutes_approved: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -404,6 +407,7 @@ impl Database {
             ended_at: None,
             end_reason: None,
             confidential: false,
+            minutes_approved: false,
             scope: input.scope.trim().to_string(),
             cost_usd: 0.0,
             client_key,
@@ -703,7 +707,8 @@ impl Database {
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id AND q.state = 'pendente') AS pend_q,
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id) AS total_q,
                 (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id) AS turns_c,
-                m.end_reason, m.confidential
+                m.end_reason, m.confidential,
+                (SELECT COALESCE(MAX(mm.approved), 0) FROM meeting_minutes mm WHERE mm.meeting_id = m.id)
              FROM meetings m
              WHERE (?1 IS NULL
                 OR LOWER(m.title) LIKE ?1
@@ -732,6 +737,7 @@ impl Database {
                 turns_count: r.get(13)?,
                 end_reason: r.get(14)?,
                 confidential: r.get::<_, i64>(15)? != 0,
+                minutes_approved: r.get::<_, i64>(16)? != 0,
             })
         })?;
 
@@ -798,7 +804,8 @@ impl Database {
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id AND q.state = 'pendente'),
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id),
                     (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id),
-                    m.end_reason, m.confidential
+                    m.end_reason, m.confidential,
+                    (SELECT COALESCE(MAX(mm.approved), 0) FROM meeting_minutes mm WHERE mm.meeting_id = m.id)
                  FROM meetings m
                  WHERE m.id = ?1",
                 params![meeting_id],
@@ -822,6 +829,7 @@ impl Database {
                         turns_count: r.get(13)?,
                         end_reason: r.get(14)?,
                         confidential: r.get::<_, i64>(15)? != 0,
+                        minutes_approved: r.get::<_, i64>(16)? != 0,
                     })
                 },
             )
@@ -1256,6 +1264,18 @@ mod tests {
         assert_eq!(listed[0].end_reason.as_deref(), Some("sem créditos (insufficient_quota)"));
     }
 
+
+    #[test]
+    fn summary_says_when_the_minutes_were_approved() {
+        let db = Database::open_in_memory().unwrap();
+        let m = db.create_meeting(&sample_input(true)).unwrap();
+        assert!(!db.list_meetings(None, false).unwrap()[0].minutes_approved);
+        db.save_meeting_minutes(&m.id, "Ata", false).unwrap();
+        assert!(!db.get_meeting_detail(&m.id).unwrap().summary.minutes_approved);
+        db.save_meeting_minutes(&m.id, "Ata", true).unwrap();
+        assert!(db.list_meetings(None, false).unwrap()[0].minutes_approved);
+        assert!(db.get_meeting_detail(&m.id).unwrap().summary.minutes_approved);
+    }
 
     #[test]
     fn meeting_starts_normal_and_can_be_marked_confidential() {

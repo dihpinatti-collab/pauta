@@ -27,7 +27,7 @@ export interface MeetingSummary {
   /** Sigilosa: só local. Sem transcrição ao vivo; o motor local transcreve ao encerrar. */
   confidential: boolean;
   /** Ata aprovada. Opcional: o backend ainda não manda; sem ele a lista não mostra o estado. */
-  minutes_approved?: boolean;
+  minutes_approved: boolean;
 }
 
 export interface QuestionSource {
@@ -276,7 +276,8 @@ export interface MeetingsApi {
   updateMeetingInfo(meetingId: string, title: string | null, platform: Platform | null): Promise<void>;
   addParticipant(meetingId: string, name: string, email: string | null): Promise<void>;
   setMeetingClient(meetingId: string, clientName: string, clientKey: string | null): Promise<void>;
-  getLgpdNotice(): Promise<string>;
+  /** Texto do aviso LGPD. Sigilosa: o texto local (nada vai à OpenAI). */
+  getLgpdNotice(confidential?: boolean): Promise<string>;
   listMeetings(search: string, onlyPending: boolean): Promise<MeetingSummary[]>;
   listMeetingsForEmail(email: string): Promise<MeetingSummary[]>;
   getMeeting(meetingId: string): Promise<MeetingDetail>;
@@ -338,7 +339,7 @@ const realApi: MeetingsApi = {
   updateMeetingInfo: (meetingId, title, platform) => invoke("update_meeting_info", { meetingId, title, platform }),
   addParticipant: (meetingId, name, email) => invoke("add_meeting_participant", { meetingId, name, email }),
   setMeetingClient: (meetingId, clientName, clientKey) => invoke("set_meeting_client", { meetingId, clientName, clientKey }),
-  getLgpdNotice: () => invoke("get_lgpd_notice"),
+  getLgpdNotice: (confidential) => invoke("get_lgpd_notice", { confidential: confidential ?? null }),
   listMeetings: (search, onlyPending) => invoke("list_meetings", { search: search || null, onlyPending }),
   listMeetingsForEmail: (email) => invoke("list_meetings_for_email", { email }),
   getMeeting: (meetingId) => invoke("get_meeting", { meetingId }),
@@ -439,7 +440,7 @@ function createMock(): MeetingsApi {
         platform: "presencial", mode: "presencial", started_at: at(1, 16, 0), ended_at: at(1, 16, 50),
         scope: "Simular a retenção na liquidação financeira.", cost_usd: 0.52, client_key: null, expires_at: at(-89, 16, 0),
         pending_questions: 0, total_questions: 0, turns_count: 0,
-        end_reason: "A conta da OpenAI está sem créditos ou atingiu a cota da API. (insufficient_quota)", confidential: false,
+        end_reason: "A conta da OpenAI está sem créditos ou atingiu a cota da API. (insufficient_quota)", confidential: false, minutes_approved: false,
       },
       participants: [{ id: "p2", name: "Paulo Mendes", email: null }],
       consent: { recorded_at: at(1, 16, 0), participants: "Paulo Mendes", mode: "presencial", notice_text: notice, confirmed: true },
@@ -612,8 +613,10 @@ function createMock(): MeetingsApi {
       find(id).summary.client_name = name;
       find(id).summary.client_key = key;
     },
-    getLgpdNotice: async () =>
-      "Esta reunião será gravada e transcrita. O áudio fica gravado cifrado neste computador e também é enviado aos servidores da OpenAI (EUA) para a transcrição ao vivo. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.",
+    getLgpdNotice: async (confidential) =>
+      confidential
+        ? "Esta reunião será gravada. O áudio fica gravado cifrado neste computador e é transcrito aqui mesmo, sem ser enviado a nenhum servidor. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento."
+        : "Esta reunião será gravada e transcrita. O áudio fica gravado cifrado neste computador e também é enviado aos servidores da OpenAI (EUA) para a transcrição ao vivo. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.",
     listMeetings: async (search, onlyPending) =>
       details
         .map((d) => ({ ...d.summary }))

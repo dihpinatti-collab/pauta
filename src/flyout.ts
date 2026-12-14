@@ -39,13 +39,24 @@ pause.onclick = () => void mapi.pauseLive(!view.snap.paused).catch(() => {});
 armedButton(stop, () => void mapi.stopLive().catch(() => {}));
 $("open").onclick = () => void mapi.showMainWindow();
 
-// Fila no rodapé: "Transcrevendo 40%" ou "Nada na fila".
-void onJobs((jobs) => {
+// Nome do cliente por reunião, para a fila dizer "Transcrevendo Cliente 40%".
+const clients = new Map<string, string>();
+async function clientOf(meetingId: string): Promise<string> {
+  if (!clients.has(meetingId)) {
+    const name = await mapi.getMeeting(meetingId).then((d) => d.summary.client_name).catch(() => "");
+    clients.set(meetingId, name);
+  }
+  return clients.get(meetingId) ?? "";
+}
+
+// Fila no rodapé: "Transcrevendo Cliente 40%" ou "Nada na fila".
+void onJobs(async (jobs) => {
   const open = jobs.filter(jobIsOpen);
   const run = open.find((j) => j.state === "running");
   let text = "Nada na fila";
   if (run) {
-    const what = run.kind === "download_model" ? "Baixando o modelo" : "Transcrevendo";
+    const client = run.meeting_id ? await clientOf(run.meeting_id) : "";
+    const what = run.kind === "download_model" ? "Baixando o modelo" : client ? `Transcrevendo ${client}` : "Transcrevendo";
     text = run.total ? `${what} ${Math.round((run.done / run.total) * 100)}%` : `${what}…`;
   } else if (open.length) text = "Trabalhos na fila";
   if (open.length > 1) text += ` · ${open.length} na fila`;

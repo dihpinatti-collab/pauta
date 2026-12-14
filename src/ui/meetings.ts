@@ -416,7 +416,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
           <button type="button" data-where="remota" aria-pressed="${d.mode === "remota"}">Chamada neste PC</button></div>
           <span class="muted">${d.mode === "presencial" ? "Só o microfone grava." : d.detected ? `${PNAME[d.detected]} detectado.` : "Microfone e som do computador em canais separados."}</span></div>
         <label class="check"><input type="checkbox" id="newConf"${d.confidential ? " checked" : ""} /><span>Sigilosa: só local<small>Sem transcrição ao vivo. O motor local transcreve ao encerrar.</small></span></label>
-        <label class="check"><input type="checkbox" id="newConsent"${d.consent ? " checked" : ""} /><span>Avisei os participantes que a reunião será gravada<small>Exigido pela LGPD. ${esc(d.notice)}${d.confidential ? " Nesta reunião sigilosa, nada é enviado à OpenAI." : ""}</small></span></label>
+        <label class="check"><input type="checkbox" id="newConsent"${d.consent ? " checked" : ""} /><span>Avisei os participantes que a reunião será gravada<small>Exigido pela LGPD. ${esc(d.notice)}</small></span></label>
         ${warn ? `<p class="warn-line">${esc(warn)}</p>` : ""}
         <div><button class="btn primary" type="button" id="startRec"${d.consent && !d.busy ? "" : " disabled"}>${icon("i-mic")}Gravar</button></div>
       </div></div>`;
@@ -703,8 +703,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
       };
     });
     const conf = $<HTMLInputElement>("#newConf", viewEl);
-    conf.onchange = () => {
+    conf.onchange = async () => {
       d.confidential = conf.checked;
+      // O aviso muda (com ou sem OpenAI): o consentimento dado ao texto anterior não vale.
+      d.consent = false;
+      d.notice = await mapi.getLgpdNotice(d.confidential).catch(() => d.notice);
       renderMeeting();
     };
     const consent = $<HTMLInputElement>("#newConsent", viewEl);

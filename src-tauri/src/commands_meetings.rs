@@ -116,8 +116,13 @@ pub fn get_live_state(live: State<'_, LiveState>) -> LiveSnapshot {
 /// Aviso de gravação conforme o motor ao vivo: com chave da OpenAI, a reunião normal é
 /// transcrita por ela (o áudio sai do PC); sem chave, só grava e a transcrição é local.
 #[tauri::command]
-pub fn get_lgpd_notice() -> PautaResult<String> {
-    let engine = if openai::load_api_key().is_ok() { EngineKind::Openai } else { EngineKind::Local };
+pub fn get_lgpd_notice(confidential: Option<bool>) -> PautaResult<String> {
+    // Sigilosa: nada vai à OpenAI, então o aviso é o local, haja chave ou não.
+    let engine = if confidential != Some(true) && openai::load_api_key().is_ok() {
+        EngineKind::Openai
+    } else {
+        EngineKind::Local
+    };
     Ok(crate::meetings::lgpd_notice_text(engine).to_string())
 }
 
