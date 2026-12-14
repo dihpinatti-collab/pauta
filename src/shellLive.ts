@@ -9,8 +9,7 @@ import {
   type MeetingQuestion,
 } from "./meetingsApi";
 
-/** `confidential` vem do backend (gravação sigilosa: só grava, sem transcrição ao vivo). */
-export type ShellSnapshot = LiveSnapshot & { confidential?: boolean };
+export type ShellSnapshot = LiveSnapshot;
 
 export interface LiveView {
   snap: ShellSnapshot;

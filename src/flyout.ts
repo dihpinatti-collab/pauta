@@ -10,7 +10,7 @@ const stop = $<HTMLButtonElement>("stop");
 
 function subline(v: LiveView): string {
   const s = v.snap;
-  const base = s.stopping ? "Encerrando…" : s.paused ? "Pausada" : s.confidential ? "Só gravando · sigilosa" : "Transcrevendo ao vivo";
+  const base = s.stopping ? "Encerrando…" : s.paused ? "Pausada" : s.record_only ? "Só gravando" : "Transcrevendo ao vivo";
   const n = v.questions.length;
   return n > 0 ? `${base} · ${n === 1 ? "1 pergunta" : `${n} perguntas`}` : base;
 }

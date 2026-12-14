@@ -262,7 +262,6 @@ pub fn run() {
             commands_meetings::stop_live_meeting,
             commands_meetings::get_recording_info,
             commands_meetings::transcribe_recording,
-            commands_meetings::set_meeting_confidential,
             commands_meetings::get_transcription_info,
             commands_meetings::set_transcription_settings,
             commands_meetings::download_local_model,

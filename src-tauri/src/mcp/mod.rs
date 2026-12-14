@@ -194,23 +194,16 @@ impl McpServer {
         })
     }
 
-    /// Lê a reunião para o assistente externo. A sigilosa responde como inexistente,
-    /// para que nada dela (nem a existência do conteúdo) saia do PC.
+    /// Lê a reunião para o assistente externo.
     fn visible_meeting(&self, id: &str) -> Result<crate::meetings::MeetingDetail, String> {
-        let d = self.with_read(|db| db.get_meeting_detail(id).map_err(|e| e.to_string()))?;
-        if d.summary.confidential {
-            return Err("Reunião não encontrada.".into());
-        }
-        Ok(d)
+        self.with_read(|db| db.get_meeting_detail(id).map_err(|e| e.to_string()))
     }
 
     fn listar_reunioes(&self, args: &Value) -> Result<String, String> {
         let busca = args.get("busca").and_then(Value::as_str);
         let list = self.with_read(|db| db.list_meetings(busca, false).map_err(|e| e.to_string()))?;
-        // Reunião sigilosa não sai do PC: fica fora do MCP.
         let items: Vec<Value> = list
             .iter()
-            .filter(|m| !m.confidential)
             .map(|m| {
                 json!({
                     "id": m.id, "titulo": m.title, "cliente": m.client_name,
@@ -460,21 +453,6 @@ mod tests {
         let t = text(&call(&s, "ler_rascunho_ata", json!({"reuniao_id": id})));
         assert!(t.contains("Situação: rascunho"));
         assert!(t.contains("decidido revisar inventário"));
-    }
-
-    #[test]
-    fn reuniao_sigilosa_fica_fora_do_mcp() {
-        let (s, db, id) = setup();
-        db.set_meeting_confidential(&id, true).unwrap();
-        let lista = text(&call(&s, "listar_reunioes", json!({})));
-        assert!(!lista.contains(&id), "a sigilosa não pode aparecer na lista");
-        for f in ["ler_transcricao", "ler_rascunho_ata"] {
-            let r = call(&s, f, json!({"reuniao_id": id}));
-            assert_eq!(r["result"]["isError"], true, "{f} leu uma reunião sigilosa");
-        }
-        let r = call(&s, "salvar_rascunho_ata", json!({"reuniao_id": id, "texto": "x"}));
-        assert_eq!(r["result"]["isError"], true);
-        assert!(db.get_meeting_detail(&id).unwrap().minutes.is_none());
     }
 
     #[test]

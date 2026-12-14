@@ -222,9 +222,6 @@ pub struct MeetingSummary {
     /// Motivo de interrupção (transcrição caiu, app fechado na gravação). `None` = fim normal.
     #[serde(default)]
     pub end_reason: Option<String>,
-    /// Reunião sigilosa: nada sai do PC (sem ao vivo, sem OpenAI); transcrição local no fim.
-    #[serde(default)]
-    pub confidential: bool,
     /// A ata foi aprovada (a lista mostra "Ata aprovada").
     #[serde(default)]
     pub minutes_approved: bool,
@@ -406,7 +403,6 @@ impl Database {
             started_at,
             ended_at: None,
             end_reason: None,
-            confidential: false,
             minutes_approved: false,
             scope: input.scope.trim().to_string(),
             cost_usd: 0.0,
@@ -612,17 +608,6 @@ impl Database {
         Ok(())
     }
 
-    /// Marca ou desmarca a reunião como sigilosa e devolve o resumo atualizado.
-    pub fn set_meeting_confidential(&self, meeting_id: &str, confidential: bool) -> PautaResult<MeetingSummary> {
-        let n = self.lock()?.execute(
-            "UPDATE meetings SET confidential = ?1 WHERE id = ?2",
-            params![confidential as i64, meeting_id],
-        )?;
-        if n == 0 {
-            return Err(PautaError::NotFound("Reunião não encontrada.".into()));
-        }
-        Ok(self.get_meeting_detail(meeting_id)?.summary)
-    }
 
     pub fn meeting_exists(&self, meeting_id: &str) -> PautaResult<bool> {
         let conn = self.lock()?;
@@ -707,7 +692,7 @@ impl Database {
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id AND q.state = 'pendente') AS pend_q,
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id) AS total_q,
                 (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id) AS turns_c,
-                m.end_reason, m.confidential,
+                m.end_reason,
                 (SELECT COALESCE(MAX(mm.approved), 0) FROM meeting_minutes mm WHERE mm.meeting_id = m.id)
              FROM meetings m
              WHERE (?1 IS NULL
@@ -736,8 +721,7 @@ impl Database {
                 total_questions: r.get(12)?,
                 turns_count: r.get(13)?,
                 end_reason: r.get(14)?,
-                confidential: r.get::<_, i64>(15)? != 0,
-                minutes_approved: r.get::<_, i64>(16)? != 0,
+                minutes_approved: r.get::<_, i64>(15)? != 0,
             })
         })?;
 
@@ -804,7 +788,7 @@ impl Database {
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id AND q.state = 'pendente'),
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id),
                     (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id),
-                    m.end_reason, m.confidential,
+                    m.end_reason,
                     (SELECT COALESCE(MAX(mm.approved), 0) FROM meeting_minutes mm WHERE mm.meeting_id = m.id)
                  FROM meetings m
                  WHERE m.id = ?1",
@@ -828,8 +812,7 @@ impl Database {
                         total_questions: r.get(12)?,
                         turns_count: r.get(13)?,
                         end_reason: r.get(14)?,
-                        confidential: r.get::<_, i64>(15)? != 0,
-                        minutes_approved: r.get::<_, i64>(16)? != 0,
+                        minutes_approved: r.get::<_, i64>(15)? != 0,
                     })
                 },
             )
@@ -1275,18 +1258,5 @@ mod tests {
         db.save_meeting_minutes(&m.id, "Ata", true).unwrap();
         assert!(db.list_meetings(None, false).unwrap()[0].minutes_approved);
         assert!(db.get_meeting_detail(&m.id).unwrap().summary.minutes_approved);
-    }
-
-    #[test]
-    fn meeting_starts_normal_and_can_be_marked_confidential() {
-        let db = Database::open_in_memory().unwrap();
-        let m = db.create_meeting(&sample_input(true)).unwrap();
-        assert!(!m.confidential);
-        assert!(!db.get_meeting_detail(&m.id).unwrap().summary.confidential);
-        let s = db.set_meeting_confidential(&m.id, true).unwrap();
-        assert!(s.confidential);
-        assert!(db.list_meetings(None, false).unwrap()[0].confidential);
-        assert!(!db.set_meeting_confidential(&m.id, false).unwrap().confidential);
-        assert!(db.set_meeting_confidential("nao-existe", true).is_err());
     }
 }
