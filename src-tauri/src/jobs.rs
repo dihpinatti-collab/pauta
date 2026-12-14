@@ -94,8 +94,12 @@ pub struct Job {
     pub total: u64,
     pub error: Option<String>,
     pub created_at: String,
-    /// Parâmetro do trabalho (o modelo, no download).
+    /// Parâmetro do trabalho: o modelo, no download; o motor, na transcrição da gravação;
+    /// o horário da posição zero das trilhas, no canal Eu.
     pub arg: Option<String>,
+    /// Quando o trabalho começou a rodar (ms desde 1970), para a interface estimar o
+    /// tempo restante. `None` enquanto está na fila. Numa retomada, é a hora da retomada.
+    pub started_at: Option<i64>,
 }
 
 /// O que o worker entrega a quem executa um trabalho.
@@ -202,6 +206,7 @@ impl JobQueue {
             }
             job.state = JobState::Running;
             job.error = None;
+            job.started_at = Some(chrono::Utc::now().timestamp_millis());
             if self.db.save_job(&job).is_err() {
                 return;
             }
@@ -297,7 +302,7 @@ pub fn lower_thread_priority() {
 
 // ---------- Banco ----------
 
-const JOB_COLUMNS: &str = "id, kind, meeting_id, state, done, total, error, created_at, arg";
+const JOB_COLUMNS: &str = "id, kind, meeting_id, state, done, total, error, created_at, arg, started_at";
 
 fn job_from_row(r: &Row<'_>) -> rusqlite::Result<Job> {
     Ok(Job {
@@ -310,6 +315,7 @@ fn job_from_row(r: &Row<'_>) -> rusqlite::Result<Job> {
         error: r.get(6)?,
         created_at: r.get(7)?,
         arg: r.get(8)?,
+        started_at: r.get(9)?,
     })
 }
 
@@ -371,8 +377,8 @@ impl Database {
 
     fn save_job(&self, j: &Job) -> PautaResult<()> {
         self.lock()?.execute(
-            "UPDATE jobs SET state = ?2, done = ?3, total = ?4, error = ?5, updated_at = ?6 WHERE id = ?1",
-            params![j.id, j.state.as_str(), j.done as i64, j.total as i64, j.error, chrono::Utc::now().to_rfc3339()],
+            "UPDATE jobs SET state = ?2, done = ?3, total = ?4, error = ?5, updated_at = ?6, started_at = ?7 WHERE id = ?1",
+            params![j.id, j.state.as_str(), j.done as i64, j.total as i64, j.error, chrono::Utc::now().to_rfc3339(), j.started_at],
         )?;
         Ok(())
     }
@@ -468,6 +474,20 @@ mod tests {
         assert!(q.list().unwrap()[1].error.as_deref().unwrap().contains("motor recusou"));
         // A interface soube de cada passo: 3 na fila, 3 rodando, 3 terminados.
         assert_eq!(seen.lock().unwrap().len(), 9);
+    }
+
+    #[test]
+    fn records_when_the_job_started_running() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let (q, seen) = queue(&db);
+        let j = q.enqueue(JobKind::DownloadModel, None, Some("a")).unwrap();
+        assert_eq!(j.started_at, None, "na fila ainda não começou");
+        let before = chrono::Utc::now().timestamp_millis();
+        q.run_pending(&Recorder(Mutex::new(Vec::new())), &runtime());
+        let running = seen.lock().unwrap().iter().find(|j| j.state == JobState::Running).cloned().unwrap();
+        let started = running.started_at.expect("rodando tem início");
+        assert!(started >= before);
+        assert_eq!(db.get_job(&j.id).unwrap().started_at, Some(started));
     }
 
     /// Dez "falas"; na terceira o usuário clica em Cancelar.

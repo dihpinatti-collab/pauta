@@ -411,12 +411,12 @@ where
 // ---------- Transcrever depois ----------
 
 /// Transcreve a gravação local da reunião, fala por fala e em ordem de horário, e grava
-/// cada fala no banco assim que sai (horário = início da reunião + posição na gravação).
+/// cada fala assim que sai (horário = início da reunião + posição na gravação).
 ///
 /// `t0`: horário da posição zero das trilhas (devolvido por `run_live`); sem ele, o
 /// início da reunião.
-/// `only = None` ("Transcrever depois"): as falas antigas saem no começo e a gravação
-/// inteira entra no lugar. `only = Some(Diretor)`: só o canal Eu é ACRESCENTADO (as falas
+/// `only = None` ("Transcrever depois"): a gravação inteira substitui as falas atuais,
+/// de uma vez, só quando termina com sucesso (cancelada ou com falha, nada muda). `only = Some(Diretor)`: só o canal Eu é ACRESCENTADO (as falas
 /// ao vivo da outra parte ficam) e tudo é renumerado pelo horário no fim.
 ///
 /// Progresso = falas processadas de total. O cancelamento é conferido entre falas; na
@@ -463,8 +463,12 @@ pub async fn transcribe_recording(
     let (origins, frames): (Vec<TurnOrigin>, Vec<_>) = all.into_iter().unzip();
     let total = frames.len();
     let mut i = (ctx.resume_from as usize).min(total);
-    if i == 0 && only.is_none() {
-        db.delete_meeting_turns(meeting_id)?;
+    // Gravação inteira: as falas novas ficam em espera e só substituem as atuais no fim,
+    // com sucesso. Começo do zero descarta a espera de uma tentativa anterior; retomada
+    // depois de um reinício continua dela.
+    let staged = only.is_none();
+    if i == 0 && staged {
+        db.clear_staged_turns(meeting_id)?;
     }
     ctx.progress(i as u64, total as u64);
     // Motor local: uma fala por vez. OpenAI: até 10 falas seguidas do mesmo canal por
@@ -492,13 +496,24 @@ pub async fn transcribe_recording(
                 continue;
             }
             let at = (t0 + chrono::Duration::milliseconds(u.start_ms as i64)).to_rfc3339();
-            db.append_meeting_turn(meeting_id, origins[i], &at, &text)?;
+            if staged {
+                db.append_staged_turn(meeting_id, origins[i], &at, &text)?;
+            } else {
+                db.append_meeting_turn(meeting_id, origins[i], &at, &text)?;
+            }
             n += 1;
         }
         i = j;
         ctx.progress(i as u64, total as u64);
     }
-    db.renumber_turns_by_time(meeting_id)?;
+    if staged {
+        // Cancelada: as falas atuais ficam; a espera é descartada na próxima tentativa.
+        if !ctx.canceled() {
+            db.commit_staged_turns(meeting_id)?;
+        }
+    } else {
+        db.renumber_turns_by_time(meeting_id)?;
+    }
     Ok(n)
 }
 
@@ -805,8 +820,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 2);
-        // (feito, total, falas já no banco) a cada passo: a fala entra antes do aviso.
-        assert_eq!(*seen.lock().unwrap(), vec![(1, 3, 0), (2, 3, 1), (3, 3, 2)]);
+        // (feito, total, falas visíveis) a cada passo: as falas novas só aparecem no fim,
+        // todas de uma vez (troca atômica).
+        assert_eq!(*seen.lock().unwrap(), vec![(1, 3, 0), (2, 3, 0), (3, 3, 0)]);
+        assert_eq!(db.get_meeting_detail(&mid).unwrap().turns.len(), 2);
 
         // Cancelar depois da primeira fala: a segunda não é transcrita.
         let cancel = Arc::new(AtomicBool::new(false));
@@ -820,7 +837,83 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 1);
-        assert_eq!(db.get_meeting_detail(&mid).unwrap().turns.len(), 1, "as falas antigas saíram no começo");
+        assert_eq!(db.get_meeting_detail(&mid).unwrap().turns.len(), 2, "cancelada: as falas anteriores ficam");
+    }
+
+    /// Motor que falha a partir da segunda fala.
+    #[derive(Default)]
+    struct FailingEngine(std::sync::atomic::AtomicUsize);
+    impl TranscriptionEngine for FailingEngine {
+        fn label(&self) -> &'static str {
+            "falho"
+        }
+        fn billed(&self) -> bool {
+            false
+        }
+        fn run_live<'a>(
+            &'a self,
+            _audio: &'a mut mpsc::Receiver<Vec<u8>>,
+            _events: mpsc::Sender<RealtimeEvent>,
+        ) -> crate::transcription::BoxFuture<'a, PautaResult<()>> {
+            Box::pin(async move { Ok(()) })
+        }
+        fn transcribe_batch<'a>(
+            &'a self,
+            utts: &'a [crate::audio::recording::Frame],
+        ) -> crate::transcription::BoxFuture<'a, PautaResult<Vec<String>>> {
+            Box::pin(async move {
+                if self.0.fetch_add(1, Ordering::SeqCst) >= 1 {
+                    return Err(crate::error::PautaError::Api("motor caiu".into()));
+                }
+                Ok(utts.iter().map(|_| "nova".to_string()).collect())
+            })
+        }
+    }
+
+    fn turn_texts(db: &Database, mid: &str) -> Vec<String> {
+        db.get_meeting_detail(mid).unwrap().turns.into_iter().map(|t| t.text).collect()
+    }
+
+    /// Troca atômica: cancelada, a transcrição nova não substitui as falas atuais; na
+    /// execução seguinte, bem-sucedida, elas são trocadas de uma vez.
+    #[tokio::test]
+    async fn canceled_retranscription_keeps_current_turns() {
+        let (db, mid) = setup();
+        let rec = tempfile::tempdir().unwrap();
+        three_utterances(rec.path());
+        db.append_meeting_turn(&mid, TurnOrigin::Outros, &chrono::Utc::now().to_rfc3339(), "fala antiga").unwrap();
+        let engine = FakeEngine::default();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c2 = cancel.clone();
+        let ctx = crate::jobs::JobCtx::new(cancel, 0, move |d, _| {
+            if d == 2 {
+                c2.store(true, Ordering::SeqCst);
+            }
+        });
+        transcribe_recording(db.clone(), &mid, rec.path(), &engine, Arc::new(AtomicU64::new(0)), 100, None, None, &ctx)
+            .await
+            .unwrap();
+        assert_eq!(turn_texts(&db, &mid), vec!["fala antiga"]);
+
+        let ctx = crate::jobs::JobCtx::new(Arc::new(AtomicBool::new(false)), 0, |_, _| {});
+        let n = transcribe_recording(db.clone(), &mid, rec.path(), &engine, Arc::new(AtomicU64::new(0)), 100, None, None, &ctx)
+            .await
+            .unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(turn_texts(&db, &mid), vec!["eu 3", "eu 4", "eu 5"], "a parcial cancelada não sobra");
+    }
+
+    /// Troca atômica: com falha no meio, as falas atuais ficam intactas.
+    #[tokio::test]
+    async fn failed_retranscription_keeps_current_turns() {
+        let (db, mid) = setup();
+        let rec = tempfile::tempdir().unwrap();
+        three_utterances(rec.path());
+        db.append_meeting_turn(&mid, TurnOrigin::Outros, &chrono::Utc::now().to_rfc3339(), "fala antiga").unwrap();
+        let ctx = crate::jobs::JobCtx::new(Arc::new(AtomicBool::new(false)), 0, |_, _| {});
+        let r = transcribe_recording(db.clone(), &mid, rec.path(), &FailingEngine::default(), Arc::new(AtomicU64::new(0)), 100, None, None, &ctx).await;
+        assert!(r.is_err());
+        assert_eq!(turn_texts(&db, &mid), vec!["fala antiga"]);
     }
 
     /// Motor que leva 30 s por fala: imita o whisper local atrasado numa CPU fraca.

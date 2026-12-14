@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use crate::audio::recording::Frame;
 use crate::db::Database;
 use crate::error::{PautaError, PautaResult};
+use crate::jobs::{Job, JobKind, JobQueue};
 use crate::openai::realtime::{run_channel, ChannelConfig, RealtimeEvent};
 
 pub mod local;
@@ -120,10 +121,35 @@ pub enum EngineKind {
     Openai,
 }
 
+/// Motor local preferido, usado na reunião sigilosa e no "Transcrever depois".
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalEngine {
+    #[default]
+    WhisperCpu,
+    WhisperGpu,
+    Parakeet,
+}
+
+impl LocalEngine {
+    pub fn id(self) -> &'static str {
+        match self {
+            LocalEngine::WhisperCpu => "whisper_cpu",
+            LocalEngine::WhisperGpu => "whisper_gpu",
+            LocalEngine::Parakeet => "parakeet",
+        }
+    }
+}
+
+/// Motivo de um motor ainda não integrado.
+pub const NOT_YET_AVAILABLE: &str = "Ainda não disponível nesta versão.";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TranscriptionSettings {
-    pub engine: EngineKind,
+    /// Motor local preferido. Preferências antigas tinham `engine` (local ou OpenAI): o
+    /// campo é ignorado na leitura, porque ao vivo agora é sempre a OpenAI.
+    pub local_engine: LocalEngine,
     /// Modelo do whisper (`base`, `small`, `medium`).
     pub local_model: models::WhisperModel,
     /// Economia: só o canal Outros vai ao vivo; o canal Eu é transcrito no fim da reunião
@@ -133,13 +159,118 @@ pub struct TranscriptionSettings {
 
 impl Default for TranscriptionSettings {
     fn default() -> Self {
-        Self {
-            // Local-first quando o motor local está nesta compilação.
-            engine: if local::AVAILABLE { EngineKind::Local } else { EngineKind::Openai },
-            local_model: models::WhisperModel::Small,
-            live_only_others: false,
-        }
+        Self { local_engine: LocalEngine::WhisperCpu, local_model: models::WhisperModel::Small, live_only_others: false }
     }
+}
+
+/// Um motor como a tela de Preferências e o "Transcrever com..." o veem.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct EngineInfo {
+    /// `openai`, `whisper_cpu`, `whisper_gpu` ou `parakeet`.
+    pub id: String,
+    pub name: String,
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+    /// O modelo do motor já está no computador (a OpenAI não baixa nada: sempre `true`).
+    pub downloaded: bool,
+    /// Tamanho aproximado do download, em MB (0 = nada a baixar).
+    pub approx_mb: u32,
+    pub recommended: bool,
+    pub speed_hint: Option<String>,
+}
+
+/// A lista de motores. `has_key` = há chave da OpenAI; `model_downloaded` = o modelo do
+/// whisper escolhido já foi baixado.
+pub fn engines(has_key: bool, model_downloaded: bool, model: models::WhisperModel) -> Vec<EngineInfo> {
+    let not_yet = |id: &str, name: &str, approx_mb: u32| EngineInfo {
+        id: id.into(),
+        name: name.into(),
+        available: false,
+        unavailable_reason: Some(NOT_YET_AVAILABLE.into()),
+        downloaded: false,
+        approx_mb,
+        recommended: false,
+        speed_hint: None,
+    };
+    vec![
+        EngineInfo {
+            id: "openai".into(),
+            name: "OpenAI".into(),
+            available: has_key,
+            unavailable_reason: (!has_key).then(|| "Falta a chave da OpenAI em Preferências.".to_string()),
+            downloaded: true,
+            approx_mb: 0,
+            recommended: false,
+            speed_hint: Some("Em tempo real, na nuvem.".into()),
+        },
+        EngineInfo {
+            id: "whisper_cpu".into(),
+            name: "Whisper no processador".into(),
+            available: local::AVAILABLE,
+            unavailable_reason: (!local::AVAILABLE)
+                .then(|| "Esta versão do Pauta foi compilada sem o motor local.".to_string()),
+            downloaded: model_downloaded,
+            approx_mb: model.approx_mb(),
+            recommended: true,
+            speed_hint: None,
+        },
+        not_yet("whisper_gpu", "Whisper na placa de vídeo", model.approx_mb()),
+        not_yet("parakeet", "Parakeet", 640),
+    ]
+}
+
+/// Confere se o motor pode ser usado agora; o erro é a mensagem para a tela.
+pub fn check_engine(id: &str, has_key: bool) -> PautaResult<()> {
+    let found = engines(has_key, false, models::WhisperModel::Small).into_iter().find(|e| e.id == id);
+    match found {
+        None => Err(PautaError::Config(format!("Motor de transcrição desconhecido: {id}."))),
+        Some(e) if !e.available => Err(PautaError::Config(format!(
+            "{} não pode ser usado: {}",
+            e.name,
+            e.unavailable_reason.unwrap_or_default()
+        ))),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Põe a transcrição da gravação na fila. `engine = None` usa o motor local preferido.
+/// Motor indisponível é recusado aqui, antes de entrar na fila.
+pub fn enqueue_transcription(
+    jobs: &JobQueue,
+    db: &Database,
+    meeting_id: &str,
+    engine: Option<&str>,
+    has_key: bool,
+) -> PautaResult<Job> {
+    let id = match engine {
+        Some(e) => e.to_string(),
+        None => db.get_transcription_settings()?.local_engine.id().to_string(),
+    };
+    check_engine(&id, has_key)?;
+    jobs.enqueue(JobKind::TranscribeRecording, Some(meeting_id), Some(&id))
+}
+
+/// Fim da reunião: a sigilosa, ou a que só gravou (sem chave ou com o ao vivo fora do
+/// ar), entra sozinha na fila com o motor local preferido. `live_transcribed` = o ao
+/// vivo funcionou até o fim. `local_available` = o motor local está nesta compilação;
+/// sem ele, nada entra na fila (a pessoa usa "Transcrever depois").
+pub fn enqueue_after_stop(
+    jobs: &JobQueue,
+    db: &Database,
+    meeting_id: &str,
+    live_transcribed: bool,
+    local_available: bool,
+) -> PautaResult<Option<Job>> {
+    let summary = db.get_meeting_detail(meeting_id)?.summary;
+    if live_transcribed && !summary.confidential {
+        return Ok(None);
+    }
+    let engine = db.get_transcription_settings()?.local_engine;
+    if !local_available || engine != LocalEngine::WhisperCpu {
+        log::warn!("transcrição local depois da reunião não entrou na fila: motor {} indisponível", engine.id());
+        return Ok(None);
+    }
+    Ok(Some(jobs.enqueue(JobKind::TranscribeRecording, Some(meeting_id), Some(engine.id()))?))
 }
 
 const SETTINGS_KEY: &str = "transcription_settings";
@@ -187,13 +318,109 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_round_trip_and_default_follows_build() {
+    fn settings_round_trip_and_default_is_whisper_cpu() {
         let db = Database::open_in_memory().unwrap();
         let d = db.get_transcription_settings().unwrap();
-        assert_eq!(d.engine == EngineKind::Local, local::AVAILABLE);
-        let s = TranscriptionSettings { engine: EngineKind::Openai, local_model: models::WhisperModel::Base, live_only_others: true };
+        assert_eq!(d.local_engine, LocalEngine::WhisperCpu);
+        let s = TranscriptionSettings { local_engine: LocalEngine::WhisperCpu, local_model: models::WhisperModel::Base, live_only_others: true };
         db.set_transcription_settings(&s).unwrap();
         assert_eq!(db.get_transcription_settings().unwrap(), s);
+    }
+
+    #[test]
+    fn old_settings_with_engine_field_still_load() {
+        let db = Database::open_in_memory().unwrap();
+        db.lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO app_preferences (key, value) VALUES (?1, ?2)",
+                params![SETTINGS_KEY, r#"{"engine":"openai","local_model":"base","live_only_others":true}"#],
+            )
+            .unwrap();
+        let s = db.get_transcription_settings().unwrap();
+        assert_eq!(s.local_engine, LocalEngine::WhisperCpu);
+        assert_eq!(s.local_model, models::WhisperModel::Base);
+        assert!(s.live_only_others);
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["local_engine"], "whisper_cpu");
+    }
+
+    #[test]
+    fn engines_list_follows_the_rules_of_this_stage() {
+        let list = engines(true, false, models::WhisperModel::Small);
+        let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["openai", "whisper_cpu", "whisper_gpu", "parakeet"]);
+        let by = |id: &str| list.iter().find(|e| e.id == id).unwrap().clone();
+        assert!(by("openai").available);
+        assert_eq!(by("openai").name, "OpenAI");
+        assert_eq!(by("whisper_cpu").name, "Whisper no processador");
+        assert_eq!(by("whisper_cpu").available, local::AVAILABLE);
+        assert!(by("whisper_cpu").recommended);
+        assert!(!by("whisper_cpu").downloaded);
+        assert_eq!(by("whisper_cpu").approx_mb, models::WhisperModel::Small.approx_mb());
+        for id in ["whisper_gpu", "parakeet"] {
+            let e = by(id);
+            assert!(!e.available && !e.recommended);
+            assert_eq!(e.unavailable_reason.as_deref(), Some("Ainda não disponível nesta versão."));
+        }
+        assert_eq!(by("whisper_gpu").name, "Whisper na placa de vídeo");
+        let no_key = engines(false, true, models::WhisperModel::Small);
+        assert!(!no_key[0].available);
+        assert!(no_key[0].unavailable_reason.is_some());
+        assert!(no_key[1].downloaded);
+    }
+
+    fn meeting(db: &Database) -> String {
+        db.create_meeting(&crate::meetings::CreateMeetingInput {
+            title: "Sigilo".into(),
+            client_name: "Cliente".into(),
+            platform: crate::meetings::MeetingPlatform::Teams,
+            mode: crate::meetings::MeetingMode::Remota,
+            scope: "".into(),
+            client_key: None,
+            participants: vec![],
+            consent_confirmed: true,
+            consent_notice_text: crate::meetings::LGPD_NOTICE_TEXT.into(),
+        })
+        .unwrap()
+        .id
+    }
+
+    #[test]
+    fn confidential_meeting_is_queued_for_local_transcription_on_stop() {
+        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+        let q = JobQueue::new(db.clone(), |_| {}).unwrap();
+        let normal = meeting(&db);
+        let secret = meeting(&db);
+        let only_recorded = meeting(&db);
+        db.set_meeting_confidential(&secret, true).unwrap();
+        assert!(enqueue_after_stop(&q, &db, &normal, true, true).unwrap().is_none(), "ao vivo deu certo");
+        let j = enqueue_after_stop(&q, &db, &secret, true, true).unwrap().expect("sigilosa vai para a fila");
+        assert_eq!((j.kind, j.meeting_id.as_deref(), j.arg.as_deref()), (JobKind::TranscribeRecording, Some(secret.as_str()), Some("whisper_cpu")));
+        assert!(enqueue_after_stop(&q, &db, &only_recorded, false, true).unwrap().is_some(), "só gravou");
+        let other = meeting(&db);
+        assert!(enqueue_after_stop(&q, &db, &other, false, false).unwrap().is_none(), "sem motor local");
+    }
+
+    #[test]
+    fn transcription_request_uses_preferred_engine_and_refuses_unavailable() {
+        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+        let q = JobQueue::new(db.clone(), |_| {}).unwrap();
+        let m = meeting(&db);
+        let j = enqueue_transcription(&q, &db, &m, Some("openai"), true).unwrap();
+        assert_eq!(j.arg.as_deref(), Some("openai"));
+        assert!(enqueue_transcription(&q, &db, &m, Some("parakeet"), true).is_err());
+        assert_eq!(enqueue_transcription(&q, &db, &m, None, false).is_ok(), local::AVAILABLE);
+    }
+
+    #[test]
+    fn engine_ids_are_checked_before_queueing() {
+        assert!(check_engine("openai", true).is_ok());
+        assert!(check_engine("openai", false).unwrap_err().to_string().contains("chave"));
+        assert!(check_engine("parakeet", true).is_err());
+        assert!(check_engine("whisper_gpu", true).is_err());
+        assert!(check_engine("xyz", true).unwrap_err().to_string().contains("desconhecido"));
+        assert_eq!(check_engine("whisper_cpu", false).is_ok(), local::AVAILABLE);
     }
 
     #[test]

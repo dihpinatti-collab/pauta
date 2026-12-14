@@ -8,7 +8,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::{PautaError, PautaResult};
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 5;
+pub const CURRENT_SCHEMA_VERSION: i32 = 6;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -155,6 +155,7 @@ impl Database {
             Self::migrate_to_v3(&mut conn)?;
             Self::migrate_to_v4(&mut conn)?;
             Self::migrate_to_v5(&mut conn)?;
+            Self::migrate_to_v6(&mut conn)?;
             return Ok(());
         }
 
@@ -180,6 +181,9 @@ impl Database {
         if user_version < 5 {
             Self::migrate_to_v5(&mut conn)?;
         }
+        if user_version < 6 {
+            Self::migrate_to_v6(&mut conn)?;
+        }
 
         conn.execute_batch(
             "
@@ -192,6 +196,42 @@ impl Database {
                 ON attachments(message_id);
             ",
         )?;
+        Ok(())
+    }
+
+    /// Migração v5 -> v6: reunião sigilosa (`meetings.confidential`), hora em que o
+    /// trabalho começou a rodar (`jobs.started_at`, ms, para o tempo restante) e a área
+    /// de espera das falas de uma retranscrição (`meeting_turns_staging`).
+    fn migrate_to_v6(conn: &mut Connection) -> PautaResult<()> {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let has = |t: &str, c: &str| -> rusqlite::Result<bool> {
+            tx.query_row(
+                &format!("SELECT COUNT(*) > 0 FROM pragma_table_info('{t}') WHERE name = ?1"),
+                [c],
+                |r| r.get(0),
+            )
+        };
+        if !has("meetings", "confidential")? {
+            tx.execute_batch("ALTER TABLE meetings ADD COLUMN confidential INTEGER NOT NULL DEFAULT 0;")?;
+        }
+        if !has("jobs", "started_at")? {
+            tx.execute_batch("ALTER TABLE jobs ADD COLUMN started_at INTEGER;")?;
+        }
+        // Falas de uma retranscrição em andamento: só passam para `meeting_turns` quando
+        // ela termina com sucesso (troca atômica).
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS meeting_turns_staging (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                origin TEXT NOT NULL,
+                at_iso TEXT NOT NULL,
+                text_enc BLOB NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_meeting_turns_staging_meeting
+                ON meeting_turns_staging(meeting_id);
+            PRAGMA user_version = 6;",
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -718,5 +758,34 @@ mod tests {
         assert!(detail_a.is_read_local);
         assert_eq!(detail_a.read_at_local.as_deref(), Some("10:05"));
         assert_eq!(detail_a.replied_at_local.as_deref(), Some("10:15"));
+    }
+
+    #[test]
+    fn migration_v6_adds_confidential_and_job_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("v5.db");
+        {
+            // Banco na v5: abre, volta a versão e tira as colunas novas.
+            let db = Database::open(&f).unwrap();
+            let conn = db.lock().unwrap();
+            conn.execute_batch(
+                "ALTER TABLE meetings DROP COLUMN confidential;
+                 ALTER TABLE jobs DROP COLUMN started_at;
+                 PRAGMA user_version = 5;",
+            )
+            .ok();
+            conn.execute_batch("PRAGMA user_version = 5;").unwrap();
+        }
+        let db = Database::open(&f).unwrap();
+        let conn = db.lock().unwrap();
+        let ver: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(ver, 6);
+        let has = |t: &str, c: &str| -> bool {
+            conn.query_row(&format!("SELECT COUNT(*) > 0 FROM pragma_table_info('{t}') WHERE name = ?1"), [c], |r| r.get(0))
+                .unwrap()
+        };
+        assert!(has("meetings", "confidential"));
+        assert!(has("jobs", "started_at"));
+        assert!(has("meeting_turns_staging", "text_enc"));
     }
 }
