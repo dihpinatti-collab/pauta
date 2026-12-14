@@ -14,7 +14,7 @@ Use uma máquina Windows 11 física (ou uma VM com placa de som real), com fone 
 - Uma conta OpenAI de teste **sem créditos** (caso 3).
 - Reunião de teste autorizada: avise os participantes de que há gravação.
 - Anote: versão do Windows, versão do Pauta, dispositivos de áudio, rede e horário.
-- O motor é escolhido em **Arquivo › Preferências › Transcrição** (Local ou OpenAI). O motor local só existe em builds com a feature `whisper` (ver README); no instalador padrão ele aparece desabilitado. Nesse caso, marque os testes do motor local como "Não se aplica" e anote a versão.
+- O motor é escolhido em **Arquivo › Preferências › Transcrição** (Local ou OpenAI). O instalador oficial já traz o motor local, que é o padrão. Se ele aparecer desabilitado, o build foi feito sem a feature `whisper`: anote a versão e marque os testes do motor local como "Não se aplica".
 - Para o motor local, baixe o modelo antes (mesma tela, botão **Baixar…**, cerca de 488 MB para o `small`).
 - A gravação local cifrada é sempre feita. O áudio fica em `%APPDATA%\Pauta\recordings\<id da reunião>`, e o botão **Transcrever depois** aparece na aba **Transcrição** da reunião encerrada.
 

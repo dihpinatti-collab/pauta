@@ -3,7 +3,7 @@ Versão de teste do Pauta para Windows 11: caixa de entrada consolidada e seçã
 ## Novidades da 0.4.0
 - Reuniões gravadas e cifradas neste computador; se a transcrição cair, a gravação continua e dá para **Transcrever depois**.
 - Erros da transcrição aparecem com o motivo, acima dos diálogos, e a reunião não cai junto. Reconexão automática.
-- Motor de transcrição escolhido em Preferências › Transcrição (local ou OpenAI), com custo por hora de cada um. O motor local depende de um build com whisper (veja o README).
+- Motor de transcrição escolhido em Preferências › Transcrição (local ou OpenAI), com custo por hora de cada um. O motor local (whisper.cpp) é o padrão: baixe o modelo uma vez em Preferências › Transcrição e a transcrição passa a rodar sem internet e sem custo.
 - Opção "Transcrever ao vivo só a outra parte".
 - Ata pelo Claude da sua assinatura: servidor MCP `pauta-mcp` (artefato `pauta-mcp` do build; instruções em `docs/MCP.md`).
 - Logs sem chaves em Ajuda › Abrir pasta de logs.

@@ -169,7 +169,7 @@ Seção própria, ao lado da Entrada: lista de reuniões, ficha com Escopo, Perg
 - **Aviso obrigatório:** a reunião só é criada com o aviso confirmado ("Avisei, gravar"). O texto muda com o motor: com o local, diz que o áudio não sai do computador; com a OpenAI, que o áudio também vai à OpenAI (EUA). Os dois dizem que áudio e transcrição ficam cifrados por 90 dias e podem ser excluídos.
 - **Gravação local:** sempre ligada. O áudio de cada canal vai primeiro para a gravação cifrada e só depois para a transcrição, que nunca segura a captura. Se a transcrição cair (rede, créditos, chave), a reunião continua gravando; ao final, **Transcrever depois** (aba Transcrição) refaz as falas a partir da gravação.
 - **Motores de transcrição** (Preferências › Transcrição), atrás da interface `TranscriptionEngine`:
-  - **Local (whisper.cpp, `whisper-rs`)**: idioma `pt`, `initial_prompt` com o vocabulário tributário, sem custo e sem enviar áudio. Precisa do modelo baixado (base 148 MB, small 488 MB, medium 1,5 GB) e de um build com a feature `whisper` (veja abaixo).
+  - **Local (whisper.cpp, `whisper-rs`)**: idioma `pt`, `initial_prompt` com o vocabulário tributário, sem custo e sem enviar áudio. Precisa do modelo baixado (base 148 MB, small 488 MB, medium 1,5 GB) O instalador oficial já vem com ele e é o motor padrão.
   - **OpenAI Realtime**: `session.update` tipo `transcription`, PCM 24 kHz, idioma `pt` e dica de vocabulário. Cerca de US$ 1,02 por hora por canal ao vivo.
   - O fim de cada fala vem do silêncio local. Um filtro descarta no canal Outros o eco da fala do diretor.
 - **Economia:** "Transcrever ao vivo só a outra parte" manda ao vivo só o canal Outros; o canal Eu é transcrito da gravação no fim da reunião e encaixado pelo horário.
@@ -183,15 +183,16 @@ Seção própria, ao lado da Entrada: lista de reuniões, ficha com Escopo, Perg
 - **Treinamento:** exercícios ligados à base, com correção local por conceitos. Os de mais lacunas aparecem primeiro.
 
 ### Motor local: build com whisper
-O instalador padrão sai **sem** o motor local (feature `whisper` desligada), porque o `whisper-rs` compila o whisper.cpp e precisa de CMake e do `libclang` (LLVM) no build. Para gerar um build com ele:
+O motor local fica na feature `whisper` do Cargo. O CI do instalador compila e testa com ela (passo obrigatório). O `whisper-rs` compila o whisper.cpp e precisa de CMake e do `libclang` (LLVM). Sem `GGML_NATIVE=OFF`, o whisper.cpp seria otimizado para a CPU de quem compila e poderia travar ("instrução ilegal") em outras máquinas; com ele, usa a base AVX/AVX2/FMA, presente em todo PC com Windows 11. Build local igual ao do CI:
 
 ```powershell
 winget install LLVM.LLVM Kitware.CMake
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+$env:GGML_NATIVE = "OFF"
 npm run tauri build -- --features whisper
 ```
 
-O CI compila e testa a feature num passo que não bloqueia o instalador. Quando esse passo estiver verde de forma estável, a feature pode entrar no build padrão.
+Sem a feature (`npm run tauri build` puro), o app funciona igual, mas Preferências › Transcrição oferece só a OpenAI.
 
 ### Status honesto
 - **Testado (Windows, sem chamada real):** 133 testes unitários Rust em `cargo test --no-default-features --lib`, mais os de antes (Docker: 94/94). Incluem teto e persistência do gasto, chave cifrada, `store: false`, protocolo Realtime contra servidor WebSocket falso, filtro de eco, pipeline de perguntas (diretor ignorado, repetição, base inválida sem custo, citação inventada descartada), motor ao vivo com dois canais, pausa e recusa no teto, normas, importadores e treinamento.

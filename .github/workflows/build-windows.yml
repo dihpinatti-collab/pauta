@@ -16,6 +16,11 @@ jobs:
       actions: read
     env:
       SIGN: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.SIGNPATH_API_TOKEN != '' }}
+      # Motor local (whisper.cpp via whisper-rs): bindgen precisa do libclang do runner.
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      # Nunca otimizar para a CPU do runner: o instalador roda em outras máquinas. Com
+      # GGML_NATIVE=OFF o ggml usa a base AVX/AVX2/FMA/F16C, presente em todo PC com Windows 11.
+      GGML_NATIVE: "OFF"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,16 +34,11 @@ jobs:
         run: |
           npm run build
           cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
-      - name: Motor local (whisper) compila? (não bloqueia o build)
-        # whisper-rs precisa de CMake e libclang; o runner Windows já tem os dois. A
-        # feature fica desligada no instalador até este passo ficar verde de forma estável.
-        continue-on-error: true
+      - name: Testar o motor local (whisper)
         shell: bash
-        env:
-          LIBCLANG_PATH: C:\Program Files\LLVM\bin
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features whisper transcription
       - name: Compilar o executável
-        run: npm run tauri build -- --no-bundle
+        run: npm run tauri build -- --no-bundle --features whisper
 
       # Assinatura gratuita da SignPath Foundation (ver CODE_SIGNING_POLICY.md).
       # Só em tag v* e só quando os segredos SIGNPATH_* estão cadastrados; sem eles, o build segue sem assinar.
@@ -68,7 +68,7 @@ jobs:
         run: cp signed-app/pauta.exe src-tauri/target/release/pauta.exe
 
       - name: Gerar instaladores .msi e .exe (Tauri 2)
-        run: npm run tauri bundle
+        run: npm run tauri bundle -- --features whisper
 
       - name: Enviar instaladores para assinar
         id: unsigned-installers
