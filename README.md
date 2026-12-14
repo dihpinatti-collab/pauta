@@ -162,7 +162,7 @@ docker compose -f docker/docker-compose.test.yml down
 
 ## 8. Reuniões (branch `feat/reunioes`)
 
-Seção própria, ao lado da Entrada: lista de reuniões, ficha com Escopo, Perguntas do cliente, Transcrição e Ata, e a gaveta **Agente** (`Ctrl+J`) para a reunião ao vivo. Exceção paga aprovada pelo diretor: OpenAI, teto de US$ 50/mês.
+Seção própria, ao lado da Entrada: lista de reuniões, ficha com Escopo, Perguntas do cliente, Transcrição e Ata, a gaveta **Reunião** (`Ctrl+J`) com o controle da gravação, as perguntas do cliente e a fila, e a seção **Normas** no menu. O menu **Reuniões** reúne gaveta, normas, treinamento e OpenAI e custos. Exceção paga aprovada pelo diretor: OpenAI, teto de US$ 50/mês.
 
 ### Como funciona
 - **Dois canais:** Eu (microfone do diretor) e Outros (áudio do computador). Só falas do canal Outros viram pergunta do cliente.
@@ -178,7 +178,7 @@ Seção própria, ao lado da Entrada: lista de reuniões, ficha com Escopo, Perg
 - **Perguntas:** a classificação é local e sem custo. Pergunta repetida não é respondida de novo. A busca usa só normas **conferidas**, de domínio oficial (lista fechada), revisadas há no máximo 120 dias e já vigentes. Sem base válida, a pergunta fica pendente e nada vai à OpenAI.
 - **Respostas:** Responses API com `store: false`. A IA recebe só os trechos numerados. Toda citação `[n]` é conferida contra o trecho; resposta sem citação conferida é descartada. A resposta é sempre sugestão (selo "Não revisado").
 - **Pergunta para e-mail:** monta um rascunho no compositor. Nada sai sem o clique em **Enviar**.
-- **Teto:** o gasto fica no SQLite e não zera ao reiniciar. Aviso aos 80%. No teto, toda chamada paga é recusada antes de sair, e a reunião ao vivo para de enviar áudio. O diretor pode liberar o mês em Agente › OpenAI e custos. O áudio enviado entra no teto a cada 30 s.
+- **Teto:** o gasto fica no SQLite e não zera ao reiniciar. Aviso aos 80%. No teto, toda chamada paga é recusada antes de sair, e a reunião ao vivo para de enviar áudio. O diretor pode liberar o mês em Reuniões › OpenAI e custos. O áudio enviado entra no teto a cada 30 s.
 - **Base de normas:** importa PDF, DOCX, XLSX, TXT e MD com limite real de bytes. Tudo entra **pendente**. Só depois de conferir o texto na fonte o diretor marca "Conferi hoje". A base de exemplo própria (LC 214/2025, EC 132/2023, orientação RFB) também entra pendente, porque os trechos são resumos e não texto literal. O `seed.json` do Diego Copilot só pode ser importado depois da autorização do autor.
 - **Treinamento:** exercícios ligados à base, com correção local por conceitos. Os de mais lacunas aparecem primeiro.
 
@@ -206,7 +206,7 @@ O `.cargo/config.toml` da raiz liga o runtime C/C++ estático (`+crt-static` e `
 - **Não testado:** o ramo Windows da captura (`wasapi`) não compila no Docker Linux. Ele só é compilado no workflow `windows-latest` e só funciona de fato no Windows 11, com dispositivos reais.
 
 ### Homologação real (só com autorização do diretor; gasta crédito da OpenAI)
-1. Confirmar na documentação oficial da OpenAI os nomes atuais dos modelos e ajustar em Agente › OpenAI e custos. Padrões: `gpt-live-transcribe`, `gpt-5.4-mini` e `text-embedding-3-small`.
+1. Confirmar na documentação oficial da OpenAI os nomes atuais dos modelos e ajustar em Reuniões › OpenAI e custos. Padrões: `gpt-live-transcribe`, `gpt-5.4-mini` e `text-embedding-3-small`.
 2. Conferir na página de preços os valores por minuto de áudio e por milhão de tokens. Ajustar a tabela se mudar (`Pricing`, preferência `openai_pricing`).
 3. Cadastrar a chave de um projeto OpenAI com limite de gasto também configurado no painel da OpenAI.
 4. Fazer uma reunião de teste interna de 5 minutos, com fone de ouvido, e conferir: a transcrição dos dois canais, a ausência de eco, uma pergunta com resposta citada e o custo registrado.

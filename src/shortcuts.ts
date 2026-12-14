@@ -21,7 +21,7 @@ export function setupShortcuts(handlers: {
       return;
     }
 
-    // Ctrl+J abre e fecha a gaveta do Agente.
+    // Ctrl+J abre e fecha a gaveta da Reunião.
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
       e.preventDefault();
       handlers.onToggleAgent();

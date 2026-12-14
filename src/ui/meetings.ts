@@ -594,7 +594,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     return liveStopping ? "Encerrando…" : livePaused ? "Pausada" : "Gravando";
   }
 
-  /** Controles da reunião ao vivo, iguais na gaveta do Agente e na tela da reunião. */
+  /** Controles da reunião ao vivo, iguais na gaveta da Reunião e na tela da reunião. */
   function liveButtons() {
     const off = liveStopping ? " disabled" : "";
     return `<button class="btn" type="button" data-live-pause${off}><svg class="i"><use href="#i-pause"/></svg>${livePaused ? "Retomar" : "Pausar"}</button>
@@ -799,7 +799,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
           ? ""
           : "O modelo de transcrição local ainda não foi baixado: a reunião só grava e a transcrição fica para depois. Baixe em Preferências › Transcrição."
         : status && !status.has_key
-          ? "Chave da OpenAI não cadastrada: a reunião só grava e a transcrição fica para depois. Informe em Agente › OpenAI e custos."
+          ? "Chave da OpenAI não cadastrada: a reunião só grava e a transcrição fica para depois. Informe em Reuniões › OpenAI e custos."
           : "";
     const d = recDialog();
     let mode: MeetingMode = "remota";
@@ -968,7 +968,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         break;
       case "error":
         liveError = u.message;
-        // Persistente e acima dos modais: antes só aparecia com a gaveta do Agente aberta.
+        // Persistente e acima dos modais: antes só aparecia com a gaveta lateral aberta.
         hooks.toast(`Falha na transcrição ao vivo: ${u.message}`, "error");
         break;
       case "ended":
