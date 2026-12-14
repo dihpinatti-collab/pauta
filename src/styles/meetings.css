@@ -87,6 +87,7 @@
 .check { display: flex; gap: 8px; align-items: flex-start; color: var(--ink); }
 .check input { margin: 2px 0 0; accent-color: var(--stamp-deep); }
 .check small { display: block; color: var(--ink-3); font-size: 12px; }
+.notice-line { margin: 0; color: var(--ink-3); font-size: 12.5px; line-height: 1.45; }
 .warn-line { margin: 0; color: var(--warn); font-size: 12.5px; }
 
 /* Gravar */

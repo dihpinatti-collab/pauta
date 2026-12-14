@@ -25,6 +25,10 @@ pub struct AttachmentBinary {
     pub content: Vec<u8>,
 }
 
+
+/// Prazos que as Preferências oferecem para os cartões do painel (0 = nunca somem).
+pub const CARD_TTL_CHOICES: [u32; 5] = [0, 20, 60, 120, 300];
+
 impl Database {
     pub fn insert_account(&self, account: &Account) -> PautaResult<()> {
         let conn = self.lock()?;
@@ -565,7 +569,9 @@ impl Database {
         Ok(val.as_deref() == Some("true"))
     }
 
-    /// "Mostrar barra flutuante durante a gravação": ligada por padrão.
+    /// "Abrir o painel ao começar a gravar": ligada por padrão. A chave no banco continua
+    /// `show_minibar`, do tempo em que era a barra mínima.
+
     pub fn get_show_minibar(&self) -> PautaResult<bool> {
         let conn = self.lock()?;
         let val: Option<String> = conn
@@ -580,6 +586,28 @@ impl Database {
             "INSERT INTO app_preferences (key, value) VALUES ('show_minibar', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![if enabled { "true" } else { "false" }],
+        )?;
+        Ok(())
+    }
+
+    /// Em quantos segundos um cartão de pergunta some do painel (0 = nunca). Padrão: 60.
+    pub fn get_card_ttl_secs(&self) -> PautaResult<u32> {
+        let conn = self.lock()?;
+        let val: Option<String> = conn
+            .query_row("SELECT value FROM app_preferences WHERE key = 'card_ttl_secs'", [], |r| r.get(0))
+            .optional()?;
+        Ok(val.and_then(|v| v.parse().ok()).filter(|v| CARD_TTL_CHOICES.contains(v)).unwrap_or(60))
+    }
+
+    pub fn set_card_ttl_secs(&self, secs: u32) -> PautaResult<()> {
+        if !CARD_TTL_CHOICES.contains(&secs) {
+            return Err(crate::error::PautaError::Config(format!("Prazo dos cartões inválido: {secs} s.")));
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO app_preferences (key, value) VALUES ('card_ttl_secs', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![secs.to_string()],
         )?;
         Ok(())
     }
@@ -628,6 +656,10 @@ mod preferencias_tests {
     #[test]
     fn barra_flutuante_ligada_por_padrao_e_guardada() {
         let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.get_card_ttl_secs().unwrap(), 60);
+        db.set_card_ttl_secs(0).unwrap();
+        assert_eq!(db.get_card_ttl_secs().unwrap(), 0);
+        assert!(db.set_card_ttl_secs(7).is_err());
         assert!(db.get_show_minibar().unwrap());
         db.set_show_minibar(false).unwrap();
         assert!(!db.get_show_minibar().unwrap());

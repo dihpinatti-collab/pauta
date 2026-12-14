@@ -63,12 +63,18 @@ pub struct InboxCounts {
     pub archived: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct AppPreferences {
     pub mark_read_on_server: bool,
-    /// Barra flutuante durante a gravação (ligada por padrão).
+    /// Abrir o painel da bandeja ao começar a gravar (ligada por padrão). O nome vem do
+    /// tempo da barra mínima, que o painel substituiu.
     pub show_minibar: bool,
+    /// Em quantos segundos um cartão de pergunta some do painel (0 = nunca).
+    pub card_ttl_secs: u32,
 }
+
+/// Preferências mudaram: o painel da bandeja relê o prazo dos cartões.
+pub const PREFS_EVENT: &str = "pauta://prefs";
 
 #[derive(Debug, Deserialize)]
 pub struct SendReplyInput {
@@ -420,7 +426,17 @@ pub fn get_preferences(state: State<'_, AppState>) -> PautaResult<AppPreferences
     Ok(AppPreferences {
         mark_read_on_server: state.db.get_mark_read_on_server()?,
         show_minibar: state.db.get_show_minibar()?,
+        card_ttl_secs: state.db.get_card_ttl_secs()?,
     })
+}
+
+#[tauri::command]
+pub fn set_card_ttl(app: tauri::AppHandle, state: State<'_, AppState>, secs: u32) -> PautaResult<AppPreferences> {
+    use tauri::Emitter;
+    state.db.set_card_ttl_secs(secs)?;
+    let prefs = get_preferences(state)?;
+    let _ = app.emit(PREFS_EVENT, &prefs);
+    Ok(prefs)
 }
 
 #[tauri::command]
@@ -432,10 +448,7 @@ pub fn set_show_minibar(state: State<'_, AppState>, enabled: bool) -> PautaResul
 #[tauri::command]
 pub fn set_mark_read_on_server(state: State<'_, AppState>, enabled: bool) -> PautaResult<AppPreferences> {
     state.db.set_mark_read_on_server(enabled)?;
-    Ok(AppPreferences {
-        mark_read_on_server: enabled,
-        show_minibar: state.db.get_show_minibar()?,
-    })
+    get_preferences(state)
 }
 
 async fn resolve_imap_auth(account: &Account, token_cache: &TokenCache) -> PautaResult<ImapAuth> {

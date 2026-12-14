@@ -556,6 +556,7 @@ async function bootstrap(): Promise<void> {
   const prefsDlg = document.getElementById("prefsDlg") as HTMLDialogElement;
   const prefCheckbox = document.getElementById("prefMarkReadServer") as HTMLInputElement;
   const prefMinibar = document.getElementById("prefShowMinibar") as HTMLInputElement;
+  const prefCardTtl = document.getElementById("prefCardTtl") as HTMLSelectElement;
   const closePrefs = () => {
     if (prefsDlg.open) prefsDlg.close();
   };
@@ -564,9 +565,11 @@ async function bootstrap(): Promise<void> {
       const prefs = await api.getPreferences();
       prefCheckbox.checked = prefs.mark_read_on_server;
       prefMinibar.checked = prefs.show_minibar;
+      prefCardTtl.value = String(prefs.card_ttl_secs);
     } catch {
       prefCheckbox.checked = false;
       prefMinibar.checked = true;
+      prefCardTtl.value = "60";
     }
     if (!prefsDlg.open) prefsDlg.showModal();
   };
@@ -575,6 +578,9 @@ async function bootstrap(): Promise<void> {
   });
   prefMinibar.addEventListener("change", () => {
     void api.setShowMinibar(prefMinibar.checked);
+  });
+  prefCardTtl.addEventListener("change", () => {
+    void api.setCardTtl(Number(prefCardTtl.value));
   });
   document.getElementById("prefsClose")?.addEventListener("click", closePrefs);
   document.getElementById("prefsOk")?.addEventListener("click", closePrefs);
@@ -617,8 +623,9 @@ async function bootstrap(): Promise<void> {
   document.getElementById("secMeet")?.addEventListener("click", () => void meetingsView?.enter("all"));
   document.getElementById("newMeeting")?.addEventListener("click", () => meetingsView?.openNewMeeting());
 
-  // Bandeja, flyout e Ctrl+Alt+G: abrem aqui o diálogo de nova reunião (com o aviso LGPD).
+  // "Nova gravação" pedida de fora da janela abre aqui o Preparar; "Revisar" no painel abre a reunião.
   void meetingsApi.onOpenNewMeeting((mode) => meetingsView?.openNewMeeting(mode ?? undefined));
+  void meetingsApi.onOpenMeeting((id) => meetingsView?.openMeeting(id));
   // "Fila" no menu da bandeja abre a Fila de trabalhos.
   void meetingsApi.onOpenDrawer(() => meetingsView?.openQueue());
   // "Sair" na bandeja com gravação em andamento.

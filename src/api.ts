@@ -89,8 +89,10 @@ export interface InboxCounts {
 
 export interface AppPreferences {
   mark_read_on_server: boolean;
-  /** Barra flutuante durante a gravação (ligada por padrão). */
+  /** Abrir o painel da bandeja ao começar a gravar (ligada por padrão). */
   show_minibar: boolean;
+  /** Em quantos segundos um cartão de pergunta some do painel (0 = nunca). */
+  card_ttl_secs: number;
 }
 
 export interface SendOutcome {
@@ -488,11 +490,14 @@ function createPreviewMock() {
       unread: details.filter((m) => m.folder === "inbox" && !m.is_read_local).length,
       archived: details.filter((m) => m.folder === "archive").length,
     }),
-    getPreferences: async (): Promise<AppPreferences> => ({ mark_read_on_server: false, show_minibar: true }),
-    setShowMinibar: async (enabled: boolean): Promise<AppPreferences> => ({ mark_read_on_server: false, show_minibar: enabled }),
+    getPreferences: async (): Promise<AppPreferences> => ({ mark_read_on_server: false, show_minibar: true, card_ttl_secs: 60 }),
+    setShowMinibar: async (enabled: boolean): Promise<AppPreferences> => ({ mark_read_on_server: false, show_minibar: enabled, card_ttl_secs: 60 }),
+    setCardTtl: async (secs: number): Promise<AppPreferences> => ({ mark_read_on_server: false, show_minibar: true, card_ttl_secs: secs }),
+    onPrefsChanged: async (_handler: (p: AppPreferences) => void) => () => {},
     setMarkReadOnServer: async (enabled: boolean): Promise<AppPreferences> => ({
       mark_read_on_server: enabled,
       show_minibar: true,
+      card_ttl_secs: 60,
     }),
     sendReply: async (input: { message_id: string; to: string; subject: string; body_text: string }): Promise<SendOutcome> => {
       const m = details.find((x) => x.id === input.message_id);
@@ -558,6 +563,9 @@ export const api = mockApi ?? {
   getInboxCounts: () => invoke<InboxCounts>("get_inbox_counts"),
   getPreferences: () => invoke<AppPreferences>("get_preferences"),
   setShowMinibar: (enabled: boolean) => invoke<AppPreferences>("set_show_minibar", { enabled }),
+  setCardTtl: (secs: number) => invoke<AppPreferences>("set_card_ttl", { secs }),
+  /** Preferências mudaram em outra janela (ex.: prazo dos cartões, ouvido pelo painel). */
+  onPrefsChanged: (handler: (p: AppPreferences) => void) => listen<AppPreferences>("pauta://prefs", (e) => handler(e.payload)),
   setMarkReadOnServer: (enabled: boolean) =>
     invoke<AppPreferences>("set_mark_read_on_server", { enabled }),
   sendReply: (input: { message_id: string; to: string; subject: string; body_text: string }) =>

@@ -232,6 +232,9 @@ export type LiveUpdate =
   | { kind: "partial"; origin: TurnOrigin; text: string }
   | { kind: "turn"; turn: MeetingTurn }
   | { kind: "question"; question: MeetingQuestion }
+  /** Pergunta do cliente com base na norma: a resposta está sendo buscada. A pergunta pronta
+   *  chega depois em `question`, com o mesmo `at_iso`. */
+  | { kind: "searching"; excerpt: string; at_iso: string }
   | { kind: "cost"; month_spent_usd: number; month_limit_usd: number; warn: boolean }
   | { kind: "error"; message: string }
   /** Nenhuma voz captada desde o início: microfone ou saída de áudio errados. */
@@ -240,6 +243,16 @@ export type LiveUpdate =
   | { kind: "ended" }
   /** Só a outra parte foi ao vivo: o canal Eu foi transcrito da gravação depois do fim. */
   | { kind: "backfilled"; turns: number };
+
+/** ✦ no painel: a resposta aprofundada, só com o que passou na conferência das citações. */
+export interface Deepening {
+  why: string[];
+  who: { agent: string; action: string }[];
+  /** Pontos que a base não cobre. */
+  gaps: string[];
+  sources: QuestionSource[];
+  cost_usd: number;
+}
 
 export interface ContextSuggestion {
   title: string | null;
@@ -284,6 +297,8 @@ export interface MeetingsApi {
   createMeeting(input: CreateMeetingInput): Promise<MeetingSummary>;
   deleteMeeting(meetingId: string): Promise<void>;
   setQuestionState(questionId: string, value: QuestionState): Promise<void>;
+  /** ✦ Aprofundar a resposta (chamada paga, sob demanda). */
+  deepenQuestion(meetingId: string, questionId: string): Promise<Deepening>;
   saveMinutes(meetingId: string, draft: string, approved: boolean): Promise<unknown>;
   getLiveStatus(): Promise<LiveStatus>;
   startLive(meetingId: string): Promise<LiveStatus>;
@@ -307,7 +322,9 @@ export interface MeetingsApi {
   /** Bandeja e atalhos: abrir a janela principal, nova gravação (só abre o diálogo), sair. */
   showMainWindow(): Promise<void>;
   openNewRecording(mode: MeetingMode | null): Promise<void>;
-  hideMinibar(): Promise<void>;
+  /** Mostra a janela principal na reunião (o "Revisar" do painel). */
+  openMeetingInMain(meetingId: string): Promise<void>;
+  onOpenMeeting(handler: (meetingId: string) => void): Promise<UnlistenFn>;
   quitApp(): Promise<void>;
   onOpenNewMeeting(handler: (mode: MeetingMode | null) => void): Promise<UnlistenFn>;
   onConfirmQuit(handler: () => void): Promise<UnlistenFn>;
@@ -345,6 +362,7 @@ const realApi: MeetingsApi = {
   createMeeting: (input) => invoke("create_meeting", { input }),
   deleteMeeting: (meetingId) => invoke("delete_meeting", { meetingId }),
   setQuestionState: (questionId, value) => invoke("set_question_state", { questionId, value }),
+  deepenQuestion: (meetingId, questionId) => invoke("deepen_question", { meetingId, questionId }),
   saveMinutes: (meetingId, draft, approved) => invoke("save_minutes", { meetingId, draft, approved }),
   getLiveStatus: () => invoke("get_live_status"),
   startLive: (meetingId) => invoke("start_live_meeting", { meetingId }),
@@ -363,7 +381,8 @@ const realApi: MeetingsApi = {
   onLiveState: (handler) => listen<LiveSnapshot>("pauta://live-state", (e) => handler(e.payload)),
   showMainWindow: () => invoke("show_main_window"),
   openNewRecording: (mode) => invoke("open_new_recording", { mode }),
-  hideMinibar: () => invoke("hide_minibar"),
+  openMeetingInMain: (meetingId) => invoke("open_meeting_in_main", { meetingId }),
+  onOpenMeeting: (handler) => listen<string>("pauta://open-meeting", (e) => handler(e.payload)),
   quitApp: () => invoke("quit_app"),
   onOpenNewMeeting: (handler) => listen<MeetingMode | null>("pauta://open-new-meeting", (e) => handler(e.payload)),
   onConfirmQuit: (handler) => listen("pauta://confirm-quit", () => handler()),
@@ -565,14 +584,17 @@ function createMock(): MeetingsApi {
   };
   let liveId: string | null = null;
   let liveTimers: number[] = [];
+  // A busca e a pergunta pronta compartilham o horário da fala, como no backend.
+  let askedAt = "";
   const script: [number, LiveUpdate | (() => LiveUpdate)][] = [
     [2500, { kind: "partial", origin: "outros", text: "Bom dia, aqui é a Marina, da Cliente…" }],
     [4500, () => turn("outros", "Bom dia, aqui é a Marina, da Cliente Exemplo.")],
     [8000, () => turn("diretor", "Bom dia, Marina. Pode falar.")],
     [12000, () => turn("outros", "Como fica a cláusula 7.2 na transição do IBS?")],
+    [12200, () => ({ kind: "searching", excerpt: "Como fica a cláusula 7.2 na transição do IBS?", at_iso: (askedAt = new Date().toISOString()) })],
     [14000, () => ({
       kind: "question",
-      question: { id: `q${Date.now()}`, seq: 1, excerpt: "Como fica a cláusula 7.2 na transição do IBS?", at_iso: new Date().toISOString(), state: "pendente", answer: "Na transição, o contrato deve prever o repasse do IBS conforme o cronograma de alíquotas [1].", sources: [cite] },
+      question: { id: `q${Date.now()}`, seq: 1, excerpt: "Como fica a cláusula 7.2 na transição do IBS?", at_iso: askedAt, state: "pendente", answer: "Na transição, o contrato deve prever o repasse do IBS conforme o cronograma de alíquotas [1].", sources: [cite] },
     })],
     [15000, { kind: "cost", month_spent_usd: 14.31, month_limit_usd: 50, warn: false }],
     [18000, () => turn("diretor", "Isso. O cronograma vai de 2029 a 2032.")],
@@ -705,7 +727,18 @@ function createMock(): MeetingsApi {
     },
     showMainWindow: async () => {},
     openNewRecording: async () => {},
-    hideMinibar: async () => {},
+    openMeetingInMain: async () => {},
+    onOpenMeeting: async () => () => {},
+    deepenQuestion: async () => {
+      await new Promise((r) => setTimeout(r, 1500));
+      return {
+        why: ["Exemplo da demonstração: na transição, o crédito acompanha o tributo efetivamente pago na aquisição."],
+        who: [{ agent: "Cliente", action: "separar as notas por período antes do fechamento." }],
+        gaps: ["Prazo da separação."],
+        sources: [],
+        cost_usd: 0,
+      };
+    },
     quitApp: async () => {},
     onOpenNewMeeting: async () => () => {},
     onConfirmQuit: async () => () => {},

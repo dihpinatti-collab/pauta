@@ -1,7 +1,7 @@
 //! Estado da reunião ao vivo visto de fora: relógio com pausas, o retrato que vai no
 //! evento `pauta://live-state` e o que a bandeja mostra (ícone e dica).
 //!
-//! Independente de Tauri, para que a janela principal, o flyout, a barra mínima e o menu
+//! Independente de Tauri, para que a janela principal, o painel da bandeja e o menu
 //! da bandeja leiam a mesma conta e fiquem coerentes entre si.
 
 use serde::Serialize;
