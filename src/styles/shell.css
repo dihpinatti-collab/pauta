@@ -1,64 +1,62 @@
-/* Janelas pequenas da bandeja: flyout e barra mínima. Calmas: sem animação chamativa,
-   só o ponto de gravação tem cor. */
+/* Janelas pequenas da bandeja: painel (flyout) e barra mínima. Vidro e botões do app;
+   só o ponto de gravação tem cor. Sem animação, então nada a reduzir em prefers-reduced-motion. */
 * { box-sizing: border-box; }
 html, body { margin: 0; font: 13px/1.4 var(--sans); color: var(--ink); }
 .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.muted { color: var(--ink-3); font-size: 12px; margin: 4px 0; }
 [hidden] { display: none !important; }
 
 .btn {
-  font: inherit; color: var(--ink); background: var(--button-face-low);
-  border: 1px solid var(--chrome-edge); border-radius: 6px; padding: 4px 10px; cursor: default;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; padding: 0 12px; font: inherit; color: var(--ink); cursor: default;
+  border: 1px solid var(--chrome-edge); border-radius: 7px;
+  background: linear-gradient(#FFFFFF, var(--button-face-low));
+  box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(52, 78, 104, 0.1);
 }
-.btn:hover:not(:disabled) { background: var(--chrome-hi); }
-.btn:active:not(:disabled) { background: var(--button-pressed); }
-.btn:disabled { opacity: 0.5; }
+.btn:hover:not(:disabled) { background: #fff; }
+.btn:active:not(:disabled) { background: var(--button-pressed); box-shadow: inset 0 1px 2px rgba(52, 78, 104, 0.18); }
+.btn:disabled { color: var(--ink-3); opacity: 0.55; }
+.btn.primary {
+  background: linear-gradient(var(--stamp-primary-top), var(--stamp-deep));
+  border-color: var(--stamp-deep); color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 3px rgba(70, 100, 127, 0.3);
+}
+.btn.primary:hover:not(:disabled) { background: var(--stamp-primary-hover); }
+.btn.primary:active:not(:disabled) { background: var(--stamp-deep); }
 .btn.danger { color: var(--urgent); }
-.btn.link { border-color: transparent; background: transparent; color: var(--stamp-deep); }
-.btn.icon { border-color: transparent; background: transparent; padding: 2px 6px; color: var(--ink-3); }
+.btn.danger.armed { background: var(--urgent); border-color: var(--urgent-deep); color: #fff; }
+.btn.link { border-color: transparent; background: transparent; box-shadow: none; color: var(--stamp-deep); padding: 0 6px; }
+.btn.link:hover:not(:disabled) { background: var(--stamp-tint); }
 .btn:focus-visible { outline: 2px solid var(--stamp); outline-offset: 1px; }
 
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--chrome-lo); flex: none; }
 .rec .dot { background: var(--urgent); }
-.paused .dot { background: var(--warn); }
+.paused .dot { background: var(--ink-3); }
 .stopping .dot { background: var(--stamp); }
 
-.row { display: flex; gap: var(--u); }
-.question .q { font-weight: 600; margin: 0 0 6px; }
-.question .a { margin: 0 0 6px; }
-.question .src { color: var(--ink-2); font-size: 12px; margin: 0 0 8px; }
-
-/* Flyout */
-body.flyout { background: var(--chrome-solid); border: 1px solid var(--chrome-edge); height: 100vh; overflow: hidden; }
-.flyout main { display: flex; flex-direction: column; gap: 10px; padding: 16px; height: 100%; position: relative; }
-.flyout .state { display: flex; align-items: center; gap: var(--u); font-size: 14px; }
-.flyout .state .num { margin-left: auto; font-size: 15px; }
-.flyout .client { margin: 0; color: var(--ink-2); min-height: 1.4em; }
-.flyout #idle { display: flex; flex-direction: column; gap: var(--u); }
-.flyout #idle .btn { text-align: left; padding: 8px 12px; }
-.flyout #live { display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
-.flyout h2 { font-size: 12px; font-weight: 600; color: var(--ink-3); margin: 6px 0 0; }
-.flyout .question { background: var(--paper); border: 1px solid var(--rule); border-radius: var(--r); padding: 12px; overflow: auto; flex: 1; }
-.flyout footer { margin-top: auto; display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
-.flyout footer .jobs { flex: 1; font-size: 12px; color: var(--ink-3); }
-.confirm {
-  position: absolute; inset: auto 12px 12px 12px; background: var(--paper); border: 1px solid var(--chrome-edge);
-  border-radius: var(--r); padding: 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.16);
+/* Painel da bandeja */
+body.flyout { background: var(--drawer-glass); border: 1px solid rgba(70, 90, 110, 0.3); height: 100vh; overflow: hidden; }
+.flyout main { display: flex; flex-direction: column; height: 100%; padding: 14px 16px 10px; }
+.flyout .top { display: flex; align-items: center; gap: 8px; }
+.flyout .top b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flyout .clock { margin-left: auto; font-size: 20px; font-weight: 600; }
+.flyout .sub { margin: 2px 0 12px; color: var(--ink-2); }
+.flyout .acts { display: flex; gap: 8px; }
+.flyout .acts .btn { flex: 1; }
+.flyout .btn.wide { width: 100%; height: 32px; }
+.flyout .foot {
+  display: flex; justify-content: space-between; align-items: center; margin-top: auto;
+  padding-top: 8px; border-top: 1px solid var(--chrome-lo); color: var(--ink-3); font-size: 12px;
 }
-.confirm p { margin: 6px 0 10px; color: var(--ink-2); }
-.confirm .row { justify-content: flex-end; }
+.flyout .foot .btn { height: 24px; font-size: 12px; }
 
 /* Barra mínima */
 body.minibar { background: transparent; overflow: hidden; }
 .minibar .bar {
-  height: 44px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px;
-  background: var(--chrome-solid); border: 1px solid var(--chrome-edge); border-radius: 22px; user-select: none;
+  height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; user-select: none;
+  background: var(--drawer-glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(70, 90, 110, 0.3); border-radius: 10px;
 }
-.minibar .bar b { font-weight: 600; }
-.minibar .bar .num { margin-right: auto; color: var(--ink-2); }
-.minibar .bar .btn { padding: 3px 8px; }
-.minibar .panel {
-  margin-top: 6px; height: 170px; overflow: auto; padding: 12px; position: relative;
-  background: var(--chrome-solid); border: 1px solid var(--chrome-edge); border-radius: var(--r);
-}
-.confirm.inline { position: static; box-shadow: none; }
+.minibar .clock { font-size: 15px; font-weight: 600; }
+.minibar .grow { flex: 1; align-self: stretch; }
+.minibar .bar .btn { height: 26px; padding: 0 10px; }
+.minibar .bar .btn.link { padding: 0 6px; }

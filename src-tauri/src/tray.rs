@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tauri::LogicalSize;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -34,13 +35,17 @@ pub const OPEN_DRAWER_EVENT: &str = "pauta://open-drawer";
 const TRAY_ID: &str = "pauta";
 const FLYOUT: &str = "flyout";
 const MINIBAR: &str = "minibar";
+const FLYOUT_W: f64 = 300.0;
+const FLYOUT_IDLE_H: f64 = 116.0;
+const FLYOUT_LIVE_H: f64 = 172.0;
 
 /// Itens do menu que mudam com o estado e o que a bandeja precisa lembrar.
 #[derive(Default)]
 pub struct ShellState {
-    pause: Mutex<Option<MenuItem<Wry>>>,
-    stop: Mutex<Option<MenuItem<Wry>>>,
-    fila: Mutex<Option<MenuItem<Wry>>>,
+    /// Chave do último menu montado; o menu só é refeito quando ela muda.
+    menu_key: Mutex<String>,
+    /// Último retrato ao vivo e a hora (ms) em que chegou, para o relógio da dica.
+    snap: Mutex<Option<(LiveSnapshot, i64)>>,
     /// Último estado ao vivo (modo do ícone e cliente), para recompor a dica quando a fila muda.
     live: Mutex<(Option<TrayMode>, String)>,
     /// Trabalhos abertos (na fila ou rodando), pelo id, na ordem em que chegaram.
@@ -85,8 +90,7 @@ fn quit(app: &AppHandle) {
 
 fn on_menu(app: &AppHandle, ev: MenuEvent) {
     match ev.id().as_ref() {
-        "nova-sala" => open_new(app, Some("presencial")),
-        "nova-pc" => open_new(app, Some("remota")),
+        "nova" => open_new(app, None),
         "pausar" => toggle_pause(app),
         "encerrar" => {
             // A confirmação acontece no flyout, ancorado na bandeja.
@@ -143,30 +147,10 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
         *st.base_icon.lock().unwrap() = Some((icon.rgba().to_vec(), icon.width(), icon.height()));
     }
 
-    let pause = MenuItem::with_id(handle, "pausar", "Pausar", false, None::<&str>)?;
-    let stop = MenuItem::with_id(handle, "encerrar", "Encerrar", false, None::<&str>)?;
-    let fila = MenuItem::with_id(handle, "fila", "Nenhum trabalho na fila", false, None::<&str>)?;
-    let menu = Menu::with_items(
-        handle,
-        &[
-            &MenuItem::with_id(handle, "nova-sala", "Nova gravação · Na sala", true, None::<&str>)?,
-            &MenuItem::with_id(handle, "nova-pc", "Nova gravação · Chamada neste PC", true, None::<&str>)?,
-            &PredefinedMenuItem::separator(handle)?,
-            &pause,
-            &stop,
-            &PredefinedMenuItem::separator(handle)?,
-            &fila,
-            &PredefinedMenuItem::separator(handle)?,
-            &MenuItem::with_id(handle, "abrir", "Abrir o Pauta", true, None::<&str>)?,
-            &MenuItem::with_id(handle, "sair", "Sair", true, None::<&str>)?,
-        ],
-    )?;
-    *st.pause.lock().unwrap() = Some(pause);
-    *st.stop.lock().unwrap() = Some(stop);
-    *st.fila.lock().unwrap() = Some(fila);
+    let menu = build_menu(handle, false, false, None)?;
 
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip(TrayMode::Parado.tooltip(""))
+        .tooltip("Pauta")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(on_menu)
@@ -183,7 +167,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
 
     let flyout = WebviewWindowBuilder::new(app, FLYOUT, WebviewUrl::App("flyout.html".into()))
         .title("Pauta")
-        .inner_size(360.0, 480.0)
+        .inner_size(FLYOUT_W, FLYOUT_IDLE_H)
         .decorations(false)
         .resizable(false)
         .always_on_top(true)
@@ -228,6 +212,14 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
             on_job(handle, &j);
         }
     }
+    // O relógio da dica anda sem eventos: reescreve a dica a cada 30 s enquanto grava.
+    let tick = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            refresh_icon(&tick);
+        }
+    });
     Ok(())
 }
 
@@ -236,14 +228,12 @@ pub fn on_live_state(app: &AppHandle, s: &LiveSnapshot) {
     let mode = TrayMode::of(s);
     let Some(st) = app.try_state::<ShellState>() else { return };
     *st.live.lock().unwrap() = (Some(mode), s.client.clone());
-    refresh_icon(app);
     let live = matches!(mode, TrayMode::Gravando | TrayMode::Pausado);
-    if let Some(p) = st.pause.lock().unwrap().as_ref() {
-        let _ = p.set_enabled(live);
-        let _ = p.set_text(if mode == TrayMode::Pausado { "Retomar" } else { "Pausar" });
-    }
-    if let Some(p) = st.stop.lock().unwrap().as_ref() {
-        let _ = p.set_enabled(live);
+    *st.snap.lock().unwrap() = Some((s.clone(), now_ms()));
+    refresh_icon(app);
+    refresh_menu(app);
+    if let Some(w) = app.get_webview_window(FLYOUT) {
+        let _ = w.set_size(LogicalSize::new(FLYOUT_W, if live { FLYOUT_LIVE_H } else { FLYOUT_IDLE_H }));
     }
 
     // Criar e fechar janelas fora da thread do comando: no Windows, criar janela dentro
@@ -276,7 +266,7 @@ pub fn on_live_state(app: &AppHandle, s: &LiveSnapshot) {
 }
 
 fn open_minibar(app: &AppHandle) -> tauri::Result<()> {
-    let (w, h) = (420.0, 44.0);
+    let (w, h) = (360.0, 40.0);
     let mut b = WebviewWindowBuilder::new(app, MINIBAR, WebviewUrl::App("minibar.html".into()))
         .title("Pauta · gravação")
         .inner_size(w, h)
@@ -365,7 +355,7 @@ fn refresh_icon(app: &AppHandle) {
         let more = if jobs.len() > 1 { format!(" · {} na fila", jobs.len()) } else { String::new() };
         (TrayMode::Processando, format!("Pauta · {}{more}", job_text(first)))
     } else {
-        (live_mode, live_mode.tooltip(&client))
+        (live_mode, live_tip(&st, live_mode, &client))
     };
     drop(jobs);
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
@@ -386,15 +376,92 @@ pub fn on_job(app: &AppHandle, job: &Job) {
         } else {
             jobs.remove(&job.id);
         }
-        if let Some(item) = st.fila.lock().unwrap().as_ref() {
-            let text = match jobs.len() {
-                0 => "Nenhum trabalho na fila".to_string(),
-                1 => format!("Fila: {}", job_text(jobs.values().next().unwrap())),
-                n => format!("Fila: {n} trabalhos"),
-            };
-            let _ = item.set_text(text);
-            let _ = item.set_enabled(!jobs.is_empty());
-        }
     }
+    refresh_menu(app);
     refresh_icon(app);
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Tempo gravado (sem pausas) do último retrato, como "H:MM:SS".
+fn live_clock(st: &ShellState) -> String {
+    let Some((s, at)) = st.snap.lock().unwrap().clone() else { return String::new() };
+    let end = if s.paused || s.stopping { at } else { now_ms() };
+    let secs = ((end - s.started_at - s.paused_ms).max(0)) / 1000;
+    format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
+/// Dica: gravando mostra cliente e relógio; senão, "Pauta".
+fn live_tip(st: &ShellState, mode: TrayMode, client: &str) -> String {
+    match mode {
+        TrayMode::Gravando | TrayMode::Pausado => {
+            let client = client.trim();
+            let who = if client.is_empty() { "Pauta" } else { client };
+            let state = if mode == TrayMode::Pausado { " · pausada" } else { "" };
+            format!("{who} · {}{state}", live_clock(st))
+        }
+        TrayMode::Processando => mode.tooltip(client),
+        TrayMode::Parado => "Pauta".into(),
+    }
+}
+
+/// Texto da linha da fila no menu; nulo quando não há trabalho.
+fn fila_text(jobs: &BTreeMap<String, Job>) -> Option<String> {
+    match jobs.len() {
+        0 => None,
+        1 => Some(format!("Fila: {}", job_text(jobs.values().next().unwrap()))),
+        n => Some(format!("Fila: {n} trabalhos")),
+    }
+}
+
+/// Menu enxuto: Abrir, Nova gravação (parado) ou Pausar/Retomar e Encerrar (gravando),
+/// a fila só com trabalho, separador e Sair.
+fn build_menu(app: &AppHandle, live: bool, paused: bool, fila: Option<&str>) -> tauri::Result<Menu<Wry>> {
+    let abrir = MenuItem::with_id(app, "abrir", "Abrir o Pauta", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let sair = MenuItem::with_id(app, "sair", "Sair", true, None::<&str>)?;
+    let nova = MenuItem::with_id(app, "nova", "Nova gravação", true, None::<&str>)?;
+    let pausar = MenuItem::with_id(app, "pausar", if paused { "Retomar" } else { "Pausar" }, true, None::<&str>)?;
+    let encerrar = MenuItem::with_id(app, "encerrar", "Encerrar", true, None::<&str>)?;
+    let fila_item = match fila {
+        Some(t) => Some(MenuItem::with_id(app, "fila", t, true, None::<&str>)?),
+        None => None,
+    };
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = vec![&abrir];
+    if live {
+        items.push(&pausar);
+        items.push(&encerrar);
+    } else {
+        items.push(&nova);
+    }
+    if let Some(f) = fila_item.as_ref() {
+        items.push(f);
+    }
+    items.push(&sep);
+    items.push(&sair);
+    Menu::with_items(app, &items)
+}
+
+/// Refaz o menu da bandeja quando o estado ou a fila mudam.
+fn refresh_menu(app: &AppHandle) {
+    let Some(st) = app.try_state::<ShellState>() else { return };
+    let (live, paused) = match st.live.lock().unwrap().0 {
+        Some(TrayMode::Gravando) => (true, false),
+        Some(TrayMode::Pausado) => (true, true),
+        _ => (false, false),
+    };
+    let fila = fila_text(&st.jobs.lock().unwrap());
+    let key = format!("{live}|{paused}|{}", fila.as_deref().unwrap_or(""));
+    {
+        let mut last = st.menu_key.lock().unwrap();
+        if *last == key {
+            return;
+        }
+        *last = key;
+    }
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), build_menu(app, live, paused, fila.as_deref())) {
+        let _ = tray.set_menu(Some(menu));
+    }
 }

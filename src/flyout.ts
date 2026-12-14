@@ -1,12 +1,19 @@
-// Flyout do clique esquerdo na bandeja: estado, relógio, Pausar/Encerrar e a última
-// pergunta do cliente. Sem reunião, só os atalhos de nova gravação (o aviso LGPD
-// acontece na janela principal).
+// Painel da bandeja (clique esquerdo): gravando, cliente, relógio, estado, Pausar e
+// Encerrar (armado); sem gravação, só "Nova gravação" (o aviso LGPD fica na janela principal).
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { jobIsOpen, meetingsApi as mapi, onJobs, type MeetingMode } from "./meetingsApi";
-import { copyWithCitation, lastQuestion, questionHtml, watchLive, type LiveView } from "./shellLive";
+import { jobIsOpen, meetingsApi as mapi, onJobs } from "./meetingsApi";
+import { armedButton, watchLive, type LiveView } from "./shellLive";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const confirmBox = $("confirm");
+const pause = $<HTMLButtonElement>("pause");
+const stop = $<HTMLButtonElement>("stop");
+
+function subline(v: LiveView): string {
+  const s = v.snap;
+  const base = s.stopping ? "Encerrando…" : s.paused ? "Pausada" : s.confidential ? "Só gravando · sigilosa" : "Transcrevendo ao vivo";
+  const n = v.questions.length;
+  return n > 0 ? `${base} · ${n === 1 ? "1 pergunta" : `${n} perguntas`}` : base;
+}
 
 function render(v: LiveView) {
   const s = v.snap;
@@ -14,52 +21,29 @@ function render(v: LiveView) {
   document.body.classList.toggle("rec", live && !s.paused && !s.stopping);
   document.body.classList.toggle("paused", live && s.paused && !s.stopping);
   document.body.classList.toggle("stopping", s.stopping);
-  $("label").textContent = live ? v.label() : "Nada gravando";
-  $("clock").textContent = live ? v.clock() : "";
-  $("client").textContent = live ? s.client || "Cliente ainda não reconhecido" : "";
   $("idle").hidden = live;
   $("live").hidden = !live;
-  if (!live) confirmBox.hidden = true;
-  const pause = $<HTMLButtonElement>("pause");
+  if (!live) return;
+  $("client").textContent = s.client || "Cliente ainda não reconhecido";
+  $("clock").textContent = v.clock();
+  $("sub").textContent = subline(v);
   pause.textContent = s.paused ? "Retomar" : "Pausar";
   pause.disabled = s.stopping;
-  $<HTMLButtonElement>("stop").disabled = s.stopping;
-  const q = lastQuestion(v);
-  const box = $("question");
-  const html = questionHtml(q);
-  if (box.dataset.html !== html) {
-    box.innerHTML = html;
-    box.dataset.html = html;
-    const copy = box.querySelector<HTMLButtonElement>("[data-copy]");
-    if (copy && q)
-      copy.onclick = async () => {
-        copy.textContent = (await copyWithCitation(q)) ? "Copiado" : "Não foi possível copiar";
-        window.setTimeout(() => (copy.textContent = "Copiar com citação"), 1500);
-      };
-  }
+  stop.disabled = s.stopping;
 }
 
 const view = watchLive(render);
 
-document.querySelectorAll<HTMLButtonElement>("[data-new]").forEach(
-  (b) => (b.onclick = () => void mapi.openNewRecording(b.dataset.new as MeetingMode)),
-);
-$("pause").onclick = () => void mapi.pauseLive(!view.snap.paused).catch(() => {});
-$("stop").onclick = () => {
-  confirmBox.hidden = false;
-  $("confirmNo").focus();
-};
-$("confirmNo").onclick = () => (confirmBox.hidden = true);
-$("confirmYes").onclick = () => {
-  confirmBox.hidden = true;
-  void mapi.stopLive().catch(() => {});
-};
+$("new").onclick = () => void mapi.openNewRecording(null);
+pause.onclick = () => void mapi.pauseLive(!view.snap.paused).catch(() => {});
+armedButton(stop, () => void mapi.stopLive().catch(() => {}));
 $("open").onclick = () => void mapi.showMainWindow();
-// Fila de trabalhos no rodapé: "Transcrevendo 40% · 2 na fila".
+
+// Fila no rodapé: "Transcrevendo 40%" ou "Nada na fila".
 void onJobs((jobs) => {
   const open = jobs.filter(jobIsOpen);
   const run = open.find((j) => j.state === "running");
-  let text = "";
+  let text = "Nada na fila";
   if (run) {
     const what = run.kind === "download_model" ? "Baixando o modelo" : "Transcrevendo";
     text = run.total ? `${what} ${Math.round((run.done / run.total) * 100)}%` : `${what}…`;
@@ -67,12 +51,10 @@ void onJobs((jobs) => {
   if (open.length > 1) text += ` · ${open.length} na fila`;
   $("jobs").textContent = text;
 });
-// "Encerrar" no menu da bandeja abre o flyout já na confirmação.
+// "Encerrar" no menu da bandeja arma o botão do painel.
 void mapi.onConfirmStop(() => {
-  if (view.snap.meeting_id) $("stop").click();
+  if (view.snap.meeting_id && !stop.classList.contains("armed")) stop.click();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
-  if (!confirmBox.hidden) confirmBox.hidden = true;
-  else if ("__TAURI_INTERNALS__" in window) void getCurrentWindow().hide();
+  if (e.key === "Escape" && "__TAURI_INTERNALS__" in window) void getCurrentWindow().hide();
 });
