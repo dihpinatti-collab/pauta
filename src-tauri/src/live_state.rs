@@ -54,6 +54,8 @@ pub struct LiveSnapshot {
     pub started_at: i64,
     /// Tempo pausado até o momento do retrato, contando a pausa em curso.
     pub paused_ms: i64,
+    /// Reunião sigilosa: só grava, nada sai do PC; a transcrição é local, no fim.
+    pub confidential: bool,
 }
 
 /// Estados do ícone da bandeja.
