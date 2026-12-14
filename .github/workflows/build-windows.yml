@@ -121,7 +121,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          NOTES=.github/release-notes.md
+          if [ "$SIGN" != "true" ]; then
+            echo "::warning title=Release sem assinatura::Instalador NÃO assinado: o Smart App Control do Windows 11 vai bloqueá-lo. Cadastre SIGNPATH_API_TOKEN e SIGNPATH_ORGANIZATION_ID (ver CODE_SIGNING_POLICY.md) e publique uma nova tag v*."
+            NOTES="$RUNNER_TEMP/release-notes.md"
+            {
+              echo "> **ATENÇÃO: este release NÃO tem assinatura digital.**"
+              echo "> Com o **Smart App Control** ligado, o Windows 11 bloqueia a instalação e não oferece \"Executar assim mesmo\"."
+              echo "> Sem o Smart App Control, use **Mais informações** e depois **Executar assim mesmo**. Com ele ligado, instale em outra máquina e aguarde o release assinado."
+              echo
+              cat .github/release-notes.md
+            } > "$NOTES"
+          fi
           gh release create "$GITHUB_REF_NAME" \
             src-tauri/target/release/bundle/msi/*.msi \
             src-tauri/target/release/bundle/nsis/*.exe \
-            --title "Pauta $GITHUB_REF_NAME" --prerelease --notes-file .github/release-notes.md
+            --title "Pauta $GITHUB_REF_NAME" --prerelease --notes-file "$NOTES"
