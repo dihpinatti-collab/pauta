@@ -469,7 +469,7 @@ function setupMenus(actions: {
               { label: "Esc", value: "Limpar a busca ou fechar a janela aberta" },
               { label: "E", value: "Arquivar o e-mail (só na Entrada)" },
               { label: "Delete", value: "Excluir o item selecionado (pede confirmação)" },
-              { label: "Ctrl+J", value: "Abrir ou fechar o Agente" },
+              { label: "Ctrl+J", value: "Abrir ou fechar a gaveta Reunião" },
             ],
             safeLabel: "Fechar",
           });

@@ -510,7 +510,10 @@ function createMock(): MeetingsApi {
     getNorm: async (id) => ({ summary: norms.find((n) => n.id === id)!, chunks: [] }),
     saveNorm: () => fail("Prévia no navegador."),
     deleteNorm: () => fail("Prévia no navegador."),
-    searchNorms: async () => [],
+    searchNorms: async (query) =>
+      query.trim()
+        ? [{ norm_id: "n1", title: "LC 214/2025", source: "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm", locator: "art. 26", text: "Exemplo da API simulada: trecho da norma que mencionaria “" + query + "”.", is_valid_official: true }]
+        : [],
     importNormFile: () => fail("Prévia no navegador: importação só no app."),
     listTraining: async () => training,
     submitTraining: async (itemId, answer) => {
