@@ -45,6 +45,12 @@ pub trait TranscriptionEngine: Send + Sync {
 
     /// Em lote: transcreve falas já gravadas e devolve os textos na mesma ordem.
     fn transcribe_batch<'a>(&'a self, utterances: &'a [Frame]) -> BoxFuture<'a, PautaResult<Vec<String>>>;
+
+    /// Em lote, prefere receber falas seguidas juntas em blocos (o whisper paga uma
+    /// janela de 30 s por chamada, por menor que seja a fala).
+    fn prefers_blocks(&self) -> bool {
+        false
+    }
 }
 
 // ---------- OpenAI Realtime ----------

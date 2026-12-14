@@ -410,6 +410,35 @@ where
 
 // ---------- Transcrever depois ----------
 
+/// Teto de áudio por chamada ao motor local: cabe numa janela de 30 s do whisper.
+const LOCAL_BLOCK_MS: u64 = 25_000;
+
+/// Motor local: junta falas seguidas do mesmo canal em blocos de até `max_ms` de áudio,
+/// com `gap_ms` de silêncio entre elas. O whisper processa cada chamada numa janela de
+/// 30 s; uma fala de 5 s custa quase o mesmo que 30 s, então menos chamadas é mais rápido.
+/// Cada bloco vira uma fala na transcrição, com o horário da primeira.
+pub(crate) fn group_for_local(
+    items: Vec<(TurnOrigin, crate::audio::recording::Frame)>,
+    max_ms: u64,
+    gap_ms: u64,
+) -> Vec<(TurnOrigin, crate::audio::recording::Frame)> {
+    let ms = |bytes: usize| (bytes as f64 / BYTES_PER_SECOND * 1000.0) as u64;
+    let gap = vec![0u8; ((gap_ms as f64 / 1000.0) * BYTES_PER_SECOND) as usize & !1];
+    let mut out: Vec<(TurnOrigin, crate::audio::recording::Frame)> = Vec::new();
+    for (origin, f) in items {
+        if let Some((last_origin, last)) = out.last_mut() {
+            if *last_origin == origin && ms(last.pcm.len() + gap.len() + f.pcm.len()) <= max_ms {
+                last.pcm.extend_from_slice(&gap);
+                last.pcm.extend_from_slice(&f.pcm);
+                continue;
+            }
+        }
+        out.push((origin, f));
+    }
+    out
+}
+
+
 /// Transcreve a gravação local da reunião, fala por fala e em ordem de horário, e grava
 /// cada fala assim que sai (horário = início da reunião + posição na gravação).
 ///
@@ -460,6 +489,9 @@ pub async fn transcribe_recording(
         };
     }
     all.sort_by_key(|(_, u)| u.start_ms);
+    if engine.prefers_blocks() {
+        all = group_for_local(all, LOCAL_BLOCK_MS, 300);
+    }
     let (origins, frames): (Vec<TurnOrigin>, Vec<_>) = all.into_iter().unzip();
     let total = frames.len();
     let mut i = (ctx.resume_from as usize).min(total);
@@ -527,6 +559,39 @@ mod tests {
 
     use crate::meetings::{CreateMeetingInput, MeetingMode, MeetingPlatform, ParticipantInput, LGPD_NOTICE_TEXT};
     use crate::norms::{NormChunkInput, NormState, SaveNormInput};
+
+    fn fr(start_ms: u64, secs: f64) -> crate::audio::recording::Frame {
+        crate::audio::recording::Frame { start_ms, pcm: vec![1u8; (secs * BYTES_PER_SECOND) as usize] }
+    }
+
+    #[test]
+    fn local_groups_consecutive_same_channel_utterances_up_to_the_limit() {
+        use TurnOrigin::*;
+        let items = vec![
+            (Outros, fr(0, 5.0)),
+            (Outros, fr(6_000, 5.0)),
+            (Outros, fr(12_000, 5.0)),
+            (Diretor, fr(18_000, 4.0)),
+            (Outros, fr(23_000, 10.0)),
+            (Outros, fr(34_000, 10.0)),
+            (Outros, fr(45_000, 10.0)),
+        ];
+        let g = group_for_local(items, 25_000, 300);
+        let summary: Vec<(TurnOrigin, u64)> = g.iter().map(|(o, f)| (*o, f.start_ms)).collect();
+        // 3 falas de 5 s cabem num bloco; o canal muda; 10+10 cabe, o terceiro passa de 25 s.
+        assert_eq!(summary, vec![(Outros, 0), (Diretor, 18_000), (Outros, 23_000), (Outros, 45_000)]);
+        let gap = (0.3 * BYTES_PER_SECOND) as usize;
+        let five = (5.0 * BYTES_PER_SECOND) as usize;
+        assert_eq!(g[0].1.pcm.len(), 3 * five + 2 * gap);
+        assert!(g[0].1.pcm[five..five + gap].iter().all(|b| *b == 0), "silêncio entre as falas");
+    }
+
+    #[test]
+    fn local_grouping_keeps_a_long_utterance_alone() {
+        let items = vec![(TurnOrigin::Outros, fr(0, 40.0)), (TurnOrigin::Outros, fr(41_000, 2.0))];
+        let g = group_for_local(items, 25_000, 300);
+        assert_eq!(g.len(), 2);
+    }
 
     /// Servidor Realtime falso: aceita várias conexões; a cada commit responde com o
     /// próximo texto da fila da conexão (na ordem em que as conexões chegam).
