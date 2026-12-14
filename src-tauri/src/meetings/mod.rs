@@ -575,7 +575,7 @@ impl Database {
     }
 
     /// Troca, numa transação só, as falas da reunião pelas que estão em espera, numeradas
-    /// pelo horário.
+    /// pelo horário. A ata aprovada volta a rascunho.
     pub fn commit_staged_turns(&self, meeting_id: &str) -> PautaResult<()> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -587,6 +587,8 @@ impl Database {
             params![meeting_id],
         )?;
         tx.execute("DELETE FROM meeting_turns_staging WHERE meeting_id = ?1", params![meeting_id])?;
+        // A ata aprovada valia para o texto antigo: volta a rascunho, com o texto intacto.
+        tx.execute("UPDATE meeting_minutes SET approved = 0 WHERE meeting_id = ?1", params![meeting_id])?;
         tx.commit()?;
         Ok(())
     }
@@ -1258,5 +1260,19 @@ mod tests {
         db.save_meeting_minutes(&m.id, "Ata", true).unwrap();
         assert!(db.list_meetings(None, false).unwrap()[0].minutes_approved);
         assert!(db.get_meeting_detail(&m.id).unwrap().summary.minutes_approved);
+    }
+
+    /// Transcrição nova trocada com sucesso: a ata aprovada sobre o texto antigo volta a
+    /// rascunho, com o texto dela intacto.
+    #[test]
+    fn new_transcript_sends_approved_minutes_back_to_draft() {
+        let db = Database::open_in_memory().unwrap();
+        let m = db.create_meeting(&sample_input(true)).unwrap();
+        db.save_meeting_minutes(&m.id, "Ata revisada", true).unwrap();
+        db.append_staged_turn(&m.id, TurnOrigin::Outros, "2026-12-14T15:00:00Z", "fala nova").unwrap();
+        db.commit_staged_turns(&m.id).unwrap();
+        let d = db.get_meeting_detail(&m.id).unwrap();
+        assert!(!d.summary.minutes_approved, "a ata deixou de estar aprovada");
+        assert_eq!(d.minutes.unwrap().draft, "Ata revisada");
     }
 }

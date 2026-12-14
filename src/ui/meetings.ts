@@ -1002,7 +1002,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     const d = dialog("retxDlg", "Transcrever de novo");
     d.querySelector(".dbody")!.innerHTML = engines.length
       ? `${engineChoices(engines, "eng", pick?.id ?? null, (e) => (e.id === "openai" ? "" : e.downloaded ? "Baixado" : `Baixa ${e.approx_mb} MB`))}
-        <p class="dnote">As falas atuais só são trocadas quando a nova transcrição terminar.</p>`
+        <p class="dnote">As falas atuais só são trocadas quando a nova transcrição terminar.${m.minutes_approved ? " Aí a ata aprovada volta para rascunho, para você revisar com o texto novo." : ""}</p>`
       : `<p>Nenhum motor de transcrição disponível.</p>`;
     d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="retxGo"${pick ? "" : " disabled"}>Transcrever</button>`;
     d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
