@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::assistant::openai_answer;
 use crate::commands::AppState;
 use crate::error::{PautaError, PautaResult};
+use crate::live_state::{LiveClock, LiveSnapshot};
 use crate::live::{run_live, AnswerFuture, Answerer, LiveConfig, LiveControl};
 use crate::meetings::{
     CreateMeetingInput, MeetingDetail, MeetingMinutes, MeetingMode, MeetingSummary, QuestionState,
@@ -25,11 +26,86 @@ use crate::transcription::models::{self, ModelStatus};
 use crate::transcription::{self, EngineKind, OpenAiRealtimeEngine, TranscriptionEngine, TranscriptionSettings};
 
 pub const LIVE_EVENT: &str = "pauta://meeting-live";
+/// Retrato do estado ao vivo, para a janela principal, o flyout, a barra e a bandeja.
+pub const LIVE_STATE_EVENT: &str = "pauta://live-state";
 
 /// Reunião ao vivo em andamento (no máximo uma por vez).
 #[derive(Default)]
 pub struct LiveState {
     current: Mutex<Option<(String, Arc<LiveControl>)>>,
+    /// Relógio, cliente e "encerrando" da reunião em `current`.
+    info: Mutex<Option<LiveInfo>>,
+}
+
+struct LiveInfo {
+    client: String,
+    clock: LiveClock,
+    stopping: bool,
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+impl LiveState {
+    pub fn is_live(&self) -> bool {
+        self.current.lock().unwrap().is_some()
+    }
+
+    pub fn snapshot(&self) -> LiveSnapshot {
+        let id = self.current.lock().unwrap().as_ref().map(|(id, _)| id.clone());
+        let Some(id) = id else { return LiveSnapshot::default() };
+        let info = self.info.lock().unwrap();
+        let now = now_ms();
+        match info.as_ref() {
+            Some(i) => LiveSnapshot {
+                meeting_id: Some(id),
+                paused: i.clock.is_paused(),
+                stopping: i.stopping,
+                client: i.client.clone(),
+                started_at: i.clock.started_at_ms,
+                paused_ms: i.clock.paused_ms(now),
+            },
+            None => LiveSnapshot { meeting_id: Some(id), started_at: now, ..Default::default() },
+        }
+    }
+
+    /// Pausa ou retoma; `None` = alterna. Devolve o estado novo, ou erro sem reunião.
+    pub fn set_paused(&self, paused: Option<bool>) -> PautaResult<LiveStatus> {
+        let guard = self.current.lock().unwrap();
+        let (id, c) = guard.as_ref().ok_or_else(|| PautaError::NotFound("Nenhuma reunião ao vivo.".into()))?;
+        let paused = paused.unwrap_or(!c.paused.load(Ordering::SeqCst));
+        c.paused.store(paused, Ordering::SeqCst);
+        if let Some(i) = self.info.lock().unwrap().as_mut() {
+            i.clock.set_paused(paused, now_ms());
+        }
+        Ok(LiveStatus { meeting_id: Some(id.clone()), paused })
+    }
+
+    /// Pede o fim da reunião ao vivo. `false` = não havia reunião.
+    pub fn request_stop(&self) -> bool {
+        let guard = self.current.lock().unwrap();
+        let Some((_, c)) = guard.as_ref() else { return false };
+        c.stopped.store(true, Ordering::SeqCst);
+        if let Some(i) = self.info.lock().unwrap().as_mut() {
+            i.stopping = true;
+            i.clock.set_paused(true, now_ms());
+        }
+        true
+    }
+}
+
+/// Avisa todas as janelas e a bandeja do estado ao vivo atual.
+pub fn emit_live_state(app: &AppHandle) {
+    let Some(live) = app.try_state::<LiveState>() else { return };
+    let snap = live.snapshot();
+    let _ = app.emit(LIVE_STATE_EVENT, &snap);
+    crate::tray::on_live_state(app, &snap);
+}
+
+#[tauri::command]
+pub fn get_live_state(live: State<'_, LiveState>) -> LiveSnapshot {
+    live.snapshot()
 }
 
 // ---------- Reuniões ----------
@@ -180,12 +256,22 @@ pub fn save_minutes(
 
 #[tauri::command]
 pub fn set_meeting_client(
+    app: AppHandle,
     state: State<'_, AppState>,
+    live: State<'_, LiveState>,
     meeting_id: String,
     client_name: String,
     client_key: Option<String>,
 ) -> PautaResult<()> {
-    state.db.update_meeting_client_link(&meeting_id, &client_name, client_key.as_deref())
+    state.db.update_meeting_client_link(&meeting_id, &client_name, client_key.as_deref())?;
+    // O cliente reconhecido no meio da reunião aparece também na bandeja e na barra.
+    if live.current.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == meeting_id) {
+        if let Some(i) = live.info.lock().unwrap().as_mut() {
+            i.client = client_name;
+        }
+        emit_live_state(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -269,6 +355,12 @@ pub async fn start_live_meeting(
 
     let control = Arc::new(LiveControl::default());
     *live.current.lock().unwrap() = Some((meeting_id.clone(), control.clone()));
+    *live.info.lock().unwrap() = Some(LiveInfo {
+        client: detail.summary.client_name.clone(),
+        clock: LiveClock::new(now_ms()),
+        stopping: false,
+    });
+    emit_live_state(&app);
 
     let live_only_others = state.db.get_transcription_settings()?.live_only_others;
     let mut cfg = match engine {
@@ -323,24 +415,25 @@ pub async fn start_live_meeting(
         }
         if let Some(state) = app.try_state::<LiveState>() {
             *state.current.lock().unwrap() = None;
+            *state.info.lock().unwrap() = None;
         }
+        emit_live_state(&app);
     });
 
     Ok(LiveStatus { meeting_id: Some(meeting_id), paused: false })
 }
 
 #[tauri::command]
-pub fn pause_live_meeting(live: State<'_, LiveState>, paused: bool) -> PautaResult<LiveStatus> {
-    let guard = live.current.lock().unwrap();
-    let (id, c) = guard.as_ref().ok_or_else(|| PautaError::NotFound("Nenhuma reunião ao vivo.".into()))?;
-    c.paused.store(paused, Ordering::SeqCst);
-    Ok(LiveStatus { meeting_id: Some(id.clone()), paused })
+pub fn pause_live_meeting(app: AppHandle, live: State<'_, LiveState>, paused: bool) -> PautaResult<LiveStatus> {
+    let st = live.set_paused(Some(paused))?;
+    emit_live_state(&app);
+    Ok(st)
 }
 
 #[tauri::command]
-pub fn stop_live_meeting(live: State<'_, LiveState>) -> PautaResult<()> {
-    if let Some((_, c)) = live.current.lock().unwrap().as_ref() {
-        c.stopped.store(true, Ordering::SeqCst);
+pub fn stop_live_meeting(app: AppHandle, live: State<'_, LiveState>) -> PautaResult<()> {
+    if live.request_stop() {
+        emit_live_state(&app);
     }
     Ok(())
 }
