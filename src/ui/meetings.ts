@@ -1,6 +1,10 @@
 import {
+  jobIsOpen,
+  jobPosition,
   meetingsApi as mapi,
+  onJobs,
   type CreateMeetingInput,
+  type Job,
   type LiveUpdate,
   type MeetingDetail,
   type MeetingMode,
@@ -66,6 +70,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
   let search = "";
   let list: MeetingSummary[] = [];
   let selected: string | null = null;
+  /** Fila de trabalhos (transcrição da gravação, download do modelo), sempre atual. */
+  let jobs: Job[] = [];
   let detail: MeetingDetail | null = null;
   let tab: "escopo" | "perguntas" | "transcricao" | "ata" = "perguntas";
   /** Texto da ata ainda não salvo, por reunião: sobrevive a troca de aba e a redesenhos. */
@@ -845,32 +851,66 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (!box || selected !== mid || !info?.has_recording) return;
     const min = Math.max(1, Math.round(info.seconds / 60));
     box.hidden = false;
+    box.dataset.turns = String(turns);
     box.innerHTML = `<span>Gravação local cifrada: <b class="num">${info.seconds < 60 ? `${Math.round(info.seconds)} s` : `${min} min`}</b> de voz.</span>
-      <button class="btn" type="button" id="recTranscribe">Transcrever depois</button>`;
-    $("#recTranscribe", box).onclick = async () => {
-      if (turns > 0) {
-        const ok = await openNoticeDialog({
-          title: "Transcrever a gravação",
-          lead: "A gravação inteira será transcrita de novo e as falas atuais desta reunião serão substituídas.",
-          details: [],
-          safeLabel: "Cancelar",
-          actionLabel: "Transcrever",
+      <span class="rec-job"></span>`;
+    drawRecJob(mid);
+  }
+
+  /** A transcrição da gravação na fila: botão, posição, progresso e Cancelar. */
+  function drawRecJob(mid: string) {
+    const box = document.getElementById("recInfo");
+    const slot = box?.querySelector<HTMLElement>(".rec-job");
+    if (!box || !slot || selected !== mid) return;
+    const job = jobs.find((j) => j.meeting_id === mid && j.kind === "transcribe_recording" && jobIsOpen(j));
+    if (!job) {
+      slot.innerHTML = `<button class="btn" type="button" id="recTranscribe">Transcrever depois</button>`;
+      $("#recTranscribe", slot).onclick = async () => {
+        if (Number(box.dataset.turns) > 0) {
+          const ok = await openNoticeDialog({
+            title: "Transcrever a gravação",
+            lead: "A gravação inteira será transcrita de novo e as falas atuais desta reunião serão substituídas.",
+            details: [],
+            safeLabel: "Cancelar",
+            actionLabel: "Transcrever",
+          });
+          if (!ok) return;
+        }
+        $<HTMLButtonElement>("#recTranscribe", slot).disabled = true;
+        // Só enfileira: a resposta é imediata e o andamento chega pelo evento da fila.
+        await mapi.transcribeRecording(mid).catch((e) => {
+          hooks.toast(`Não foi possível transcrever a gravação: ${errText(e)}`, "error");
+          drawRecJob(mid);
         });
-        if (!ok) return;
-      }
-      const btn = $<HTMLButtonElement>("#recTranscribe", box);
-      btn.disabled = true;
-      btn.textContent = "Transcrevendo…";
-      try {
-        const n = await mapi.transcribeRecording(mid);
-        hooks.toast(n ? `Gravação transcrita: ${n} falas.` : "A gravação não tinha falas reconhecíveis.");
-        if (active) await refresh();
-      } catch (e) {
-        hooks.toast(`Não foi possível transcrever a gravação: ${errText(e)}`, "error");
-        btn.disabled = false;
-        btn.textContent = "Transcrever depois";
-      }
+      };
+      return;
+    }
+    const pos = jobPosition(jobs, job.id);
+    const label =
+      job.state === "queued"
+        ? `Na fila (${pos}º)`
+        : job.total
+          ? `Transcrevendo ${job.done} de ${job.total} falas`
+          : "Preparando a transcrição…";
+    const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
+    slot.innerHTML = `<span class="rec-job-state" role="status">${esc(label)}</span>
+      ${job.state === "running" ? `<span class="meter-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ""}
+      <button class="btn" type="button" id="recCancel">Cancelar</button>`;
+    $("#recCancel", slot).onclick = async () => {
+      $<HTMLButtonElement>("#recCancel", slot).disabled = true;
+      await mapi.cancelJob(job.id).catch((e) => hooks.toast(`Não foi possível cancelar: ${errText(e)}`, "error"));
     };
+  }
+
+  /** Fila de trabalhos: atualiza a reunião aberta e avisa quando uma transcrição termina. */
+  function onJobChange(list: Job[], changed: Job | null) {
+    jobs = list;
+    if (selected) drawRecJob(selected);
+    if (!changed || changed.kind !== "transcribe_recording" || jobIsOpen(changed)) return;
+    if (changed.state === "done") hooks.toast("Gravação transcrita.");
+    else if (changed.state === "failed") hooks.toast(`Não foi possível transcrever a gravação: ${changed.error ?? ""}`, "error");
+    else hooks.toast("Transcrição da gravação cancelada; as falas já transcritas ficaram.");
+    if (active && changed.meeting_id === selected) void refresh();
   }
 
   function onLive(u: LiveUpdate) {
@@ -1173,6 +1213,34 @@ export function setupMeetings(hooks: MeetingsHooks) {
   /** Preferências › Transcrição: motor (local ou OpenAI), modelo local e economia. */
   async function openTranscription() {
     const d = dialog("transcDlg", "Transcrição");
+    /** Download do modelo na fila: barra, porcentagem e Cancelar. */
+    const drawDownload = () => {
+      const dl = d.querySelector<HTMLButtonElement>("#dlModel");
+      const bar = d.querySelector<HTMLElement>("#dlBar");
+      const job = jobs.find((j) => j.kind === "download_model" && jobIsOpen(j));
+      if (!dl || !bar) return;
+      if (!job) {
+        bar.hidden = true;
+        dl.disabled = false;
+        dl.textContent = "Baixar…";
+        return;
+      }
+      const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
+      bar.hidden = false;
+      (bar.firstElementChild as HTMLElement).style.width = `${pct}%`;
+      dl.disabled = false;
+      dl.textContent = job.state === "queued" ? `Na fila (${jobPosition(jobs, job.id)}º) · Cancelar` : `Baixando… ${pct}% · Cancelar`;
+      dl.onclick = () => void mapi.cancelJob(job.id).catch((e) => showErr(e));
+    };
+    const offJobs = await onJobs((list, changed) => {
+      jobs = list;
+      if (!d.open) return;
+      if (changed?.kind === "download_model" && !jobIsOpen(changed)) {
+        if (changed.state === "done") hooks.toast("Modelo de transcrição baixado.");
+        void render(changed.state === "failed" ? `Não foi possível baixar o modelo: ${changed.error ?? ""}` : "");
+      } else drawDownload();
+    });
+    d.addEventListener("close", () => offJobs(), { once: true });
     const render = async (msg = "") => {
       const t = await mapi.getTranscriptionInfo().catch((e) => (showErr(e), null));
       if (!t) return;
@@ -1221,23 +1289,10 @@ export function setupMeetings(hooks: MeetingsHooks) {
           });
           if (!ok) return;
           dl.disabled = true;
-          const bar = $("#dlBar", d);
-          bar.hidden = false;
-          const off = await mapi.onModelDownload((p) => {
-            const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
-            (bar.firstElementChild as HTMLElement).style.width = `${pct}%`;
-            dl.textContent = `Baixando… ${pct}%`;
-          });
-          try {
-            await mapi.downloadLocalModel();
-            hooks.toast("Modelo de transcrição baixado.");
-            await render();
-          } catch (e) {
-            await render(`Não foi possível baixar o modelo: ${errText(e)}`);
-          } finally {
-            off();
-          }
+          // Só enfileira; o progresso vem da fila (drawDownload).
+          await mapi.downloadLocalModel().catch((e) => render(`Não foi possível baixar o modelo: ${errText(e)}`));
         };
+      drawDownload();
       $("#trSave", d).onclick = async () => {
         try {
           const next = read();
@@ -1285,6 +1340,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
   }, 1000);
 
   void mapi.onLive(onLive);
+  void onJobs(onJobChange);
   void mapi.getLiveStatus().then((s) => {
     if (s.meeting_id) {
       liveId = s.meeting_id;

@@ -195,6 +195,25 @@ export interface ContextSuggestion {
   participants: { name: string; email: string; evidence: string }[];
 }
 
+/** Trabalho da fila (transcrição da gravação, canal Eu no fim, download do modelo). */
+export type JobKind = "transcribe_recording" | "transcribe_director" | "download_model";
+export type JobState = "queued" | "running" | "done" | "failed" | "canceled";
+export interface Job {
+  id: string;
+  kind: JobKind;
+  meeting_id: string | null;
+  state: JobState;
+  /** Falas transcritas ou bytes baixados, de `total` (0 = ainda não se sabe). */
+  done: number;
+  total: number;
+  error: string | null;
+  created_at: string;
+  /** Parâmetro do trabalho (o modelo, no download). */
+  arg: string | null;
+}
+
+export const jobIsOpen = (j: Job) => j.state === "queued" || j.state === "running";
+
 export interface MeetingsApi {
   detectCallPlatform(): Promise<Platform | null>;
   suggestContext(meetingId: string): Promise<ContextSuggestion>;
@@ -215,13 +234,16 @@ export interface MeetingsApi {
   stopLive(): Promise<void>;
   /** Gravação local da reunião (blocos cifrados, uma trilha por canal). */
   getRecordingInfo(meetingId: string): Promise<RecordingInfo>;
-  /** "Transcrever depois": transcreve a gravação e substitui as falas. Devolve quantas falas. */
-  transcribeRecording(meetingId: string): Promise<number>;
+  /** "Transcrever depois": põe a transcrição da gravação na fila. Devolve o id do trabalho. */
+  transcribeRecording(meetingId: string): Promise<string>;
   getTranscriptionInfo(): Promise<TranscriptionInfo>;
   setTranscriptionSettings(settings: TranscriptionSettings): Promise<TranscriptionInfo>;
-  /** Baixa o modelo local (só depois do consentimento). */
-  downloadLocalModel(): Promise<TranscriptionInfo>;
-  onModelDownload(handler: (p: { done: number; total: number }) => void): Promise<UnlistenFn>;
+  /** Põe o download do modelo local na fila (só depois do consentimento). Devolve o id do trabalho. */
+  downloadLocalModel(): Promise<string>;
+  listJobs(): Promise<Job[]>;
+  cancelJob(jobId: string): Promise<Job>;
+  /** Cada trabalho alterado (evento `pauta://jobs`). Para a lista inteira, use `onJobs`. */
+  onJob(handler: (job: Job) => void): Promise<UnlistenFn>;
   onLive(handler: (u: LiveUpdate) => void): Promise<UnlistenFn>;
   listNorms(): Promise<NormSummary[]>;
   getNorm(normId: string): Promise<NormDetail>;
@@ -264,7 +286,9 @@ const realApi: MeetingsApi = {
   getTranscriptionInfo: () => invoke("get_transcription_info"),
   setTranscriptionSettings: (settings) => invoke("set_transcription_settings", { settings }),
   downloadLocalModel: () => invoke("download_local_model"),
-  onModelDownload: (handler) => listen<{ done: number; total: number }>("pauta://model-download", (e) => handler(e.payload)),
+  listJobs: () => invoke("list_jobs"),
+  cancelJob: (jobId) => invoke("cancel_job", { jobId }),
+  onJob: (handler) => listen<Job>("pauta://jobs", (e) => handler(e.payload)),
   onLive: (handler) => listen<LiveUpdate>("pauta://meeting-live", (e) => handler(e.payload)),
   listNorms: () => invoke("list_norms"),
   getNorm: (normId) => invoke("get_norm", { normId }),
@@ -359,7 +383,49 @@ function createMock(): MeetingsApi {
   let liveHandler: ((u: LiveUpdate) => void) | null = null;
   let tSettings: TranscriptionSettings = { engine: "local", local_model: "small", live_only_others: false };
   let tDownloaded = false;
-  let dlHandler: ((p: { done: number; total: number }) => void) | null = null;
+  // Fila simulada: um trabalho por vez, com progresso, cancelamento e as falas
+  // entrando na reunião à medida que saem.
+  const jobs: Job[] = [];
+  const jobHandlers = new Set<(j: Job) => void>();
+  const canceled = new Set<string>();
+  const emitJob = (j: Job) => jobHandlers.forEach((h) => h({ ...j }));
+  let jobsBusy = false;
+  const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+  const runJobs = async () => {
+    if (jobsBusy) return;
+    jobsBusy = true;
+    for (let j = jobs.find((x) => x.state === "queued"); j; j = jobs.find((x) => x.state === "queued")) {
+      j.state = "running";
+      const download = j.kind === "download_model";
+      j.total = download ? MB[tSettings.local_model] * 1048576 : 35;
+      emitJob(j);
+      const d = j.meeting_id ? details.find((x) => x.summary.id === j!.meeting_id) : undefined;
+      if (d && j.kind === "transcribe_recording") d.turns = [];
+      const steps = download ? 20 : j.total;
+      for (let i = 1; i <= steps && !canceled.has(j.id); i++) {
+        await sleep(download ? 250 : 400);
+        if (d) {
+          d.turns.push({ id: `t${Date.now()}`, seq: d.turns.length + 1, origin: i % 2 ? "outros" : "diretor", at_iso: new Date().toISOString(), text: `Fala transcrita da gravação, número ${i}.` });
+          d.summary.turns_count = d.turns.length;
+        }
+        j.done = download ? Math.round((j.total * i) / steps) : i;
+        emitJob(j);
+      }
+      j.state = canceled.has(j.id) ? "canceled" : "done";
+      if (download && j.state === "done") tDownloaded = true;
+      emitJob(j);
+    }
+    jobsBusy = false;
+  };
+  const enqueue = (kind: JobKind, meetingId: string | null, arg: string | null): string => {
+    const open = jobs.find((x) => jobIsOpen(x) && x.kind === kind && x.meeting_id === meetingId && x.arg === arg);
+    if (open) return open.id;
+    const j: Job = { id: `j${Date.now()}`, kind, meeting_id: meetingId, state: "queued", done: 0, total: 0, error: null, created_at: new Date().toISOString(), arg };
+    jobs.push(j);
+    emitJob(j);
+    void runJobs();
+    return j.id;
+  };
   const MB = { base: 148, small: 488, medium: 1533, large_v3_turbo: 574 };
   const tInfo = (): TranscriptionInfo => {
     const ch = tSettings.live_only_others ? 1 : 2;
@@ -482,25 +548,25 @@ function createMock(): MeetingsApi {
       liveHandler?.({ kind: "ended" });
     },
     getRecordingInfo: async (id) => (id === "m2" ? { has_recording: true, seconds: 1840 } : { has_recording: false, seconds: 0 }),
-    transcribeRecording: async () => {
-      throw "Modo de demonstração: a transcrição da gravação só roda no app instalado.";
-    },
+    transcribeRecording: async (id) => enqueue("transcribe_recording", id, null),
     getTranscriptionInfo: async () => tInfo(),
     setTranscriptionSettings: async (st) => {
       tSettings = { ...st };
       return tInfo();
     },
-    downloadLocalModel: async () => {
-      for (let i = 1; i <= 5; i++) {
-        await new Promise((r) => window.setTimeout(r, 250));
-        dlHandler?.({ done: i * 100, total: 500 });
-      }
-      tDownloaded = true;
-      return tInfo();
+    downloadLocalModel: async () => enqueue("download_model", null, tSettings.local_model),
+    listJobs: async () => jobs.map((j) => ({ ...j })),
+    cancelJob: async (id) => {
+      const j = jobs.find((x) => x.id === id)!;
+      if (j.state === "queued") {
+        j.state = "canceled";
+        emitJob(j);
+      } else if (j.state === "running") canceled.add(id);
+      return { ...j };
     },
-    onModelDownload: async (h) => {
-      dlHandler = h;
-      return () => (dlHandler = null);
+    onJob: async (h) => {
+      jobHandlers.add(h);
+      return () => jobHandlers.delete(h);
     },
     onLive: async (h) => {
       liveHandler = h;
@@ -532,3 +598,32 @@ const isTauriRuntime =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>);
 
 export const meetingsApi: MeetingsApi = isTauriRuntime ? realApi : createMock();
+
+/**
+ * Assina a fila de trabalhos: chama `handler` com a lista inteira (na ordem da fila) logo
+ * ao assinar e a cada trabalho alterado, que vem em `changed`. Serve à tela da reunião,
+ * às Preferências e a quem mais mostrar a fila (lateral, bandeja).
+ */
+export async function onJobs(handler: (jobs: Job[], changed: Job | null) => void): Promise<UnlistenFn> {
+  let list: Job[] = [];
+  let ready = false;
+  const early: Job[] = [];
+  const apply = (j: Job) => {
+    const i = list.findIndex((x) => x.id === j.id);
+    if (i >= 0) list[i] = j;
+    else list.push(j);
+  };
+  const off = await meetingsApi.onJob((j) => {
+    if (!ready) return void early.push(j);
+    apply(j);
+    handler([...list], j);
+  });
+  list = await meetingsApi.listJobs().catch(() => []);
+  early.forEach(apply);
+  ready = true;
+  handler([...list], null);
+  return off;
+}
+
+/** Posição na fila (1 = o que está rodando ou o próximo). */
+export const jobPosition = (jobs: Job[], id: string) => jobs.filter(jobIsOpen).findIndex((j) => j.id === id) + 1;
