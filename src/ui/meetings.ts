@@ -21,7 +21,8 @@ export interface MeetingsHooks {
   openMail: (messageId: string) => void;
   /** Abre o compositor com rascunho (nunca envia). `onSent` roda só se o diretor enviar. */
   openDraft: (draft: Draft, onSent: () => Promise<void>) => void;
-  toast: (text: string) => void;
+  /** Aviso curto; com `"error"` fica na tela, acima dos modais, até o usuário fechar. */
+  toast: (text: string, kind?: "info" | "error") => void;
   /** Erro que precisa de atenção: mesma janela de alerta usada nos e-mails. */
   alert: (title: string, text: string) => void;
   openPrefs: () => void;
@@ -767,12 +768,15 @@ export function setupMeetings(hooks: MeetingsHooks) {
         break;
       case "error":
         liveError = u.message;
+        // Persistente e acima dos modais: antes só aparecia com a gaveta do Agente aberta.
+        hooks.toast(`Falha na transcrição ao vivo: ${u.message}`, "error");
         break;
       case "ended":
         liveId = null;
         livePartial = null;
         tabAgent.querySelector(".live")?.setAttribute("hidden", "");
-        hooks.toast("Reunião encerrada. A ata pode ser escrita na aba Ata.");
+        if (liveError) hooks.toast(`Reunião interrompida: ${liveError}`, "error");
+        else hooks.toast("Reunião encerrada. A ata pode ser escrita na aba Ata.");
         if (active) void refresh();
         break;
     }

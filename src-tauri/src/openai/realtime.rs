@@ -86,9 +86,28 @@ pub fn parse_server_event(raw: &str) -> Option<RealtimeEvent> {
         }
         "conversation.item.input_audio_transcription.failed" | "error" => {
             let msg = v["error"]["message"].as_str().unwrap_or("erro na transcrição");
-            Some(RealtimeEvent::Error { message: msg.chars().take(300).collect() })
+            let code = v["error"]["code"].as_str().or_else(|| v["error"]["type"].as_str()).unwrap_or("");
+            Some(RealtimeEvent::Error { message: friendly_error(code, msg) })
         }
         _ => None,
+    }
+}
+
+/// Traduz os códigos de erro mais comuns da OpenAI para uma frase que o usuário entende,
+/// mantendo o código entre parênteses para suporte.
+pub fn friendly_error(code: &str, message: &str) -> String {
+    let base = match code {
+        "insufficient_quota" => "A conta da OpenAI está sem créditos ou atingiu a cota da API.",
+        "invalid_api_key" | "authentication_error" => "A OpenAI recusou a chave. Confira a chave em Preferências.",
+        "rate_limit_exceeded" => "Limite de uso da API da OpenAI atingido. Tente de novo em instantes.",
+        "model_not_found" => "O modelo de transcrição não está disponível para esta chave da OpenAI.",
+        _ => "",
+    };
+    let detail: String = redact(message).chars().take(300).collect();
+    match (base.is_empty(), code.is_empty()) {
+        (true, true) => detail,
+        (true, false) => format!("{detail} ({code})"),
+        (false, _) => format!("{base} ({code})"),
     }
 }
 
@@ -153,6 +172,7 @@ pub async fn run_channel(
     let mut audio_open = true;
     let mut drain_deadline: Option<Instant> = None;
     let mut awaiting = 0usize;
+    let mut last_error: Option<String> = None;
 
     loop {
         let commit_at = last_audio + cfg.silence_commit;
@@ -186,10 +206,25 @@ pub async fn run_channel(
                         if matches!(ev, RealtimeEvent::Final { .. }) {
                             awaiting = awaiting.saturating_sub(1);
                         }
+                        if let RealtimeEvent::Error { message } = &ev {
+                            last_error = Some(message.clone());
+                        }
                         let _ = events_tx.send(ev).await;
                     }
                 }
-                Some(Ok(Message::Close(_))) | None => break,
+                Some(Ok(Message::Close(frame))) => {
+                    // Fechamento pelo servidor com a gravação ainda aberta é falha, não fim normal.
+                    if audio_open {
+                        return Err(server_closed(last_error, frame.map(|f| (u16::from(f.code), f.reason.to_string()))));
+                    }
+                    break;
+                }
+                None => {
+                    if audio_open {
+                        return Err(server_closed(last_error, None));
+                    }
+                    break;
+                }
                 Some(Ok(_)) => {}
                 Some(Err(e)) => return Err(ws_err(e)),
             },
@@ -201,6 +236,16 @@ pub async fn run_channel(
     }
     let _ = sink.send(Message::Close(None)).await;
     Ok(seconds)
+}
+
+fn server_closed(last_error: Option<String>, close: Option<(u16, String)>) -> PautaError {
+    let why = match (last_error, close) {
+        (Some(e), _) => e,
+        (None, Some((code, reason))) if !reason.trim().is_empty() => format!("{} (código {code})", redact(reason.trim())),
+        (None, Some((code, _))) => format!("o servidor da OpenAI fechou a conexão (código {code})"),
+        (None, None) => "o servidor da OpenAI fechou a conexão sem informar o motivo".into(),
+    };
+    PautaError::Api(format!("transcrição ao vivo interrompida: {why}"))
 }
 
 fn ws_err(e: tokio_tungstenite::tungstenite::Error) -> PautaError {
@@ -368,5 +413,45 @@ mod tests {
         assert_eq!(first, "session.update");
         assert_eq!(appends, 15);
         assert_eq!(auth, "Bearer sk-test-0123456789");
+    }
+
+    #[test]
+    fn friendly_error_explains_known_codes() {
+        let m = friendly_error("insufficient_quota", "You exceeded your current quota");
+        assert!(m.contains("sem créditos") && m.contains("insufficient_quota"), "{m}");
+        assert_eq!(friendly_error("", "algo"), "algo");
+        assert_eq!(friendly_error("xyz", "algo"), "algo (xyz)");
+        let ev = r#"{"type":"error","error":{"type":"invalid_request_error","code":"invalid_api_key","message":"Incorrect API key provided: sk-abc"}}"#;
+        match parse_server_event(ev) {
+            Some(RealtimeEvent::Error { message }) => assert!(message.contains("recusou a chave"), "{message}"),
+            other => panic!("esperava Error, veio {other:?}"),
+        }
+    }
+
+    /// Sem créditos, a OpenAI manda `error` e fecha a conexão logo depois de aberta.
+    /// Isso tem de virar falha com o motivo, não fim normal da reunião.
+    #[tokio::test]
+    async fn server_close_during_recording_is_an_error_with_reason() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+            let _ = ws.next().await; // session.update
+            let ev = json!({"type":"error","error":{"type":"insufficient_quota","code":"insufficient_quota","message":"You exceeded your current quota"}});
+            ws.send(Message::Text(ev.to_string())).await.unwrap();
+            let _ = ws.close(None).await;
+        });
+
+        let (audio_tx, audio_rx) = mpsc::channel(16);
+        let (ev_tx, mut ev_rx) = mpsc::channel(16);
+        let cfg = ChannelConfig::new(&format!("ws://127.0.0.1:{port}"), "sk-test-0123456789", "gpt-live-transcribe");
+        let res = tokio::time::timeout(Duration::from_secs(5), run_channel(cfg, audio_rx, ev_tx))
+            .await
+            .expect("o canal não pode ficar pendurado");
+        drop(audio_tx);
+        let err = res.expect_err("fechamento pelo servidor durante a gravação é falha").to_string();
+        assert!(err.contains("interrompida") && err.contains("insufficient_quota"), "{err}");
+        assert!(matches!(ev_rx.try_recv(), Ok(RealtimeEvent::Error { .. })));
     }
 }
