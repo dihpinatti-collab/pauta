@@ -566,6 +566,10 @@ async function bootstrap(): Promise<void> {
   });
   document.getElementById("prefsClose")?.addEventListener("click", closePrefs);
   document.getElementById("prefsOk")?.addEventListener("click", closePrefs);
+  document.getElementById("prefsTranscription")?.addEventListener("click", () => {
+    closePrefs();
+    meetingsView?.openTranscription();
+  });
   document.getElementById("prefsOpenAi")?.addEventListener("click", () => {
     closePrefs();
     meetingsView?.openOpenAi();

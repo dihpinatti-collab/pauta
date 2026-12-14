@@ -29,6 +29,14 @@ jobs:
         run: |
           npm run build
           cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
+      - name: Motor local (whisper) compila? (não bloqueia o build)
+        # whisper-rs precisa de CMake e libclang; o runner Windows já tem os dois. A
+        # feature fica desligada no instalador até este passo ficar verde de forma estável.
+        continue-on-error: true
+        shell: bash
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features whisper transcription
       - name: Compilar o executável
         run: npm run tauri build -- --no-bundle
 

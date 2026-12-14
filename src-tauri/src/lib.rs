@@ -15,6 +15,7 @@ pub mod meetings;
 pub mod norms;
 pub mod openai;
 pub mod secrets;
+pub mod transcription;
 
 #[cfg(feature = "desktop")]
 use std::sync::Arc;
@@ -172,6 +173,9 @@ pub fn run() {
             commands_meetings::stop_live_meeting,
             commands_meetings::get_recording_info,
             commands_meetings::transcribe_recording,
+            commands_meetings::get_transcription_info,
+            commands_meetings::set_transcription_settings,
+            commands_meetings::download_local_model,
             commands_meetings::list_norms,
             commands_meetings::get_norm,
             commands_meetings::save_norm,

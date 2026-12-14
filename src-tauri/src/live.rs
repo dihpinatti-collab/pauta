@@ -16,13 +16,14 @@ use serde::Serialize;
 use tokio::sync::{mpsc, Mutex};
 
 use crate::assistant::{handle_final_turn, RecentQuestions, TurnOutcome};
-use crate::audio::recording::{read_track, track_name, utterances, Frame, TrackWriter};
+use crate::audio::recording::{read_track, track_name, utterances, TrackWriter};
+use crate::transcription::{OpenAiRealtimeEngine, TranscriptionEngine};
 use crate::db::Database;
 use crate::error::PautaResult;
 use crate::meetings::{MeetingQuestion, MeetingTurn, TurnOrigin};
 use crate::openai::budget::{UsageDelta, BLOCKED_MESSAGE};
 use crate::openai::realtime::{
-    is_permanent_failure, run_channel, ChannelConfig, EchoFilter, RealtimeEvent, BYTES_PER_SECOND,
+    is_permanent_failure, ChannelConfig, EchoFilter, RealtimeEvent, BYTES_PER_SECOND,
 };
 
 pub type AnswerFuture = Pin<Box<dyn Future<Output = PautaResult<(String, f64)>> + Send>>;
@@ -51,9 +52,11 @@ pub struct LiveControl {
 }
 
 pub struct LiveConfig {
-    /// Transcrição ao vivo de cada canal; `None` = só grava (transcreve depois).
-    pub director: Option<ChannelConfig>,
-    pub others: Option<ChannelConfig>,
+    /// Motor de transcrição ao vivo de cada canal; `None` = só grava (transcreve depois).
+    pub director: Option<Arc<dyn TranscriptionEngine>>,
+    pub others: Option<Arc<dyn TranscriptionEngine>>,
+    /// Áudio que de fato foi para uma API paga (os motores pagos contam aqui).
+    pub sent_bytes: Arc<AtomicU64>,
     /// Pasta da gravação local desta reunião (uma trilha por canal). `None` = não grava.
     pub recording_dir: Option<PathBuf>,
     /// Transcrição ao vivo já desligada desde o início (sem chave, chave recusada…).
@@ -68,10 +71,27 @@ pub struct LiveConfig {
 }
 
 impl LiveConfig {
-    pub fn new(director: ChannelConfig, others: ChannelConfig) -> Self {
+    /// Os dois canais pela OpenAI Realtime, contando o áudio enviado num só contador.
+    pub fn new(mut director: ChannelConfig, mut others: ChannelConfig) -> Self {
+        let sent_bytes = Arc::new(AtomicU64::new(0));
+        director.sent_bytes = sent_bytes.clone();
+        others.sent_bytes = sent_bytes.clone();
+        let mut cfg = Self::with_engines(
+            Some(Arc::new(OpenAiRealtimeEngine { cfg: director })),
+            Some(Arc::new(OpenAiRealtimeEngine { cfg: others })),
+        );
+        cfg.sent_bytes = sent_bytes;
+        cfg
+    }
+
+    pub fn with_engines(
+        director: Option<Arc<dyn TranscriptionEngine>>,
+        others: Option<Arc<dyn TranscriptionEngine>>,
+    ) -> Self {
         Self {
-            director: Some(director),
-            others: Some(others),
+            director,
+            others,
+            sent_bytes: Arc::new(AtomicU64::new(0)),
             recording_dir: None,
             transcription_off_reason: None,
             budget_tick: Duration::from_secs(30),
@@ -142,7 +162,7 @@ enum ChannelSignal {
 /// Devolve o motivo da falha que ainda estava ativa no fim, se houver.
 async fn supervise(
     origin: TurnOrigin,
-    cfg: ChannelConfig,
+    engine: Arc<dyn TranscriptionEngine>,
     mut audio: mpsc::Receiver<Vec<u8>>,
     events: mpsc::Sender<ChannelEvent>,
     retry_min: Duration,
@@ -165,7 +185,7 @@ async fn supervise(
     loop {
         let opened = Instant::now();
         let result = {
-            let run = run_channel(cfg.clone(), &mut audio, rt_tx.clone());
+            let run = engine.run_live(&mut audio, rt_tx.clone());
             tokio::pin!(run);
             loop {
                 tokio::select! {
@@ -220,7 +240,7 @@ where
     U: Fn(LiveUpdate) + Send + Sync + 'static,
 {
     let on_update = Arc::new(on_update);
-    if cfg.director.is_some() || cfg.others.is_some() {
+    if [&cfg.director, &cfg.others].iter().any(|e| e.as_ref().map(|e| e.billed()).unwrap_or(false)) {
         db.ensure_budget_allows()?;
     }
     if let Some(r) = &cfg.transcription_off_reason {
@@ -230,7 +250,7 @@ where
     }
 
     // Um contador só para os dois canais: é o áudio que de fato foi para a API.
-    let bytes = Arc::new(AtomicU64::new(0));
+    let bytes = cfg.sent_bytes.clone();
     let (ev_tx, mut ev_rx) = mpsc::channel::<ChannelEvent>(256);
 
     let t0 = Instant::now();
@@ -250,12 +270,11 @@ where
             },
             None => None,
         };
-        let engine_tx = engine_cfg.map(|mut ccfg| {
-            ccfg.sent_bytes = bytes.clone();
+        let engine_tx = engine_cfg.map(|engine| {
             let (to_engine_tx, to_engine_rx) = mpsc::channel::<Vec<u8>>(256);
             channel_tasks.push(tokio::spawn(supervise(
                 origin,
-                ccfg,
+                engine,
                 to_engine_rx,
                 ev_tx.clone(),
                 cfg.retry_min,
@@ -360,79 +379,39 @@ where
 
 // ---------- Transcrever depois ----------
 
-/// Envia falas já gravadas a uma conexão Realtime, uma por vez, com a pausa que dispara
-/// o commit entre elas. Devolve os textos na ordem em que chegaram.
-async fn transcribe_utterances_realtime(cfg: ChannelConfig, utts: &[Frame]) -> PautaResult<Vec<String>> {
-    let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<u8>>(64);
-    let (ev_tx, mut ev_rx) = mpsc::channel::<RealtimeEvent>(256);
-    let pause = cfg.silence_commit + Duration::from_millis(200);
-    let chunks: Vec<Vec<Vec<u8>>> = utts.iter().map(|u| u.pcm.chunks(4_800).map(|c| c.to_vec()).collect()).collect();
-    let feeder = tokio::spawn(async move {
-        for utt in chunks {
-            for c in utt {
-                if audio_tx.send(c).await.is_err() {
-                    return;
-                }
-            }
-            tokio::time::sleep(pause).await;
-        }
-    });
-    let collector = tokio::spawn(async move {
-        let mut texts = Vec::new();
-        let mut errors = Vec::new();
-        while let Some(ev) = ev_rx.recv().await {
-            match ev {
-                RealtimeEvent::Final { text, .. } => texts.push(text),
-                RealtimeEvent::Error { message } => errors.push(message),
-                _ => {}
-            }
-        }
-        (texts, errors)
-    });
-    let result = run_channel(cfg, &mut audio_rx, ev_tx).await;
-    feeder.abort();
-    let (texts, errors) = collector.await.map_err(|e| crate::error::PautaError::Internal(e.to_string()))?;
-    result?;
-    if texts.is_empty() {
-        if let Some(e) = errors.into_iter().next() {
-            return Err(crate::error::PautaError::Api(e));
-        }
-    }
-    Ok(texts)
-}
-
 /// "Transcrever depois": transcreve a gravação local da reunião e SUBSTITUI as falas.
 /// As falas só são trocadas se as duas trilhas forem transcritas sem erro.
 pub async fn transcribe_recording<P>(
     db: Arc<Database>,
     meeting_id: &str,
     recording_dir: &std::path::Path,
-    cfg: ChannelConfig,
+    engine: &dyn TranscriptionEngine,
+    sent: Arc<AtomicU64>,
+    gap_ms: u64,
     progress: P,
 ) -> PautaResult<usize>
 where
     P: Fn(String) + Send + Sync,
 {
-    db.ensure_budget_allows()?;
+    if engine.billed() {
+        db.ensure_budget_allows()?;
+    }
     let started = db.get_meeting_detail(meeting_id)?.summary.started_at;
     let t0 = chrono::DateTime::parse_from_rfc3339(&started)
         .map_err(|e| crate::error::PautaError::Internal(format!("início da reunião inválido: {e}")))?
         .with_timezone(&chrono::Utc);
-    let sent = Arc::new(AtomicU64::new(0));
     let mut found = false;
     let mut turns: Vec<(u64, TurnOrigin, String)> = Vec::new();
     for origin in [TurnOrigin::Diretor, TurnOrigin::Outros] {
         let frames = read_track(&recording_dir.join(track_name(origin)))?;
-        let utts = utterances(&frames, cfg.silence_commit.as_millis() as u64);
+        let utts = utterances(&frames, gap_ms);
         if utts.is_empty() {
             continue;
         }
         found = true;
         let who = if origin == TurnOrigin::Diretor { "Eu" } else { "Outros" };
         progress(format!("Transcrevendo {} falas do canal {who}…", utts.len()));
-        let mut c = cfg.clone();
-        c.sent_bytes = sent.clone();
-        let texts = transcribe_utterances_realtime(c, &utts).await;
+        let texts = engine.transcribe_batch(&utts).await;
         let seconds = sent.swap(0, Ordering::SeqCst) as f64 / BYTES_PER_SECOND;
         if seconds > 0.0 {
             let cost = db.record_api_usage(&UsageDelta { audio_seconds: seconds, ..Default::default() })?;
@@ -648,7 +627,10 @@ mod tests {
         let mut c = ChannelConfig::new(&format!("ws://127.0.0.1:{port}"), "sk-test-0123456789", "m");
         c.silence_commit = Duration::from_millis(60);
         c.drain_timeout = Duration::from_secs(2);
-        let n = transcribe_recording(db.clone(), &mid, rec.path(), c, |_| {}).await.unwrap();
+        let sent = Arc::new(AtomicU64::new(0));
+        c.sent_bytes = sent.clone();
+        let engine = OpenAiRealtimeEngine { cfg: c };
+        let n = transcribe_recording(db.clone(), &mid, rec.path(), &engine, sent, 60, |_| {}).await.unwrap();
         assert_eq!(n, 3);
         let d = db.get_meeting_detail(&mid).unwrap();
         let got: Vec<(TurnOrigin, String)> = d.turns.iter().map(|t| (t.origin, t.text.clone())).collect();

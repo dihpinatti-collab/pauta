@@ -148,6 +148,24 @@ export interface OpenAiStatus {
   key_warning?: string | null;
 }
 
+export type EngineKind = "local" | "openai";
+export type WhisperModel = "base" | "small" | "medium";
+
+export interface TranscriptionSettings {
+  engine: EngineKind;
+  local_model: WhisperModel;
+  /** Só o canal Outros vai ao vivo; o canal Eu é transcrito no fim a partir da gravação. */
+  live_only_others: boolean;
+}
+
+export interface TranscriptionInfo {
+  settings: TranscriptionSettings;
+  local_available: boolean;
+  model: { model: WhisperModel; downloaded: boolean; approx_mb: number; path: string };
+  cost_per_hour_local: number;
+  cost_per_hour_openai: number;
+}
+
 export interface RecordingInfo {
   has_recording: boolean;
   seconds: number;
@@ -197,6 +215,11 @@ export interface MeetingsApi {
   getRecordingInfo(meetingId: string): Promise<RecordingInfo>;
   /** "Transcrever depois": transcreve a gravação e substitui as falas. Devolve quantas falas. */
   transcribeRecording(meetingId: string): Promise<number>;
+  getTranscriptionInfo(): Promise<TranscriptionInfo>;
+  setTranscriptionSettings(settings: TranscriptionSettings): Promise<TranscriptionInfo>;
+  /** Baixa o modelo local (só depois do consentimento). */
+  downloadLocalModel(): Promise<TranscriptionInfo>;
+  onModelDownload(handler: (p: { done: number; total: number }) => void): Promise<UnlistenFn>;
   onLive(handler: (u: LiveUpdate) => void): Promise<UnlistenFn>;
   listNorms(): Promise<NormSummary[]>;
   getNorm(normId: string): Promise<NormDetail>;
@@ -236,6 +259,10 @@ const realApi: MeetingsApi = {
   stopLive: () => invoke("stop_live_meeting"),
   getRecordingInfo: (meetingId) => invoke("get_recording_info", { meetingId }),
   transcribeRecording: (meetingId) => invoke("transcribe_recording", { meetingId }),
+  getTranscriptionInfo: () => invoke("get_transcription_info"),
+  setTranscriptionSettings: (settings) => invoke("set_transcription_settings", { settings }),
+  downloadLocalModel: () => invoke("download_local_model"),
+  onModelDownload: (handler) => listen<{ done: number; total: number }>("pauta://model-download", (e) => handler(e.payload)),
   onLive: (handler) => listen<LiveUpdate>("pauta://meeting-live", (e) => handler(e.payload)),
   listNorms: () => invoke("list_norms"),
   getNorm: (normId) => invoke("get_norm", { normId }),
@@ -328,6 +355,20 @@ function createMock(): MeetingsApi {
   const fail = (msg: string) => Promise.reject(msg);
   // Gravação simulada: uma conversa roteirizada para ver o fluxo sem microfone nem OpenAI.
   let liveHandler: ((u: LiveUpdate) => void) | null = null;
+  let tSettings: TranscriptionSettings = { engine: "local", local_model: "small", live_only_others: false };
+  let tDownloaded = false;
+  let dlHandler: ((p: { done: number; total: number }) => void) | null = null;
+  const MB = { base: 148, small: 488, medium: 1533 };
+  const tInfo = (): TranscriptionInfo => {
+    const ch = tSettings.live_only_others ? 1 : 2;
+    return {
+      settings: { ...tSettings },
+      local_available: true,
+      model: { model: tSettings.local_model, downloaded: tDownloaded, approx_mb: MB[tSettings.local_model], path: "" },
+      cost_per_hour_local: 0,
+      cost_per_hour_openai: 0.017 * 60 * ch,
+    };
+  };
   let liveId: string | null = null;
   let liveTimers: number[] = [];
   const script: [number, LiveUpdate | (() => LiveUpdate)][] = [
@@ -438,6 +479,23 @@ function createMock(): MeetingsApi {
     getRecordingInfo: async (id) => (id === "m2" ? { has_recording: true, seconds: 1840 } : { has_recording: false, seconds: 0 }),
     transcribeRecording: async () => {
       throw "Modo de demonstração: a transcrição da gravação só roda no app instalado.";
+    },
+    getTranscriptionInfo: async () => tInfo(),
+    setTranscriptionSettings: async (st) => {
+      tSettings = { ...st };
+      return tInfo();
+    },
+    downloadLocalModel: async () => {
+      for (let i = 1; i <= 5; i++) {
+        await new Promise((r) => window.setTimeout(r, 250));
+        dlHandler?.({ done: i * 100, total: 500 });
+      }
+      tDownloaded = true;
+      return tInfo();
+    },
+    onModelDownload: async (h) => {
+      dlHandler = h;
+      return () => (dlHandler = null);
     },
     onLive: async (h) => {
       liveHandler = h;

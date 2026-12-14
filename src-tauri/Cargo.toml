@@ -12,6 +12,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 default = ["desktop"]
 desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-build", "dep:window-vibrancy"]
+# Motor de transcrição local (whisper.cpp). Desligado por padrão: precisa de CMake e
+# compilador C++ no build. Ver docs e o passo "whisper" do CI.
+whisper = ["dep:whisper-rs"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
@@ -47,6 +50,7 @@ base64 = "0.22"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 quick-xml = "0.37"
 pdf-extract = "0.7"
+whisper-rs = { version = "0.16", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6", features = ["windows-native"] }

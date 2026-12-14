@@ -1088,6 +1088,91 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (!d.open) d.showModal();
   }
 
+  /** Preferências › Transcrição: motor (local ou OpenAI), modelo local e economia. */
+  async function openTranscription() {
+    const d = dialog("transcDlg", "Transcrição");
+    const render = async (msg = "") => {
+      const t = await mapi.getTranscriptionInfo().catch((e) => (showErr(e), null));
+      if (!t) return;
+      const st = t.settings;
+      const perHour = (v: number) => (v === 0 ? "sem custo" : `cerca de ${usd(v)} por hora`);
+      const mb = (m: string, n: number) => `<option value="${m}"${st.local_model === m ? " selected" : ""}>${m} (${n} MB)</option>`;
+      d.querySelector(".dbody")!.innerHTML = `
+        <fieldset class="engine-pick">
+          <label class="pref-check"><input type="radio" name="eng" value="local"${st.engine === "local" ? " checked" : ""}${t.local_available ? "" : " disabled"} />
+            <span><b>Neste computador (recomendado)</b>
+            <small>${t.local_available ? `O áudio não sai da máquina. ${perHour(t.cost_per_hour_local)}. Mais lento em computadores sem placa de vídeo.` : "Esta versão do Pauta foi compilada sem o motor local."}</small></span></label>
+          <label class="pref-check"><input type="radio" name="eng" value="openai"${st.engine === "openai" ? " checked" : ""} />
+            <span><b>OpenAI (na nuvem)</b>
+            <small>O áudio da reunião é enviado à OpenAI. ${perHour(t.cost_per_hour_openai)}; precisa de créditos na conta.</small></span></label>
+        </fieldset>
+        <div class="budget-grid">
+          <span>Modelo local</span>
+          <span><select id="locModel">${mb("base", 148)}${mb("small", 488)}${mb("medium", 1533)}</select>
+          ${t.model.downloaded ? `<span class="muted">baixado</span>` : `<button class="btn" type="button" id="dlModel">Baixar…</button>`}</span>
+        </div>
+        <div class="meter-bar" id="dlBar" hidden><i style="width:0%"></i></div>
+        <label class="pref-check"><input type="checkbox" id="onlyOthers"${st.live_only_others ? " checked" : ""} />
+          <span><b>Transcrever ao vivo só a outra parte</b>
+          <small>O canal "Eu" fica só na gravação local e é transcrito ao final da reunião. Metade do áudio ao vivo.</small></span></label>
+        ${msg ? `<p class="err-line">${esc(msg)}</p>` : ""}`;
+      d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="trSave">Salvar</button>`;
+      d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
+      const read = (): typeof st => ({
+        engine: (d.querySelector<HTMLInputElement>("input[name=eng]:checked")?.value ?? st.engine) as typeof st.engine,
+        local_model: $<HTMLSelectElement>("#locModel", d).value as typeof st.local_model,
+        live_only_others: $<HTMLInputElement>("#onlyOthers", d).checked,
+      });
+      $<HTMLSelectElement>("#locModel", d).onchange = async () => {
+        await mapi.setTranscriptionSettings({ ...st, local_model: read().local_model }).catch((e) => showErr(e));
+        await render();
+      };
+      const dl = d.querySelector<HTMLButtonElement>("#dlModel");
+      if (dl)
+        dl.onclick = async () => {
+          const ok = await openNoticeDialog({
+            title: "Baixar o modelo de transcrição",
+            lead: `O Pauta vai baixar o modelo "${t.model.model}" do whisper.cpp (cerca de ${t.model.approx_mb} MB) do repositório público do projeto no Hugging Face. Depois disso a transcrição funciona sem internet.`,
+            details: [],
+            safeLabel: "Agora não",
+            actionLabel: "Baixar",
+          });
+          if (!ok) return;
+          dl.disabled = true;
+          const bar = $("#dlBar", d);
+          bar.hidden = false;
+          const off = await mapi.onModelDownload((p) => {
+            const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+            (bar.firstElementChild as HTMLElement).style.width = `${pct}%`;
+            dl.textContent = `Baixando… ${pct}%`;
+          });
+          try {
+            await mapi.downloadLocalModel();
+            hooks.toast("Modelo de transcrição baixado.");
+            await render();
+          } catch (e) {
+            await render(`Não foi possível baixar o modelo: ${errText(e)}`);
+          } finally {
+            off();
+          }
+        };
+      $("#trSave", d).onclick = async () => {
+        try {
+          const next = read();
+          const saved = await mapi.setTranscriptionSettings(next);
+          if (saved.settings.engine === "local" && !saved.model.downloaded)
+            hooks.toast("Motor local escolhido. Baixe o modelo antes da próxima reunião; sem ele, a reunião só grava.", "error");
+          else hooks.toast("Preferências de transcrição salvas.");
+          d.close();
+        } catch (e) {
+          await render(errText(e));
+        }
+      };
+    };
+    await render();
+    if (!d.open) d.showModal();
+  }
+
   // ---------- ligações ----------
   document.querySelectorAll<HTMLButtonElement>("[data-meetings]").forEach((b) => {
     b.onclick = () => void enter(b.dataset.meetings as "all" | "pending");
@@ -1187,6 +1272,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     openNorms: () => void openNorms(),
     openTraining: () => void openTraining(),
     openOpenAi: () => void openOpenAi(),
+    openTranscription: () => void openTranscription(),
   };
 }
 
