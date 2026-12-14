@@ -9,6 +9,8 @@
 //! As mensagens ficam isoladas em funções puras para ajuste rápido se a API mudar.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -93,6 +95,14 @@ pub fn parse_server_event(raw: &str) -> Option<RealtimeEvent> {
     }
 }
 
+/// Falhas que não se resolvem reconectando (chave recusada, sem créditos, modelo
+/// indisponível): a transcrição ao vivo desliga e a gravação segue.
+pub fn is_permanent_failure(message: &str) -> bool {
+    ["(insufficient_quota)", "(invalid_api_key)", "(authentication_error)", "(model_not_found)"]
+        .iter()
+        .any(|c| message.contains(c))
+}
+
 /// Traduz os códigos de erro mais comuns da OpenAI para uma frase que o usuário entende,
 /// mantendo o código entre parênteses para suporte.
 pub fn friendly_error(code: &str, message: &str) -> String {
@@ -113,6 +123,7 @@ pub fn friendly_error(code: &str, message: &str) -> String {
 
 // ---------- Conexão ----------
 
+#[derive(Clone)]
 pub struct ChannelConfig {
     pub url: String,
     pub api_key: String,
@@ -123,6 +134,9 @@ pub struct ChannelConfig {
     pub silence_commit: Duration,
     /// Quanto esperar pelos textos finais depois que o áudio acabou.
     pub drain_timeout: Duration,
+    /// Bytes de áudio efetivamente enviados à API (base do custo). Compartilhado entre
+    /// reconexões e com o controle de gasto da reunião.
+    pub sent_bytes: Arc<AtomicU64>,
 }
 
 impl ChannelConfig {
@@ -135,6 +149,7 @@ impl ChannelConfig {
             prompt: TAX_VOCABULARY_PROMPT.into(),
             silence_commit: Duration::from_millis(700),
             drain_timeout: Duration::from_secs(5),
+            sent_bytes: Arc::new(AtomicU64::new(0)),
         }
     }
 }
@@ -142,9 +157,10 @@ impl ChannelConfig {
 /// Mantém um canal: recebe PCM16 24 kHz em `audio_rx` (só trechos com voz; o silêncio
 /// é cortado antes pela captura), envia à API e publica os textos em `events_tx`.
 /// Termina quando `audio_rx` fecha. Devolve os segundos de áudio enviados (para o custo).
+/// O receptor é emprestado: numa queda, quem chamou reconecta com o mesmo canal de áudio.
 pub async fn run_channel(
     cfg: ChannelConfig,
-    mut audio_rx: mpsc::Receiver<Vec<u8>>,
+    audio_rx: &mut mpsc::Receiver<Vec<u8>>,
     events_tx: mpsc::Sender<RealtimeEvent>,
 ) -> PautaResult<f64> {
     let mut request = cfg
@@ -179,8 +195,9 @@ pub async fn run_channel(
         tokio::select! {
             chunk = audio_rx.recv(), if audio_open => match chunk {
                 Some(pcm) if !pcm.is_empty() => {
-                    seconds += pcm.len() as f64 / BYTES_PER_SECOND;
                     sink.send(send(append_message(&pcm))).await.map_err(ws_err)?;
+                    seconds += pcm.len() as f64 / BYTES_PER_SECOND;
+                    cfg.sent_bytes.fetch_add(pcm.len() as u64, Ordering::SeqCst);
                     pending = true;
                     last_audio = Instant::now();
                 }
@@ -388,7 +405,10 @@ mod tests {
         let (ev_tx, mut ev_rx) = mpsc::channel(16);
         let mut cfg = ChannelConfig::new(&format!("ws://127.0.0.1:{port}"), "sk-test-0123456789", "gpt-live-transcribe");
         cfg.silence_commit = Duration::from_millis(80);
-        let client = tokio::spawn(run_channel(cfg, audio_rx, ev_tx));
+        let client = tokio::spawn(async move {
+            let mut audio_rx = audio_rx;
+            run_channel(cfg, &mut audio_rx, ev_tx).await
+        });
 
         // Primeira fala (1 s), pausa que dispara o commit, segunda fala (0,5 s).
         for _ in 0..10 {
@@ -443,15 +463,16 @@ mod tests {
             let _ = ws.close(None).await;
         });
 
-        let (audio_tx, audio_rx) = mpsc::channel(16);
+        let (audio_tx, mut audio_rx) = mpsc::channel(16);
         let (ev_tx, mut ev_rx) = mpsc::channel(16);
         let cfg = ChannelConfig::new(&format!("ws://127.0.0.1:{port}"), "sk-test-0123456789", "gpt-live-transcribe");
-        let res = tokio::time::timeout(Duration::from_secs(5), run_channel(cfg, audio_rx, ev_tx))
+        let res = tokio::time::timeout(Duration::from_secs(5), run_channel(cfg, &mut audio_rx, ev_tx))
             .await
             .expect("o canal não pode ficar pendurado");
         drop(audio_tx);
         let err = res.expect_err("fechamento pelo servidor durante a gravação é falha").to_string();
         assert!(err.contains("interrompida") && err.contains("insufficient_quota"), "{err}");
+        assert!(is_permanent_failure(&err));
         assert!(matches!(ev_rx.try_recv(), Ok(RealtimeEvent::Error { .. })));
     }
 }

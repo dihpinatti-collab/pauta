@@ -13,6 +13,7 @@ import {
 import { state } from "../state";
 import { escapeHtml as esc } from "./marks";
 import { openNoticeDialog } from "./noticeDialog";
+import { hideErrorToast } from "./toast";
 
 export interface MeetingsHooks {
   /** Entrou na seção: limpar a seleção de e-mail e desativar as ações de e-mail. */
@@ -766,6 +767,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
         quota = { spent: u.month_spent_usd, limit: u.month_limit_usd, warn: u.warn };
         renderQuota();
         break;
+      case "reconnected":
+        liveError = "";
+        hideErrorToast();
+        hooks.toast("Transcrição ao vivo reconectada.");
+        break;
       case "error":
         liveError = u.message;
         // Persistente e acima dos modais: antes só aparecia com a gaveta do Agente aberta.
@@ -1015,7 +1021,9 @@ export function setupMeetings(hooks: MeetingsHooks) {
       $("#oaSave", d).onclick = async () => {
         try {
           const key = d.querySelector<HTMLInputElement>("#keyIn")?.value.trim();
-          if (key) await mapi.setOpenAiKey(key);
+          // A chave é conferida na OpenAI antes de salvar; chave recusada volta como erro.
+          const saved = key ? await mapi.setOpenAiKey(key) : null;
+          if (saved?.key_warning) hooks.toast(`Chave salva, mas a conferência falhou: ${saved.key_warning}`, "error");
           const lim = Number($<HTMLInputElement>("#limIn", d).value);
           if (lim && lim !== s.budget.limit_usd) await mapi.setMonthlyLimit(lim);
           const tr = $<HTMLInputElement>("#mTr", d).value.trim();

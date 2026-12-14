@@ -3,7 +3,6 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -167,18 +166,20 @@ pub async fn start_live_meeting(
     state.db.ensure_budget_allows()?;
     let key = openai::load_api_key()?;
     let settings = state.db.get_openai_settings()?;
+    let client = Arc::new(OpenAiClient::new(key.clone(), settings.clone())?);
+    // Antes de gravar: chave recusada ou modelo indisponível aparecem aqui, com o motivo,
+    // e não como uma reunião que "termina" sozinha em 3 segundos.
+    client.check_model(&settings.transcribe_model).await?;
 
     let (director_audio, others_audio, capture) = start_meeting_capture(detail.summary.mode)?;
 
     let control = Arc::new(LiveControl::default());
     *live.current.lock().unwrap() = Some((meeting_id.clone(), control.clone()));
 
-    let cfg = LiveConfig {
-        director: ChannelConfig::new(&settings.realtime_url, &key, &settings.transcribe_model),
-        others: ChannelConfig::new(&settings.realtime_url, &key, &settings.transcribe_model),
-        budget_tick: Duration::from_secs(30),
-    };
-    let client = Arc::new(OpenAiClient::new(key, settings)?);
+    let cfg = LiveConfig::new(
+        ChannelConfig::new(&settings.realtime_url, &key, &settings.transcribe_model),
+        ChannelConfig::new(&settings.realtime_url, &key, &settings.transcribe_model),
+    );
     let db = Arc::clone(&state.db);
     let db_for_answer = Arc::clone(&db);
     let answerer: Answerer = Arc::new(move |input: String| {
@@ -372,6 +373,8 @@ pub struct OpenAiStatus {
     pub settings: OpenAiSettings,
     pub pricing: Pricing,
     pub budget: BudgetStatus,
+    /// Aviso da conferência da chave ao salvar (rede fora, modelo indisponível).
+    pub key_warning: Option<String>,
 }
 
 #[tauri::command]
@@ -383,13 +386,29 @@ pub fn get_openai_status(state: State<'_, AppState>) -> PautaResult<OpenAiStatus
         settings: state.db.get_openai_settings()?,
         pricing: state.db.get_pricing()?,
         budget: state.db.budget_status()?,
+        key_warning: None,
     })
 }
 
+/// Confere a chave na OpenAI antes de salvar: chave recusada não é salva; outras falhas
+/// (rede, modelo) salvam e voltam como aviso.
 #[tauri::command]
-pub fn set_openai_key(state: State<'_, AppState>, key: String) -> PautaResult<OpenAiStatus> {
+pub async fn set_openai_key(state: State<'_, AppState>, key: String) -> PautaResult<OpenAiStatus> {
+    let key = key.trim().to_string();
+    let settings = state.db.get_openai_settings()?;
+    let check = OpenAiClient::new(key.clone(), settings.clone())?
+        .check_model(&settings.transcribe_model)
+        .await;
+    if let Err(e) = &check {
+        let msg = e.to_string();
+        if msg.contains("(invalid_api_key)") || msg.contains("(authentication_error)") {
+            return Err(PautaError::Config(msg));
+        }
+    }
     openai::save_api_key(&key)?;
-    get_openai_status(state)
+    let mut status = get_openai_status(state)?;
+    status.key_warning = check.err().map(|e| e.to_string());
+    Ok(status)
 }
 
 #[tauri::command]

@@ -3092,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "pauta"
-version = "0.3.0"
+version = "0.3.2"
 dependencies = [
  "ammonia",
  "async-imap",

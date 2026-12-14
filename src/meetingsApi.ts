@@ -142,6 +142,8 @@ export interface OpenAiStatus {
   masked_key: string | null;
   settings: OpenAiSettings;
   budget: BudgetStatus;
+  /** Aviso da conferência da chave ao salvar (rede fora, modelo indisponível). */
+  key_warning?: string | null;
 }
 
 export interface LiveStatus {
@@ -155,6 +157,7 @@ export type LiveUpdate =
   | { kind: "question"; question: MeetingQuestion }
   | { kind: "cost"; month_spent_usd: number; month_limit_usd: number; warn: boolean }
   | { kind: "error"; message: string }
+  | { kind: "reconnected"; origin: TurnOrigin }
   | { kind: "ended" };
 
 export interface ContextSuggestion {

@@ -114,3 +114,9 @@ export function showToast(text: string, kind: "info" | "error" = "info"): void {
 export function showErrorToast(text: string): void {
   showToast(text, "error");
 }
+
+/** Some com o aviso de erro quando a causa passou (ex.: transcrição reconectada). */
+export function hideErrorToast(): void {
+  const el = toasts.get("errToast");
+  if (el) hide(el);
+}
