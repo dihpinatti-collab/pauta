@@ -89,6 +89,8 @@ export interface InboxCounts {
 
 export interface AppPreferences {
   mark_read_on_server: boolean;
+  /** Barra flutuante durante a gravação (ligada por padrão). */
+  show_minibar: boolean;
 }
 
 export interface SendOutcome {
@@ -486,9 +488,11 @@ function createPreviewMock() {
       unread: details.filter((m) => m.folder === "inbox" && !m.is_read_local).length,
       archived: details.filter((m) => m.folder === "archive").length,
     }),
-    getPreferences: async (): Promise<AppPreferences> => ({ mark_read_on_server: false }),
+    getPreferences: async (): Promise<AppPreferences> => ({ mark_read_on_server: false, show_minibar: true }),
+    setShowMinibar: async (enabled: boolean): Promise<AppPreferences> => ({ mark_read_on_server: false, show_minibar: enabled }),
     setMarkReadOnServer: async (enabled: boolean): Promise<AppPreferences> => ({
       mark_read_on_server: enabled,
+      show_minibar: true,
     }),
     sendReply: async (input: { message_id: string; to: string; subject: string; body_text: string }): Promise<SendOutcome> => {
       const m = details.find((x) => x.id === input.message_id);
@@ -553,6 +557,7 @@ export const api = mockApi ?? {
     invoke<MessageDetail>("get_message", { messageId }),
   getInboxCounts: () => invoke<InboxCounts>("get_inbox_counts"),
   getPreferences: () => invoke<AppPreferences>("get_preferences"),
+  setShowMinibar: (enabled: boolean) => invoke<AppPreferences>("set_show_minibar", { enabled }),
   setMarkReadOnServer: (enabled: boolean) =>
     invoke<AppPreferences>("set_mark_read_on_server", { enabled }),
   sendReply: (input: { message_id: string; to: string; subject: string; body_text: string }) =>
