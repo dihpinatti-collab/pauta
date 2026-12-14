@@ -222,3 +222,4 @@ dialog.rec-dlg { width: min(440px, calc(100vw - 32px)); }
 .meet-row .interrupted { color: var(--urgent); font-weight: 600; }
 .end-reason { margin: 4px 0 12px; padding: 8px 12px; border-left: 3px solid var(--urgent); background: rgba(156, 43, 43, 0.06); color: var(--urgent-deep); font-size: 13px; border-radius: 4px; }
 #minutesApprove:disabled { opacity: 0.5; cursor: not-allowed; }
+.rec-info { display: flex; align-items: center; gap: 12px; justify-content: space-between; margin: 0 0 12px; padding: 8px 12px; border: 1px solid rgba(70, 90, 110, 0.25); border-radius: 6px; font-size: 13px; color: var(--ink-2); }

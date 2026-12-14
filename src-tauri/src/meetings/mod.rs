@@ -533,6 +533,17 @@ impl Database {
         })
     }
 
+    /// Apaga as falas (para "Transcrever depois" substituir pela transcrição da gravação).
+    pub fn delete_meeting_turns(&self, meeting_id: &str) -> PautaResult<usize> {
+        let conn = self.lock()?;
+        Ok(conn.execute("DELETE FROM meeting_turns WHERE meeting_id = ?1", params![meeting_id])?)
+    }
+
+    pub fn meeting_exists(&self, meeting_id: &str) -> PautaResult<bool> {
+        let conn = self.lock()?;
+        Ok(conn.query_row("SELECT COUNT(*) > 0 FROM meetings WHERE id = ?1", params![meeting_id], |r| r.get(0))?)
+    }
+
     pub fn finish_meeting(&self, meeting_id: &str, ended_at: &str) -> PautaResult<()> {
         self.finish_meeting_with_reason(meeting_id, ended_at, None)
     }

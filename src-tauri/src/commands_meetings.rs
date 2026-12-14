@@ -72,7 +72,42 @@ pub fn delete_meeting(state: State<'_, AppState>, live: State<'_, LiveState>, me
             return Err(PautaError::Config("Encerre a reunião ao vivo antes de excluí-la.".into()));
         }
     }
-    state.db.delete_meeting(&meeting_id)
+    state.db.delete_meeting(&meeting_id)?;
+    // O áudio gravado sai junto com a reunião.
+    crate::audio::recording::delete_recording(&crate::audio::recording::recordings_dir()?, &meeting_id)
+}
+
+#[derive(Debug, Serialize)]
+pub struct RecordingInfo {
+    pub has_recording: bool,
+    pub seconds: f64,
+}
+
+#[tauri::command]
+pub fn get_recording_info(meeting_id: String) -> PautaResult<RecordingInfo> {
+    let base = crate::audio::recording::recordings_dir()?;
+    Ok(RecordingInfo {
+        has_recording: crate::audio::recording::has_recording(&base, &meeting_id),
+        seconds: crate::audio::recording::recorded_seconds(&base, &meeting_id),
+    })
+}
+
+/// "Transcrever depois": transcreve a gravação local e substitui as falas da reunião.
+#[tauri::command]
+pub async fn transcribe_recording(
+    state: State<'_, AppState>,
+    live: State<'_, LiveState>,
+    meeting_id: String,
+) -> PautaResult<usize> {
+    if live.current.lock().unwrap().as_ref().map(|(id, _)| *id == meeting_id).unwrap_or(false) {
+        return Err(PautaError::Config("Encerre a gravação antes de transcrevê-la.".into()));
+    }
+    let key = openai::load_api_key()
+        .map_err(|_| PautaError::Config("Informe a chave da OpenAI para transcrever a gravação.".into()))?;
+    let settings = state.db.get_openai_settings()?;
+    let dir = crate::audio::recording::meeting_dir(&crate::audio::recording::recordings_dir()?, &meeting_id);
+    let cfg = ChannelConfig::new(&settings.realtime_url, &key, &settings.transcribe_model);
+    crate::live::transcribe_recording(Arc::clone(&state.db), &meeting_id, &dir, cfg, |_| {}).await
 }
 
 #[tauri::command]
@@ -163,29 +198,55 @@ pub async fn start_live_meeting(
     if !detail.consent.as_ref().map(|c| c.confirmed).unwrap_or(false) {
         return Err(PautaError::Config("A reunião não tem o aviso de transcrição confirmado.".into()));
     }
-    state.db.ensure_budget_allows()?;
-    let key = openai::load_api_key()?;
     let settings = state.db.get_openai_settings()?;
-    let client = Arc::new(OpenAiClient::new(key.clone(), settings.clone())?);
-    // Antes de gravar: chave recusada ou modelo indisponível aparecem aqui, com o motivo,
-    // e não como uma reunião que "termina" sozinha em 3 segundos.
-    client.check_model(&settings.transcribe_model).await?;
+    // A gravação local sempre acontece. A transcrição ao vivo só liga se a chave, o modelo
+    // e o teto permitirem; senão a reunião só grava e o motivo aparece na hora.
+    let key = openai::load_api_key().ok();
+    let mut off_reason: Option<String> = None;
+    let client = match &key {
+        None => {
+            off_reason = Some("não há chave da OpenAI neste computador.".into());
+            None
+        }
+        Some(k) => {
+            let client = Arc::new(OpenAiClient::new(k.clone(), settings.clone())?);
+            if let Err(e) = state.db.ensure_budget_allows() {
+                off_reason = Some(e.to_string());
+            } else if let Err(e) = client.check_model(&settings.transcribe_model).await {
+                off_reason = Some(e.to_string());
+            }
+            Some(client)
+        }
+    };
+    let recording_dir = crate::audio::recording::meeting_dir(&crate::audio::recording::recordings_dir()?, &meeting_id);
 
     let (director_audio, others_audio, capture) = start_meeting_capture(detail.summary.mode)?;
 
     let control = Arc::new(LiveControl::default());
     *live.current.lock().unwrap() = Some((meeting_id.clone(), control.clone()));
 
-    let cfg = LiveConfig::new(
-        ChannelConfig::new(&settings.realtime_url, &key, &settings.transcribe_model),
-        ChannelConfig::new(&settings.realtime_url, &key, &settings.transcribe_model),
+    let k = key.clone().unwrap_or_default();
+    let mut cfg = LiveConfig::new(
+        ChannelConfig::new(&settings.realtime_url, &k, &settings.transcribe_model),
+        ChannelConfig::new(&settings.realtime_url, &k, &settings.transcribe_model),
     );
+    cfg.recording_dir = Some(recording_dir);
+    if off_reason.is_some() {
+        cfg.director = None;
+        cfg.others = None;
+        cfg.transcription_off_reason = off_reason;
+    }
     let db = Arc::clone(&state.db);
     let db_for_answer = Arc::clone(&db);
     let answerer: Answerer = Arc::new(move |input: String| {
         let db = Arc::clone(&db_for_answer);
-        let client = Arc::clone(&client);
-        Box::pin(async move { openai_answer(&db, &client, input).await }) as AnswerFuture
+        let client = client.clone();
+        Box::pin(async move {
+            match client {
+                Some(c) => openai_answer(&db, &c, input).await,
+                None => Err(PautaError::Config("Sem chave da OpenAI para responder.".into())),
+            }
+        }) as AnswerFuture
     });
 
     let app_events = app.clone();

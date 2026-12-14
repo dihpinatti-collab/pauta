@@ -8,6 +8,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,7 @@ use serde::Serialize;
 use tokio::sync::{mpsc, Mutex};
 
 use crate::assistant::{handle_final_turn, RecentQuestions, TurnOutcome};
+use crate::audio::recording::{read_track, track_name, utterances, Frame, TrackWriter};
 use crate::db::Database;
 use crate::error::PautaResult;
 use crate::meetings::{MeetingQuestion, MeetingTurn, TurnOrigin};
@@ -49,8 +51,13 @@ pub struct LiveControl {
 }
 
 pub struct LiveConfig {
-    pub director: ChannelConfig,
-    pub others: ChannelConfig,
+    /// Transcrição ao vivo de cada canal; `None` = só grava (transcreve depois).
+    pub director: Option<ChannelConfig>,
+    pub others: Option<ChannelConfig>,
+    /// Pasta da gravação local desta reunião (uma trilha por canal). `None` = não grava.
+    pub recording_dir: Option<PathBuf>,
+    /// Transcrição ao vivo já desligada desde o início (sem chave, chave recusada…).
+    pub transcription_off_reason: Option<String>,
     /// De quanto em quanto tempo o áudio enviado entra no teto (e o teto é conferido).
     pub budget_tick: Duration,
     /// Espera entre reconexões: começa em `retry_min` e dobra até `retry_max`.
@@ -63,8 +70,10 @@ pub struct LiveConfig {
 impl LiveConfig {
     pub fn new(director: ChannelConfig, others: ChannelConfig) -> Self {
         Self {
-            director,
-            others,
+            director: Some(director),
+            others: Some(others),
+            recording_dir: None,
+            transcription_off_reason: None,
             budget_tick: Duration::from_secs(30),
             retry_min: Duration::from_secs(1),
             retry_max: Duration::from_secs(20),
@@ -73,27 +82,49 @@ impl LiveConfig {
     }
 }
 
-/// Repassa o áudio da captura para a transcrição; para quando a reunião é encerrada;
-/// descarta tudo enquanto pausada ou com o teto atingido.
-async fn forward(mut rx: mpsc::Receiver<Vec<u8>>, tx: mpsc::Sender<Vec<u8>>, control: Arc<LiveControl>) {
+/// Repassa o áudio da captura: primeiro para a gravação local, depois para a
+/// transcrição. A transcrição nunca segura a captura: se estiver atrasada ou fora do
+/// ar, o trecho fica só na gravação. Pausada, nada é gravado nem enviado.
+async fn forward(
+    origin: TurnOrigin,
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    engine: Option<mpsc::Sender<Vec<u8>>>,
+    mut recorder: Option<TrackWriter>,
+    t0: Instant,
+    control: Arc<LiveControl>,
+    events: mpsc::Sender<ChannelEvent>,
+) {
     loop {
         if control.stopped.load(Ordering::SeqCst) {
             break;
         }
         match tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
             Ok(Some(pcm)) => {
-                if control.paused.load(Ordering::SeqCst)
-                    || control.stopped.load(Ordering::SeqCst)
-                    || control.transcribe_blocked.load(Ordering::SeqCst)
-                {
+                if control.paused.load(Ordering::SeqCst) || control.stopped.load(Ordering::SeqCst) {
                     continue;
                 }
-                if tx.send(pcm).await.is_err() {
-                    break;
+                if let Some(w) = recorder.as_mut() {
+                    if let Err(e) = w.push(t0.elapsed().as_millis() as u64, &pcm) {
+                        recorder = None;
+                        let message = format!("A gravação local do canal parou: {e}");
+                        let _ = events.send((origin, ChannelSignal::Event(RealtimeEvent::Error { message }))).await;
+                    }
+                }
+                if control.transcribe_blocked.load(Ordering::SeqCst) {
+                    continue;
+                }
+                if let Some(tx) = &engine {
+                    let _ = tx.try_send(pcm);
                 }
             }
             Ok(None) => break,
             Err(_) => {}
+        }
+    }
+    if let Some(mut w) = recorder {
+        if let Err(e) = w.flush() {
+            let message = format!("A gravação local do canal parou: {e}");
+            let _ = events.send((origin, ChannelSignal::Event(RealtimeEvent::Error { message }))).await;
         }
     }
 }
@@ -189,29 +220,51 @@ where
     U: Fn(LiveUpdate) + Send + Sync + 'static,
 {
     let on_update = Arc::new(on_update);
-    db.ensure_budget_allows()?;
+    if cfg.director.is_some() || cfg.others.is_some() {
+        db.ensure_budget_allows()?;
+    }
+    if let Some(r) = &cfg.transcription_off_reason {
+        on_update(LiveUpdate::Error {
+            message: format!("Transcrição ao vivo desligada: {r} A gravação local continua; ao final, use \"Transcrever depois\"."),
+        });
+    }
 
     // Um contador só para os dois canais: é o áudio que de fato foi para a API.
     let bytes = Arc::new(AtomicU64::new(0));
     let (ev_tx, mut ev_rx) = mpsc::channel::<ChannelEvent>(256);
 
+    let t0 = Instant::now();
     let mut channel_tasks = Vec::new();
-    for (origin, audio, mut ccfg) in [
+    let mut forward_tasks = Vec::new();
+    for (origin, audio, engine_cfg) in [
         (TurnOrigin::Diretor, director_audio, cfg.director),
         (TurnOrigin::Outros, others_audio, cfg.others),
     ] {
-        ccfg.sent_bytes = bytes.clone();
-        let (to_engine_tx, to_engine_rx) = mpsc::channel::<Vec<u8>>(64);
-        tokio::spawn(forward(audio, to_engine_tx, control.clone()));
-        channel_tasks.push(tokio::spawn(supervise(
-            origin,
-            ccfg,
-            to_engine_rx,
-            ev_tx.clone(),
-            cfg.retry_min,
-            cfg.retry_max,
-            cfg.recovered_after,
-        )));
+        let recorder = match &cfg.recording_dir {
+            Some(dir) => match TrackWriter::create(dir.join(track_name(origin))) {
+                Ok(w) => Some(w),
+                Err(e) => {
+                    on_update(LiveUpdate::Error { message: format!("Não foi possível iniciar a gravação local: {e}") });
+                    None
+                }
+            },
+            None => None,
+        };
+        let engine_tx = engine_cfg.map(|mut ccfg| {
+            ccfg.sent_bytes = bytes.clone();
+            let (to_engine_tx, to_engine_rx) = mpsc::channel::<Vec<u8>>(256);
+            channel_tasks.push(tokio::spawn(supervise(
+                origin,
+                ccfg,
+                to_engine_rx,
+                ev_tx.clone(),
+                cfg.retry_min,
+                cfg.retry_max,
+                cfg.recovered_after,
+            )));
+            to_engine_tx
+        });
+        forward_tasks.push(tokio::spawn(forward(origin, audio, engine_tx, recorder, t0, control.clone(), ev_tx.clone())));
     }
     drop(ev_tx);
 
@@ -220,7 +273,7 @@ where
     let mut billed_bytes = 0u64;
     let mut tick = tokio::time::interval(cfg.budget_tick);
     tick.tick().await;
-    let mut blocked_reason: Option<String> = None;
+    let mut blocked_reason: Option<String> = cfg.transcription_off_reason.clone();
 
     let bill = |db: &Database, billed: &mut u64| -> PautaResult<()> {
         let now_bytes = bytes.load(Ordering::SeqCst);
@@ -287,6 +340,9 @@ where
 
     // Falha da transcrição que ainda estava ativa no fim vira o motivo da interrupção.
     let mut reason = blocked_reason;
+    for t in forward_tasks {
+        let _ = t.await;
+    }
     for t in channel_tasks {
         if let Ok(Some(msg)) = t.await {
             reason.get_or_insert(msg);
@@ -300,6 +356,104 @@ where
     db.finish_meeting_with_reason(&meeting_id, &chrono::Utc::now().to_rfc3339(), reason.as_deref())?;
     on_update(LiveUpdate::Ended);
     Ok(())
+}
+
+// ---------- Transcrever depois ----------
+
+/// Envia falas já gravadas a uma conexão Realtime, uma por vez, com a pausa que dispara
+/// o commit entre elas. Devolve os textos na ordem em que chegaram.
+async fn transcribe_utterances_realtime(cfg: ChannelConfig, utts: &[Frame]) -> PautaResult<Vec<String>> {
+    let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<u8>>(64);
+    let (ev_tx, mut ev_rx) = mpsc::channel::<RealtimeEvent>(256);
+    let pause = cfg.silence_commit + Duration::from_millis(200);
+    let chunks: Vec<Vec<Vec<u8>>> = utts.iter().map(|u| u.pcm.chunks(4_800).map(|c| c.to_vec()).collect()).collect();
+    let feeder = tokio::spawn(async move {
+        for utt in chunks {
+            for c in utt {
+                if audio_tx.send(c).await.is_err() {
+                    return;
+                }
+            }
+            tokio::time::sleep(pause).await;
+        }
+    });
+    let collector = tokio::spawn(async move {
+        let mut texts = Vec::new();
+        let mut errors = Vec::new();
+        while let Some(ev) = ev_rx.recv().await {
+            match ev {
+                RealtimeEvent::Final { text, .. } => texts.push(text),
+                RealtimeEvent::Error { message } => errors.push(message),
+                _ => {}
+            }
+        }
+        (texts, errors)
+    });
+    let result = run_channel(cfg, &mut audio_rx, ev_tx).await;
+    feeder.abort();
+    let (texts, errors) = collector.await.map_err(|e| crate::error::PautaError::Internal(e.to_string()))?;
+    result?;
+    if texts.is_empty() {
+        if let Some(e) = errors.into_iter().next() {
+            return Err(crate::error::PautaError::Api(e));
+        }
+    }
+    Ok(texts)
+}
+
+/// "Transcrever depois": transcreve a gravação local da reunião e SUBSTITUI as falas.
+/// As falas só são trocadas se as duas trilhas forem transcritas sem erro.
+pub async fn transcribe_recording<P>(
+    db: Arc<Database>,
+    meeting_id: &str,
+    recording_dir: &std::path::Path,
+    cfg: ChannelConfig,
+    progress: P,
+) -> PautaResult<usize>
+where
+    P: Fn(String) + Send + Sync,
+{
+    db.ensure_budget_allows()?;
+    let started = db.get_meeting_detail(meeting_id)?.summary.started_at;
+    let t0 = chrono::DateTime::parse_from_rfc3339(&started)
+        .map_err(|e| crate::error::PautaError::Internal(format!("início da reunião inválido: {e}")))?
+        .with_timezone(&chrono::Utc);
+    let sent = Arc::new(AtomicU64::new(0));
+    let mut found = false;
+    let mut turns: Vec<(u64, TurnOrigin, String)> = Vec::new();
+    for origin in [TurnOrigin::Diretor, TurnOrigin::Outros] {
+        let frames = read_track(&recording_dir.join(track_name(origin)))?;
+        let utts = utterances(&frames, cfg.silence_commit.as_millis() as u64);
+        if utts.is_empty() {
+            continue;
+        }
+        found = true;
+        let who = if origin == TurnOrigin::Diretor { "Eu" } else { "Outros" };
+        progress(format!("Transcrevendo {} falas do canal {who}…", utts.len()));
+        let mut c = cfg.clone();
+        c.sent_bytes = sent.clone();
+        let texts = transcribe_utterances_realtime(c, &utts).await;
+        let seconds = sent.swap(0, Ordering::SeqCst) as f64 / BYTES_PER_SECOND;
+        if seconds > 0.0 {
+            let cost = db.record_api_usage(&UsageDelta { audio_seconds: seconds, ..Default::default() })?;
+            db.add_meeting_cost(meeting_id, cost)?;
+        }
+        // A ordem dos textos é a das falas enviadas; uma fala sem texto (só ruído) pode
+        // deslocar os horários seguintes, nunca o conteúdo.
+        for (u, text) in utts.iter().zip(texts?) {
+            turns.push((u.start_ms, origin, text));
+        }
+    }
+    if !found {
+        return Err(crate::error::PautaError::NotFound("Esta reunião não tem gravação local.".into()));
+    }
+    turns.sort_by_key(|t| t.0);
+    db.delete_meeting_turns(meeting_id)?;
+    for (ms, origin, text) in &turns {
+        let at = (t0 + chrono::Duration::milliseconds(*ms as i64)).to_rfc3339();
+        db.append_meeting_turn(meeting_id, *origin, &at, text)?;
+    }
+    Ok(turns.len())
 }
 
 #[cfg(test)]
@@ -460,6 +614,71 @@ mod tests {
         assert_eq!(db.budget_status().unwrap().spent_usd, 0.0, "nada foi enviado, nada é cobrado");
         let reason = db.get_meeting_detail(&mid).unwrap().summary.end_reason.expect("reunião interrompida");
         assert!(reason.contains("insufficient_quota"), "{reason}");
+    }
+
+    /// A transcrição cai de vez (sem créditos), mas a gravação local guarda o áudio todo;
+    /// depois, "Transcrever depois" refaz as falas a partir da gravação.
+    #[tokio::test]
+    async fn recording_survives_transcription_outage_and_can_be_transcribed_later() {
+        let (db, mid) = setup();
+        let rec = tempfile::tempdir().unwrap();
+        let (port, _) = flaky_realtime(usize::MAX, "insufficient_quota").await;
+        let mut cfg = quick_cfg(&format!("ws://127.0.0.1:{port}"));
+        cfg.recording_dir = Some(rec.path().to_path_buf());
+        let (d_tx, d_rx) = mpsc::channel(16);
+        let (o_tx, o_rx) = mpsc::channel(16);
+        let task = tokio::spawn(run_live(db.clone(), mid.clone(), cfg, d_rx, o_rx, Arc::new(LiveControl::default()), no_answer(), |_| {}));
+        tokio::time::sleep(Duration::from_millis(300)).await; // transcrição já caiu
+        o_tx.send(vec![1u8; 24_000]).await.unwrap(); // 0,5 s do cliente
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        o_tx.send(vec![2u8; 24_000]).await.unwrap(); // outra fala, depois da pausa
+        d_tx.send(vec![3u8; 48_000]).await.unwrap(); // 1 s do diretor
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(d_tx);
+        drop(o_tx);
+        task.await.unwrap().unwrap();
+
+        let others = read_track(&rec.path().join("outros")).unwrap();
+        assert_eq!(others.len(), 2, "a gravação seguiu com a transcrição fora do ar");
+        assert_eq!(read_track(&rec.path().join("eu")).unwrap().len(), 1);
+        assert_eq!(db.get_meeting_detail(&mid).unwrap().turns.len(), 0);
+        db.append_meeting_turn(&mid, TurnOrigin::Diretor, &chrono::Utc::now().to_rfc3339(), "fala antiga").unwrap();
+
+        let (port, _) = flaky_realtime(0, "").await;
+        let mut c = ChannelConfig::new(&format!("ws://127.0.0.1:{port}"), "sk-test-0123456789", "m");
+        c.silence_commit = Duration::from_millis(60);
+        c.drain_timeout = Duration::from_secs(2);
+        let n = transcribe_recording(db.clone(), &mid, rec.path(), c, |_| {}).await.unwrap();
+        assert_eq!(n, 3);
+        let d = db.get_meeting_detail(&mid).unwrap();
+        let got: Vec<(TurnOrigin, String)> = d.turns.iter().map(|t| (t.origin, t.text.clone())).collect();
+        // Ordenadas pelo horário da gravação; a fala antiga foi substituída.
+        assert_eq!(got[0], (TurnOrigin::Outros, "texto 1".to_string()));
+        assert_eq!(got.iter().filter(|(o, _)| *o == TurnOrigin::Outros).count(), 2);
+        assert!(!got.iter().any(|(_, t)| t == "fala antiga"));
+        assert!(db.budget_status().unwrap().spent_usd > 0.0, "o envio à API é cobrado");
+    }
+
+    /// Sem transcrição ao vivo (sem chave), a reunião só grava e fica marcada com o motivo.
+    #[tokio::test]
+    async fn record_only_meeting_keeps_audio_and_reason() {
+        let (db, mid) = setup();
+        let rec = tempfile::tempdir().unwrap();
+        let mut cfg = quick_cfg("ws://127.0.0.1:9");
+        cfg.director = None;
+        cfg.others = None;
+        cfg.recording_dir = Some(rec.path().to_path_buf());
+        cfg.transcription_off_reason = Some("Sem chave da OpenAI.".into());
+        let (d_tx, d_rx) = mpsc::channel(16);
+        let (o_tx, o_rx) = mpsc::channel(16);
+        let task = tokio::spawn(run_live(db.clone(), mid.clone(), cfg, d_rx, o_rx, Arc::new(LiveControl::default()), no_answer(), |_| {}));
+        d_tx.send(vec![5u8; 4_800]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(d_tx);
+        drop(o_tx);
+        task.await.unwrap().unwrap();
+        assert_eq!(read_track(&rec.path().join("eu")).unwrap().len(), 1);
+        assert_eq!(db.get_meeting_detail(&mid).unwrap().summary.end_reason.as_deref(), Some("Sem chave da OpenAI."));
     }
 
     fn setup() -> (Arc<Database>, String) {

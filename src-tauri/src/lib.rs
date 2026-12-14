@@ -35,6 +35,15 @@ use crate::mail::sync::{new_status_map, sync_all_accounts};
 #[cfg(feature = "desktop")]
 use crate::secrets::TokenCache;
 
+/// A retenção de 90 dias e a exclusão valem também para o áudio: some a gravação de
+/// toda reunião que não existe mais no banco.
+#[cfg(feature = "desktop")]
+fn sweep_recordings(db: &Database) {
+    if let Ok(base) = crate::audio::recording::recordings_dir() {
+        let _ = crate::audio::recording::sweep(&base, |id| db.meeting_exists(id).unwrap_or(true));
+    }
+}
+
 #[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -45,6 +54,7 @@ pub fn run() {
     let _ = database.close_orphan_meetings();
     // Retenção automática de 90 dias executada imediatamente na abertura do app.
     let _ = database.purge_expired_meetings();
+    sweep_recordings(&database);
     let _ = database.seed_own_sample_norms();
     let statuses = new_status_map();
     let token_cache = TokenCache::new();
@@ -85,6 +95,7 @@ pub fn run() {
                 loop {
                     tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
                     let _ = db_retention.purge_expired_meetings();
+                    sweep_recordings(&db_retention);
                 }
             });
 
@@ -159,6 +170,8 @@ pub fn run() {
             commands_meetings::start_live_meeting,
             commands_meetings::pause_live_meeting,
             commands_meetings::stop_live_meeting,
+            commands_meetings::get_recording_info,
+            commands_meetings::transcribe_recording,
             commands_meetings::list_norms,
             commands_meetings::get_norm,
             commands_meetings::save_norm,

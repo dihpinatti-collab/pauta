@@ -294,14 +294,14 @@ export function setupMeetings(hooks: MeetingsHooks) {
         ? detail.questions.map(questionCard).join("")
         : `<p class="none" style="padding:0">Nenhuma pergunta do cliente nesta reunião.</p>`;
     } else if (tab === "transcricao") {
-      body = detail.turns.length
+      body = `<div class="rec-info" id="recInfo" hidden></div>` + (detail.turns.length
         ? detail.turns
             .map(
               (t) =>
                 `<div class="turn-row${t.origin === "outros" ? " other" : ""}"><span class="tm">${hhmm(t.at_iso)}</span><span class="who">${t.origin === "outros" ? "Cliente" : "Diretor"}</span><span>${esc(t.text)}</span></div>`,
             )
             .join("")
-        : `<p class="none" style="padding:0">Sem falas transcritas.</p>`;
+        : `<p class="none" style="padding:0">Sem falas transcritas.</p>`);
     } else {
       const unsaved = minutesDraft.get(m.id);
       const draft = unsaved ?? detail.minutes?.draft ?? defaultMinutes(detail);
@@ -361,6 +361,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       };
     });
     $("#titleEdit").onclick = () => editTitle(m.id, m.title);
+    if (tab === "transcricao" && m.id !== liveId) void renderRecordingInfo(m.id, detail.turns.length);
     void renderSuggestions(m.id);
     const mt = document.getElementById("minutesText") as HTMLTextAreaElement | null;
     if (mt) {
@@ -759,6 +760,41 @@ export function setupMeetings(hooks: MeetingsHooks) {
       hooks.alert("A gravação não começou", errText(e));
       if (active) await refresh();
     }
+  }
+
+  /** Gravação local: duração gravada e "Transcrever depois" (substitui as falas). */
+  async function renderRecordingInfo(mid: string, turns: number) {
+    const info = await mapi.getRecordingInfo(mid).catch(() => null);
+    const box = document.getElementById("recInfo");
+    if (!box || selected !== mid || !info?.has_recording) return;
+    const min = Math.max(1, Math.round(info.seconds / 60));
+    box.hidden = false;
+    box.innerHTML = `<span>Gravação local cifrada: <b class="num">${info.seconds < 60 ? `${Math.round(info.seconds)} s` : `${min} min`}</b> de voz.</span>
+      <button class="btn" type="button" id="recTranscribe">Transcrever depois</button>`;
+    $("#recTranscribe", box).onclick = async () => {
+      if (turns > 0) {
+        const ok = await openNoticeDialog({
+          title: "Transcrever a gravação",
+          lead: "A gravação inteira será transcrita de novo e as falas atuais desta reunião serão substituídas.",
+          details: [],
+          safeLabel: "Cancelar",
+          actionLabel: "Transcrever",
+        });
+        if (!ok) return;
+      }
+      const btn = $<HTMLButtonElement>("#recTranscribe", box);
+      btn.disabled = true;
+      btn.textContent = "Transcrevendo…";
+      try {
+        const n = await mapi.transcribeRecording(mid);
+        hooks.toast(n ? `Gravação transcrita: ${n} falas.` : "A gravação não tinha falas reconhecíveis.");
+        if (active) await refresh();
+      } catch (e) {
+        hooks.toast(`Não foi possível transcrever a gravação: ${errText(e)}`, "error");
+        btn.disabled = false;
+        btn.textContent = "Transcrever depois";
+      }
+    };
   }
 
   function onLive(u: LiveUpdate) {

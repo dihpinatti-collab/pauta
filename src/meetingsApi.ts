@@ -148,6 +148,11 @@ export interface OpenAiStatus {
   key_warning?: string | null;
 }
 
+export interface RecordingInfo {
+  has_recording: boolean;
+  seconds: number;
+}
+
 export interface LiveStatus {
   meeting_id: string | null;
   paused: boolean;
@@ -188,6 +193,10 @@ export interface MeetingsApi {
   startLive(meetingId: string): Promise<LiveStatus>;
   pauseLive(paused: boolean): Promise<LiveStatus>;
   stopLive(): Promise<void>;
+  /** Gravação local da reunião (blocos cifrados, uma trilha por canal). */
+  getRecordingInfo(meetingId: string): Promise<RecordingInfo>;
+  /** "Transcrever depois": transcreve a gravação e substitui as falas. Devolve quantas falas. */
+  transcribeRecording(meetingId: string): Promise<number>;
   onLive(handler: (u: LiveUpdate) => void): Promise<UnlistenFn>;
   listNorms(): Promise<NormSummary[]>;
   getNorm(normId: string): Promise<NormDetail>;
@@ -225,6 +234,8 @@ const realApi: MeetingsApi = {
   startLive: (meetingId) => invoke("start_live_meeting", { meetingId }),
   pauseLive: (paused) => invoke("pause_live_meeting", { paused }),
   stopLive: () => invoke("stop_live_meeting"),
+  getRecordingInfo: (meetingId) => invoke("get_recording_info", { meetingId }),
+  transcribeRecording: (meetingId) => invoke("transcribe_recording", { meetingId }),
   onLive: (handler) => listen<LiveUpdate>("pauta://meeting-live", (e) => handler(e.payload)),
   listNorms: () => invoke("list_norms"),
   getNorm: (normId) => invoke("get_norm", { normId }),
@@ -423,6 +434,10 @@ function createMock(): MeetingsApi {
       if (liveId) find(liveId).summary.ended_at = new Date().toISOString();
       liveId = null;
       liveHandler?.({ kind: "ended" });
+    },
+    getRecordingInfo: async (id) => (id === "m2" ? { has_recording: true, seconds: 1840 } : { has_recording: false, seconds: 0 }),
+    transcribeRecording: async () => {
+      throw "Modo de demonstração: a transcrição da gravação só roda no app instalado.";
     },
     onLive: async (h) => {
       liveHandler = h;
