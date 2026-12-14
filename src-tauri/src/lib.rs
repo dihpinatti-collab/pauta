@@ -8,6 +8,7 @@ pub mod commands_meetings;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod jobs;
 pub mod links;
 pub mod logging;
 pub mod live;
@@ -25,7 +26,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(feature = "desktop")]
-use tauri::{webview::NewWindowResponse, Emitter, WebviewUrl, WebviewWindowBuilder};
+use tauri::{webview::NewWindowResponse, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(feature = "desktop")]
 use crate::commands::AppState;
@@ -133,6 +134,15 @@ pub fn run() {
                 }
             });
 
+            // Fila de trabalhos (transcrição da gravação, canal Eu no fim, download do
+            // modelo): um worker de prioridade baixa, fora da thread da janela.
+            let jobs_handle = app.handle().clone();
+            let jobs = crate::jobs::JobQueue::new(Arc::clone(&database), move |job| {
+                let _ = jobs_handle.emit(commands_meetings::JOBS_EVENT, job);
+            })?;
+            jobs.start(Arc::new(commands_meetings::AppJobRunner { app: app.handle().clone(), db: Arc::clone(&database) }))?;
+            app.manage(jobs);
+
             let main_window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Pauta — Entrada")
@@ -210,6 +220,8 @@ pub fn run() {
             commands_meetings::get_transcription_info,
             commands_meetings::set_transcription_settings,
             commands_meetings::download_local_model,
+            commands_meetings::list_jobs,
+            commands_meetings::cancel_job,
             commands_meetings::list_norms,
             commands_meetings::get_norm,
             commands_meetings::save_norm,

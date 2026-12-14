@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::assistant::openai_answer;
 use crate::commands::AppState;
 use crate::error::{PautaError, PautaResult};
+use crate::jobs::{Job, JobCtx, JobKind, JobQueue, JobRunner};
 use crate::live::{run_live, AnswerFuture, Answerer, LiveConfig, LiveControl};
 use crate::meetings::{
     CreateMeetingInput, MeetingDetail, MeetingMinutes, MeetingMode, MeetingSummary, QuestionState,
@@ -88,40 +89,132 @@ pub struct RecordingInfo {
     pub seconds: f64,
 }
 
+/// Assíncrono e fora da thread principal: somar a duração decifra a gravação inteira
+/// (DPAPI bloco a bloco), o que leva segundos numa reunião longa. Como comando `fn`
+/// comum, isso rodava na thread da janela e travava a tela.
 #[tauri::command]
-pub fn get_recording_info(meeting_id: String) -> PautaResult<RecordingInfo> {
-    let base = crate::audio::recording::recordings_dir()?;
-    Ok(RecordingInfo {
-        has_recording: crate::audio::recording::has_recording(&base, &meeting_id),
-        seconds: crate::audio::recording::recorded_seconds(&base, &meeting_id),
+pub async fn get_recording_info(meeting_id: String) -> PautaResult<RecordingInfo> {
+    tokio::task::spawn_blocking(move || {
+        let base = crate::audio::recording::recordings_dir()?;
+        Ok(RecordingInfo {
+            has_recording: crate::audio::recording::has_recording(&base, &meeting_id),
+            seconds: crate::audio::recording::recorded_seconds(&base, &meeting_id),
+        })
     })
+    .await
+    .map_err(|e| PautaError::Internal(e.to_string()))?
 }
 
-/// "Transcrever depois": transcreve a gravação local e substitui as falas da reunião.
+/// "Transcrever depois": só põe a transcrição da gravação na fila e devolve o id do
+/// trabalho na hora. O andamento chega pelo evento `pauta://jobs`.
 #[tauri::command]
-pub async fn transcribe_recording(
-    state: State<'_, AppState>,
+pub fn transcribe_recording(
+    jobs: State<'_, Arc<JobQueue>>,
     live: State<'_, LiveState>,
     meeting_id: String,
-) -> PautaResult<usize> {
+) -> PautaResult<String> {
     if live.current.lock().unwrap().as_ref().map(|(id, _)| *id == meeting_id).unwrap_or(false) {
         return Err(PautaError::Config("Encerre a gravação antes de transcrevê-la.".into()));
     }
-    let settings = state.db.get_openai_settings()?;
-    let sent = Arc::new(AtomicU64::new(0));
-    let key = openai::load_api_key().ok();
-    let engine = build_engine(&state.db, &settings, key.as_deref(), sent.clone()).await.map_err(PautaError::Config)?;
-    let dir = crate::audio::recording::meeting_dir(&crate::audio::recording::recordings_dir()?, &meeting_id);
-    let gap_ms = ChannelConfig::new("", "", "").silence_commit.as_millis() as u64;
-    let r = crate::live::transcribe_recording(Arc::clone(&state.db), &meeting_id, &dir, engine.as_ref(), sent, gap_ms, |m| {
-        log::info!("{m}")
-    })
-    .await;
-    match &r {
-        Ok(n) => log::info!("Transcrever depois ({}): {n} falas", engine.label()),
-        Err(e) => log::warn!("Transcrever depois ({}) falhou: {e}", engine.label()),
+    Ok(jobs.enqueue(JobKind::TranscribeRecording, Some(&meeting_id), None)?.id)
+}
+
+#[tauri::command]
+pub fn list_jobs(jobs: State<'_, Arc<JobQueue>>) -> PautaResult<Vec<Job>> {
+    jobs.list()
+}
+
+#[tauri::command]
+pub fn cancel_job(jobs: State<'_, Arc<JobQueue>>, job_id: String) -> PautaResult<Job> {
+    jobs.cancel(&job_id)
+}
+
+pub const JOBS_EVENT: &str = "pauta://jobs";
+
+/// Executa os trabalhos da fila (na thread do worker, ver `crate::jobs`).
+pub struct AppJobRunner {
+    pub app: AppHandle,
+    pub db: Arc<crate::db::Database>,
+}
+
+impl JobRunner for AppJobRunner {
+    fn run<'a>(&'a self, job: &'a Job, ctx: &'a JobCtx) -> transcription::BoxFuture<'a, PautaResult<()>> {
+        Box::pin(async move {
+            match job.kind {
+                JobKind::TranscribeRecording | JobKind::TranscribeDirector => self.transcribe(job, ctx).await,
+                JobKind::DownloadModel => self.download(job, ctx).await,
+            }
+        })
     }
-    r
+}
+
+impl AppJobRunner {
+    async fn transcribe(&self, job: &Job, ctx: &JobCtx) -> PautaResult<()> {
+        let meeting_id = job.meeting_id.as_deref().ok_or_else(|| PautaError::Internal("trabalho sem reunião".into()))?;
+        let director = job.kind == JobKind::TranscribeDirector;
+        let result = async {
+            let settings = self.db.get_openai_settings()?;
+            let sent = Arc::new(AtomicU64::new(0));
+            let key = openai::load_api_key().ok();
+            let engine = build_engine(&self.db, &settings, key.as_deref(), sent.clone()).await.map_err(PautaError::Config)?;
+            let dir = crate::audio::recording::meeting_dir(&crate::audio::recording::recordings_dir()?, meeting_id);
+            let gap_ms = ChannelConfig::new("", "", "").silence_commit.as_millis() as u64;
+            let t0 = job
+                .arg
+                .as_deref()
+                .and_then(|a| chrono::DateTime::parse_from_rfc3339(a).ok())
+                .map(|t| t.with_timezone(&chrono::Utc));
+            let only = director.then_some(crate::meetings::TurnOrigin::Diretor);
+            let n = crate::live::transcribe_recording(Arc::clone(&self.db), meeting_id, &dir, engine.as_ref(), sent, gap_ms, only, t0, ctx)
+                .await?;
+            log::info!("transcrição da gravação ({}, {}): {n} falas", engine.label(), if director { "canal Eu" } else { "inteira" });
+            Ok(n)
+        }
+        .await;
+        match result {
+            Ok(n) => {
+                if director {
+                    let _ = self.app.emit(LIVE_EVENT, &crate::live::LiveUpdate::Backfilled { turns: n });
+                }
+                Ok(())
+            }
+            Err(e) => {
+                log::warn!("transcrição da gravação falhou: {e}");
+                if director {
+                    // A reunião fica marcada, como antes da fila.
+                    let msg = format!("As falas do canal Eu não foram transcritas ({e}). Use \"Transcrever depois\".");
+                    if let Ok(d) = self.db.get_meeting_detail(meeting_id) {
+                        if let (Some(ended), None) = (d.summary.ended_at.as_deref(), d.summary.end_reason.as_deref()) {
+                            let _ = self.db.finish_meeting_with_reason(meeting_id, ended, Some(&msg));
+                        }
+                    }
+                    let _ = self.app.emit(LIVE_EVENT, &crate::live::LiveUpdate::Error { message: msg });
+                }
+                Err(e)
+            }
+        }
+    }
+
+    async fn download(&self, job: &Job, ctx: &JobCtx) -> PautaResult<()> {
+        let model: models::WhisperModel = serde_json::from_str(&format!("\"{}\"", job.arg.as_deref().unwrap_or_default()))
+            .map_err(|_| PautaError::Internal("modelo desconhecido no trabalho de download".into()))?;
+        let last = AtomicU64::new(0);
+        models::download(model, |done, total| {
+            // Um aviso a cada ~2 MB basta para a barra de progresso.
+            if done.saturating_sub(last.load(Ordering::Relaxed)) >= 2 << 20 || done == total {
+                last.store(done, Ordering::Relaxed);
+                ctx.progress(done, total);
+            }
+            !ctx.canceled()
+        })
+        .await
+        .map_err(|e| {
+            log::warn!("download do modelo {:?} falhou: {e}", model);
+            e
+        })?;
+        log::info!("modelo {:?} baixado", model);
+        Ok(())
+    }
 }
 
 /// Monta o motor de transcrição escolhido nas Preferências, já verificado: modelo local
@@ -145,7 +238,8 @@ async fn build_engine(
                         ts.local_model.approx_mb()
                     )
                 })?;
-            let engine = tauri::async_runtime::spawn_blocking(move || LocalWhisperEngine::load(&path))
+            // No runtime de quem chama: na fila, as threads de bloqueio têm prioridade baixa.
+            let engine = tokio::task::spawn_blocking(move || LocalWhisperEngine::load(&path))
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
@@ -271,13 +365,11 @@ pub async fn start_live_meeting(
     *live.current.lock().unwrap() = Some((meeting_id.clone(), control.clone()));
 
     let live_only_others = state.db.get_transcription_settings()?.live_only_others;
+    // Economia: só a outra parte ao vivo; o canal Eu é transcrito da gravação no fim,
+    // por um trabalho da fila.
+    let director_at_end = live_only_others && engine.is_ok();
     let mut cfg = match engine {
-        // Economia: só a outra parte ao vivo; o canal Eu é transcrito da gravação no fim.
-        Ok(e) if live_only_others => {
-            let mut c = LiveConfig::with_engines(None, Some(e.clone()));
-            c.director_at_end = Some(e);
-            c
-        }
+        Ok(e) if live_only_others => LiveConfig::with_engines(None, Some(e)),
         Ok(e) => LiveConfig::with_engines(Some(e.clone()), Some(e)),
         Err(reason) => {
             let mut c = LiveConfig::with_engines(None, None);
@@ -315,6 +407,13 @@ pub async fn start_live_meeting(
         .await;
         drop(capture);
         // Sucesso: `run_live` já gravou o fim (e o motivo, se a transcrição caiu).
+        if let (Ok(t0), true) = (&result, director_at_end) {
+            if let Some(jobs) = app.try_state::<Arc<JobQueue>>() {
+                if let Err(e) = jobs.enqueue(JobKind::TranscribeDirector, Some(&mid), Some(&t0.to_rfc3339())) {
+                    log::warn!("canal Eu não entrou na fila: {e}");
+                }
+            }
+        }
         if let Err(e) = result {
             let msg = e.to_string();
             let _ = db.finish_meeting_with_reason(&mid, &chrono::Utc::now().to_rfc3339(), Some(&msg));
@@ -628,31 +727,11 @@ pub fn set_transcription_settings(
     transcription_info(&state)
 }
 
-pub const MODEL_DOWNLOAD_EVENT: &str = "pauta://model-download";
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ModelDownloadProgress {
-    pub done: u64,
-    pub total: u64,
-}
-
-/// Baixa o modelo local escolhido. Só é chamado depois do consentimento na interface.
+/// Põe o download do modelo local escolhido na fila e devolve o id do trabalho na hora.
+/// Só é chamado depois do consentimento na interface.
 #[tauri::command]
-pub async fn download_local_model(app: AppHandle, state: State<'_, AppState>) -> PautaResult<TranscriptionInfo> {
+pub fn download_local_model(state: State<'_, AppState>, jobs: State<'_, Arc<JobQueue>>) -> PautaResult<String> {
     let model = state.db.get_transcription_settings()?.local_model;
-    let last = std::sync::atomic::AtomicU64::new(0);
-    models::download(model, |done, total| {
-        // Um aviso a cada ~2 MB basta para a barra de progresso.
-        if done - last.load(Ordering::Relaxed) >= 2 << 20 || done == total {
-            last.store(done, Ordering::Relaxed);
-            let _ = app.emit(MODEL_DOWNLOAD_EVENT, ModelDownloadProgress { done, total });
-        }
-    })
-    .await
-    .map_err(|e| {
-        log::warn!("download do modelo {:?} falhou: {e}", model);
-        e
-    })?;
-    log::info!("modelo {:?} baixado", model);
-    transcription_info(&state)
+    let arg = serde_json::to_value(model).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    Ok(jobs.enqueue(JobKind::DownloadModel, None, Some(&arg))?.id)
 }

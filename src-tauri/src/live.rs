@@ -61,9 +61,6 @@ pub struct LiveConfig {
     pub sent_bytes: Arc<AtomicU64>,
     /// Pasta da gravação local desta reunião (uma trilha por canal). `None` = não grava.
     pub recording_dir: Option<PathBuf>,
-    /// "Transcrever ao vivo só a outra parte": o canal Eu não vai ao vivo e é transcrito
-    /// com este motor, a partir da gravação, quando a reunião termina.
-    pub director_at_end: Option<Arc<dyn TranscriptionEngine>>,
     /// Pausa que separa duas falas na gravação.
     pub utterance_gap_ms: u64,
     /// Transcrição ao vivo já desligada desde o início (sem chave, chave recusada…).
@@ -104,7 +101,6 @@ impl LiveConfig {
             others,
             sent_bytes: Arc::new(AtomicU64::new(0)),
             recording_dir: None,
-            director_at_end: None,
             utterance_gap_ms: 700,
             transcription_off_reason: None,
             budget_tick: Duration::from_secs(30),
@@ -249,7 +245,7 @@ pub async fn run_live<U>(
     control: Arc<LiveControl>,
     answerer: Answerer,
     on_update: U,
-) -> PautaResult<Option<tokio::task::JoinHandle<()>>>
+) -> PautaResult<chrono::DateTime<chrono::Utc>>
 where
     U: Fn(LiveUpdate) + Send + Sync + 'static,
 {
@@ -406,114 +402,104 @@ where
     db.finish_meeting_with_reason(&meeting_id, &ended_at, reason.as_deref())?;
     on_update(LiveUpdate::Ended);
 
-    // Só a outra parte foi ao vivo: o canal Eu é transcrito da gravação depois do fim,
-    // sem segurar o "Encerrar" (num motor local pode levar minutos).
-    if let (Some(engine), Some(dir)) = (cfg.director_at_end, cfg.recording_dir) {
-        let gap = cfg.utterance_gap_ms;
-        Ok(Some(tokio::spawn(async move {
-            let track = dir.join(track_name(TurnOrigin::Diretor));
-            let done = transcribe_track(&db, &meeting_id, &track, TurnOrigin::Diretor, engine.as_ref(), t0_utc, gap)
-                .await
-                .and_then(|n| db.renumber_turns_by_time(&meeting_id).map(|_| n));
-            match done {
-                Ok(n) => on_update(LiveUpdate::Backfilled { turns: n }),
-                Err(e) => {
-                    let msg = format!("As falas do canal Eu não foram transcritas ({e}). Use \"Transcrever depois\".");
-                    log::warn!("{msg}");
-                    let _ = db.finish_meeting_with_reason(&meeting_id, &ended_at, Some(reason.as_deref().unwrap_or(&msg)));
-                    on_update(LiveUpdate::Error { message: msg });
-                }
-            }
-        })))
-    } else {
-        Ok(None)
-    }
+    // "Só a outra parte ao vivo": o canal Eu é transcrito da gravação depois do fim, por
+    // um trabalho da fila (`crate::jobs`), sem segurar o "Encerrar". Devolve o horário
+    // da posição zero das trilhas, para encaixar essas falas entre as ao vivo.
+    Ok(t0_utc)
 }
 
 // ---------- Transcrever depois ----------
 
-/// Transcreve uma trilha gravada e ACRESCENTA as falas (horário = início + posição na
-/// gravação). Devolve quantas falas entraram.
-async fn transcribe_track(
-    db: &Database,
-    meeting_id: &str,
-    track: &std::path::Path,
-    origin: TurnOrigin,
-    engine: &dyn TranscriptionEngine,
-    t0: chrono::DateTime<chrono::Utc>,
-    gap_ms: u64,
-) -> PautaResult<usize> {
-    let utts = utterances(&read_track(track)?, gap_ms);
-    if utts.is_empty() {
-        return Ok(0);
-    }
-    let texts = engine.transcribe_batch(&utts).await?;
-    let mut n = 0;
-    for (u, text) in utts.iter().zip(texts) {
-        if text.trim().is_empty() {
-            continue;
-        }
-        let at = (t0 + chrono::Duration::milliseconds(u.start_ms as i64)).to_rfc3339();
-        db.append_meeting_turn(meeting_id, origin, &at, &text)?;
-        n += 1;
-    }
-    Ok(n)
-}
-
-/// "Transcrever depois": transcreve a gravação local da reunião e SUBSTITUI as falas.
-/// As falas só são trocadas se as duas trilhas forem transcritas sem erro.
-pub async fn transcribe_recording<P>(
+/// Transcreve a gravação local da reunião, fala por fala e em ordem de horário, e grava
+/// cada fala no banco assim que sai (horário = início da reunião + posição na gravação).
+///
+/// `t0`: horário da posição zero das trilhas (devolvido por `run_live`); sem ele, o
+/// início da reunião.
+/// `only = None` ("Transcrever depois"): as falas antigas saem no começo e a gravação
+/// inteira entra no lugar. `only = Some(Diretor)`: só o canal Eu é ACRESCENTADO (as falas
+/// ao vivo da outra parte ficam) e tudo é renumerado pelo horário no fim.
+///
+/// Progresso = falas processadas de total. O cancelamento é conferido entre falas; na
+/// retomada (`ctx.resume_from`), as falas já processadas não são refeitas. Devolve
+/// quantas falas com texto entraram nesta execução.
+#[allow(clippy::too_many_arguments)]
+pub async fn transcribe_recording(
     db: Arc<Database>,
     meeting_id: &str,
     recording_dir: &std::path::Path,
     engine: &dyn TranscriptionEngine,
     sent: Arc<AtomicU64>,
     gap_ms: u64,
-    progress: P,
-) -> PautaResult<usize>
-where
-    P: Fn(String) + Send + Sync,
-{
+    only: Option<TurnOrigin>,
+    t0: Option<chrono::DateTime<chrono::Utc>>,
+    ctx: &crate::jobs::JobCtx,
+) -> PautaResult<usize> {
     if engine.billed() {
         db.ensure_budget_allows()?;
     }
     let started = db.get_meeting_detail(meeting_id)?.summary.started_at;
-    let t0 = chrono::DateTime::parse_from_rfc3339(&started)
-        .map_err(|e| crate::error::PautaError::Internal(format!("início da reunião inválido: {e}")))?
-        .with_timezone(&chrono::Utc);
-    let mut found = false;
-    let mut turns: Vec<(u64, TurnOrigin, String)> = Vec::new();
+    let t0 = match t0 {
+        Some(t) => t,
+        None => chrono::DateTime::parse_from_rfc3339(&started)
+            .map_err(|e| crate::error::PautaError::Internal(format!("início da reunião inválido: {e}")))?
+            .with_timezone(&chrono::Utc),
+    };
+    let mut all: Vec<(TurnOrigin, crate::audio::recording::Frame)> = Vec::new();
     for origin in [TurnOrigin::Diretor, TurnOrigin::Outros] {
-        let frames = read_track(&recording_dir.join(track_name(origin)))?;
-        let utts = utterances(&frames, gap_ms);
-        if utts.is_empty() {
+        if only.is_some_and(|o| o != origin) {
             continue;
         }
-        found = true;
-        let who = if origin == TurnOrigin::Diretor { "Eu" } else { "Outros" };
-        progress(format!("Transcrevendo {} falas do canal {who}…", utts.len()));
-        let texts = engine.transcribe_batch(&utts).await;
+        for u in utterances(&read_track(&recording_dir.join(track_name(origin)))?, gap_ms) {
+            all.push((origin, u));
+        }
+    }
+    if all.is_empty() {
+        return match only {
+            None => Err(crate::error::PautaError::NotFound("Esta reunião não tem gravação local.".into())),
+            Some(_) => Ok(0),
+        };
+    }
+    all.sort_by_key(|(_, u)| u.start_ms);
+    let (origins, frames): (Vec<TurnOrigin>, Vec<_>) = all.into_iter().unzip();
+    let total = frames.len();
+    let mut i = (ctx.resume_from as usize).min(total);
+    if i == 0 && only.is_none() {
+        db.delete_meeting_turns(meeting_id)?;
+    }
+    ctx.progress(i as u64, total as u64);
+    // Motor local: uma fala por vez. OpenAI: até 10 falas seguidas do mesmo canal por
+    // conexão (abrir uma conexão por fala seria lento).
+    let step = if engine.billed() { 10 } else { 1 };
+    let mut n = 0;
+    while i < total && !ctx.canceled() {
+        let mut j = i + 1;
+        while j < total && j - i < step && origins[j] == origins[i] {
+            j += 1;
+        }
+        if engine.billed() {
+            db.ensure_budget_allows()?;
+        }
+        let texts = engine.transcribe_batch(&frames[i..j]).await;
         let seconds = sent.swap(0, Ordering::SeqCst) as f64 / BYTES_PER_SECOND;
         if seconds > 0.0 {
             let cost = db.record_api_usage(&UsageDelta { audio_seconds: seconds, ..Default::default() })?;
             db.add_meeting_cost(meeting_id, cost)?;
         }
-        // A ordem dos textos é a das falas enviadas; uma fala sem texto (só ruído) pode
-        // deslocar os horários seguintes, nunca o conteúdo.
-        for (u, text) in utts.iter().zip(texts?) {
-            turns.push((u.start_ms, origin, text));
+        // Uma fala sem texto (só ruído) pode deslocar os horários seguintes do lote,
+        // nunca o conteúdo.
+        for (u, text) in frames[i..j].iter().zip(texts?) {
+            if text.trim().is_empty() {
+                continue;
+            }
+            let at = (t0 + chrono::Duration::milliseconds(u.start_ms as i64)).to_rfc3339();
+            db.append_meeting_turn(meeting_id, origins[i], &at, &text)?;
+            n += 1;
         }
+        i = j;
+        ctx.progress(i as u64, total as u64);
     }
-    if !found {
-        return Err(crate::error::PautaError::NotFound("Esta reunião não tem gravação local.".into()));
-    }
-    turns.sort_by_key(|t| t.0);
-    db.delete_meeting_turns(meeting_id)?;
-    for (ms, origin, text) in &turns {
-        let at = (t0 + chrono::Duration::milliseconds(*ms as i64)).to_rfc3339();
-        db.append_meeting_turn(meeting_id, *origin, &at, text)?;
-    }
-    Ok(turns.len())
+    db.renumber_turns_by_time(meeting_id)?;
+    Ok(n)
 }
 
 #[cfg(test)]
@@ -711,7 +697,8 @@ mod tests {
         let sent = Arc::new(AtomicU64::new(0));
         c.sent_bytes = sent.clone();
         let engine = OpenAiRealtimeEngine { cfg: c };
-        let n = transcribe_recording(db.clone(), &mid, rec.path(), &engine, sent, 60, |_| {}).await.unwrap();
+        let ctx = crate::jobs::JobCtx::new(Arc::new(AtomicBool::new(false)), 0, |_, _| {});
+        let n = transcribe_recording(db.clone(), &mid, rec.path(), &engine, sent, 60, None, None, &ctx).await.unwrap();
         assert_eq!(n, 3);
         let d = db.get_meeting_detail(&mid).unwrap();
         let got: Vec<(TurnOrigin, String)> = d.turns.iter().map(|t| (t.origin, t.text.clone())).collect();
@@ -722,8 +709,10 @@ mod tests {
         assert!(db.budget_status().unwrap().spent_usd > 0.0, "o envio à API é cobrado");
     }
 
-    /// Motor de teste: ao vivo, uma fala por trecho recebido; em lote, "eu N".
-    struct FakeEngine;
+    /// Motor de teste: ao vivo, uma fala por trecho recebido; em lote, "eu N" (N conta
+    /// as falas transcritas por este motor).
+    #[derive(Default)]
+    struct FakeEngine(std::sync::atomic::AtomicUsize);
     impl TranscriptionEngine for FakeEngine {
         fn label(&self) -> &'static str {
             "teste"
@@ -749,7 +738,9 @@ mod tests {
             &'a self,
             utts: &'a [crate::audio::recording::Frame],
         ) -> crate::transcription::BoxFuture<'a, PautaResult<Vec<String>>> {
-            Box::pin(async move { Ok((1..=utts.len()).map(|i| format!("eu {i}")).collect()) })
+            Box::pin(async move {
+                Ok(utts.iter().map(|_| format!("eu {}", self.0.fetch_add(1, Ordering::SeqCst) + 1)).collect())
+            })
         }
     }
 
@@ -759,9 +750,8 @@ mod tests {
     async fn live_only_others_transcribes_director_at_the_end_in_time_order() {
         let (db, mid) = setup();
         let rec = tempfile::tempdir().unwrap();
-        let engine: Arc<dyn TranscriptionEngine> = Arc::new(FakeEngine);
+        let engine: Arc<dyn TranscriptionEngine> = Arc::new(FakeEngine::default());
         let mut cfg = LiveConfig::with_engines(None, Some(engine.clone()));
-        cfg.director_at_end = Some(engine);
         cfg.recording_dir = Some(rec.path().to_path_buf());
         cfg.utterance_gap_ms = 100;
         let (d_tx, d_rx) = mpsc::channel(16);
@@ -775,14 +765,62 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         drop(d_tx);
         drop(o_tx);
-        // O fim sai antes; o canal Eu é transcrito numa tarefa à parte, devolvida aqui.
-        let backfill = task.await.unwrap().unwrap().expect("transcrição do canal Eu depois do fim");
-        backfill.await.unwrap();
+        // O fim sai antes; o canal Eu é transcrito depois, por um trabalho da fila.
+        let t0 = task.await.unwrap().unwrap();
+        let ctx = crate::jobs::JobCtx::new(Arc::new(AtomicBool::new(false)), 0, |_, _| {});
+        let n = transcribe_recording(db.clone(), &mid, rec.path(), engine.as_ref(), Arc::new(AtomicU64::new(0)), 100, Some(TurnOrigin::Diretor), Some(t0), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(n, 2);
         let d = db.get_meeting_detail(&mid).unwrap();
         let texts: Vec<&str> = d.turns.iter().map(|t| t.text.as_str()).collect();
         assert_eq!(texts, vec!["eu 1", "outros 1", "eu 2"]);
         assert_eq!(d.turns.iter().map(|t| t.seq).collect::<Vec<_>>(), vec![1, 2, 3]);
         assert!(d.summary.end_reason.is_none());
+    }
+
+    /// Grava três falas do canal Eu, separadas por pausas.
+    fn three_utterances(dir: &std::path::Path) {
+        let mut w = TrackWriter::create(dir.join("eu")).unwrap();
+        for (k, ms) in [0u64, 2_000, 4_000].into_iter().enumerate() {
+            w.push(ms, &vec![k as u8 + 1; 4_800]).unwrap();
+        }
+    }
+
+    /// Cada fala entra no banco assim que sai; a retomada pula o que já foi feito e o
+    /// cancelamento para entre falas.
+    #[tokio::test]
+    async fn transcription_saves_each_utterance_resumes_and_cancels() {
+        let (db, mid) = setup();
+        let rec = tempfile::tempdir().unwrap();
+        three_utterances(rec.path());
+        let engine = FakeEngine::default();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (db2, mid2, s2) = (db.clone(), mid.clone(), seen.clone());
+        // Retomada depois de um reinício na fala 1 de 3: só as duas últimas são feitas.
+        let ctx = crate::jobs::JobCtx::new(Arc::new(AtomicBool::new(false)), 1, move |d, t| {
+            s2.lock().unwrap().push((d, t, db2.get_meeting_detail(&mid2).unwrap().turns.len()));
+        });
+        let n = transcribe_recording(db.clone(), &mid, rec.path(), &engine, Arc::new(AtomicU64::new(0)), 100, None, None, &ctx)
+            .await
+            .unwrap();
+        assert_eq!(n, 2);
+        // (feito, total, falas já no banco) a cada passo: a fala entra antes do aviso.
+        assert_eq!(*seen.lock().unwrap(), vec![(1, 3, 0), (2, 3, 1), (3, 3, 2)]);
+
+        // Cancelar depois da primeira fala: a segunda não é transcrita.
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c2 = cancel.clone();
+        let ctx = crate::jobs::JobCtx::new(cancel, 0, move |d, _| {
+            if d == 1 {
+                c2.store(true, Ordering::SeqCst);
+            }
+        });
+        let n = transcribe_recording(db.clone(), &mid, rec.path(), &engine, Arc::new(AtomicU64::new(0)), 100, None, None, &ctx)
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(db.get_meeting_detail(&mid).unwrap().turns.len(), 1, "as falas antigas saíram no começo");
     }
 
     /// Motor que leva 30 s por fala: imita o whisper local atrasado numa CPU fraca.

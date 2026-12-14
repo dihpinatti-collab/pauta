@@ -8,7 +8,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::{PautaError, PautaResult};
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 4;
+pub const CURRENT_SCHEMA_VERSION: i32 = 5;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -154,6 +154,7 @@ impl Database {
             )?;
             Self::migrate_to_v3(&mut conn)?;
             Self::migrate_to_v4(&mut conn)?;
+            Self::migrate_to_v5(&mut conn)?;
             return Ok(());
         }
 
@@ -176,6 +177,9 @@ impl Database {
         if user_version < 4 {
             Self::migrate_to_v4(&mut conn)?;
         }
+        if user_version < 5 {
+            Self::migrate_to_v5(&mut conn)?;
+        }
 
         conn.execute_batch(
             "
@@ -188,6 +192,33 @@ impl Database {
                 ON attachments(message_id);
             ",
         )?;
+        Ok(())
+    }
+
+    /// Migração v4 -> v5: fila de trabalhos demorados (transcrição e download do modelo),
+    /// ver `crate::jobs`. `seq` dá a ordem da fila.
+    fn migrate_to_v5(conn: &mut Connection) -> PautaResult<()> {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS jobs (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                id TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                meeting_id TEXT,
+                arg TEXT,
+                state TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0,
+                total INTEGER NOT NULL DEFAULT 0,
+                error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state, seq);
+            PRAGMA user_version = 5;
+            ",
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
