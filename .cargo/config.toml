@@ -6,4 +6,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 [env]
 # O whisper-rs-sys repassa variáveis CMAKE_* ao CMake do whisper.cpp: /MT em vez de /MD.
+# O CMakeLists dele pede versão mínima < 3.15, o que deixa a política CMP0091 no
+# comportamento antigo (que ignora CMAKE_MSVC_RUNTIME_LIBRARY); por isso ela é ligada aqui.
+CMAKE_POLICY_DEFAULT_CMP0091 = "NEW"
 CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
