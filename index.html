@@ -11,7 +11,6 @@
 <body>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="i-stamp" viewBox="0 0 16 16"><path d="M6 2h4v4.5l1.5 2.5h-7L6 6.5z"/><path d="M2.5 11h11v2.5h-11z"/></symbol>
   <symbol id="i-reply" viewBox="0 0 16 16"><path d="M6.5 4 2.5 8l4 4"/><path d="M2.5 8H10a3.5 3.5 0 0 1 3.5 3.5V13"/></symbol>
   <symbol id="i-fwd" viewBox="0 0 16 16"><path d="M9.5 4l4 4-4 4"/><path d="M13.5 8H6A3.5 3.5 0 0 0 2.5 11.5V13"/></symbol>
   <symbol id="i-archive" viewBox="0 0 16 16"><path d="M2 3h12v3H2z"/><path d="M3 6v7h10V6"/><path d="M6.5 8.5h3"/></symbol>
@@ -47,8 +46,6 @@
 </svg>
 
 <header class="menubar" role="menubar">
-  <span class="brand"><svg class="i"><use href="#i-stamp"/></svg>Pauta</span>
-
   <div class="menu-wrap">
     <button class="m" role="menuitem" type="button" data-menu="arquivo">Arquivo</button>
     <div class="menu-pop" data-dropdown="arquivo" hidden>
@@ -122,11 +119,8 @@
 
 <div class="desk">
   <main class="window" aria-label="Pauta — Reuniões">
-    <div class="titlebar" data-tauri-drag-region>
-      <button class="close" id="win-close" type="button" title="Fechar" aria-label="Fechar janela"></button>
-      <h1 id="winTitle" data-tauri-drag-region>Reuniões</h1>
-      <button class="close zoom" id="win-max" type="button" title="Maximizar / Restaurar" aria-label="Maximizar janela"></button>
-    </div>
+    <!-- Minimizar, maximizar e fechar são da barra de título do Windows (lib.rs). -->
+    <h1 class="sr-only" id="winTitle">Reuniões</h1>
 
     <div class="toolbar" id="toolbar" role="toolbar" aria-label="Ações">
       <div class="tb-l">
@@ -252,7 +246,7 @@
 <!-- Diálogo: Adicionar conta (fiel ao mockup) -->
 <dialog id="dlg" aria-labelledby="dlgTitle">
   <div class="titlebar">
-    <button class="close" id="dlgClose" type="button" aria-label="Fechar"></button>
+    <button class="close" id="dlgClose" type="button" aria-label="Fechar" title="Fechar"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
     <h1 id="dlgTitle">Adicionar conta</h1>
   </div>
   <form id="acctForm" novalidate>
@@ -362,7 +356,7 @@
 <!-- Diálogo v1: Responder / Encaminhar / Novo e-mail (sem nenhum envio por atalho ou submit implícito) -->
 <dialog id="compose" aria-labelledby="cTitle">
   <div class="titlebar">
-    <button class="close" id="cClose" type="button" aria-label="Fechar"></button>
+    <button class="close" id="cClose" type="button" aria-label="Fechar" title="Fechar"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
     <h1 id="cTitle">Responder</h1>
   </div>
   <div>
@@ -405,7 +399,7 @@
 <!-- Diálogo v1: Preferências -->
 <dialog id="prefsDlg" aria-labelledby="prefsTitle">
   <div class="titlebar">
-    <button class="close" id="prefsClose" type="button" aria-label="Fechar"></button>
+    <button class="close" id="prefsClose" type="button" aria-label="Fechar" title="Fechar"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
     <h1 id="prefsTitle">Preferências</h1>
   </div>
   <div class="dbody">
@@ -447,7 +441,7 @@
 <!-- Diálogo v1: Avisos e confirmações no padrão visual do Pauta (DESIGN.md) -->
 <dialog id="noticeDlg" aria-labelledby="noticeTitle">
   <div class="titlebar">
-    <button class="close" id="noticeClose" type="button" aria-label="Fechar"></button>
+    <button class="close" id="noticeClose" type="button" aria-label="Fechar" title="Fechar"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
     <h1 id="noticeTitle">Aviso</h1>
   </div>
   <div class="dbody">
@@ -463,7 +457,7 @@
 <!-- Diálogo: Sobre o Pauta -->
 <dialog id="aboutDlg" aria-labelledby="aboutTitle">
   <div class="titlebar">
-    <button class="close" id="aboutClose" type="button" aria-label="Fechar"></button>
+    <button class="close" id="aboutClose" type="button" aria-label="Fechar" title="Fechar"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
     <h1 id="aboutTitle">Sobre o Pauta</h1>
   </div>
   <div class="dbody">

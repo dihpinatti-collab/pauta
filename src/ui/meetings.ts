@@ -1177,7 +1177,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         }
       });
     }
-    d.innerHTML = `<div class="titlebar"><button class="close" type="button" aria-label="Fechar" data-close></button><h1 id="${id}T">${esc(title)}</h1></div><div class="dbody"></div><div class="dfoot"></div>`;
+    d.innerHTML = `<div class="titlebar"><button class="close" type="button" aria-label="Fechar" title="Fechar" data-close><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button><h1 id="${id}T">${esc(title)}</h1></div><div class="dbody"></div><div class="dfoot"></div>`;
     d.querySelector<HTMLButtonElement>("[data-close]")!.onclick = () => d!.close();
     return d;
   }

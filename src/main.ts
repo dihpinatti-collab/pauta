@@ -485,13 +485,7 @@ function setupMenus(actions: {
 async function bootstrap(): Promise<void> {
   initToasts();
   // Antes de fechar, grava a ata que ainda está sendo digitada.
-  document.getElementById("win-close")?.addEventListener("click", () => {
-    void (async () => {
-      await meetingsView?.flush().catch(() => {});
-      await api.window.close();
-    })();
-  });
-  document.getElementById("win-max")?.addEventListener("click", () => void api.window.toggleMaximize());
+  void api.window.onCloseRequested(() => void meetingsView?.flush().catch(() => {}));
 
   document.getElementById("back")?.addEventListener("click", () => {
     document.getElementById("body")?.classList.remove("reading");

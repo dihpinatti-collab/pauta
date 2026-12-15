@@ -52,6 +52,33 @@ fn sweep_recordings(db: &Database) {
     }
 }
 
+/// Ícones da janela nos tamanhos que o Windows mostra: 16 px na barra de título e 24 px na
+/// barra de tarefas (em 100%). O Tauri só manda o de 32 px, que o Windows reduz e borra; os
+/// desenhos de cada tamanho já estão no executável.
+#[cfg(all(feature = "desktop", windows))]
+fn use_exact_icons(w: &tauri::WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, GetWindowLongPtrW, LoadImageW, SendMessageW, GWLP_HINSTANCE, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+        LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, WM_SETICON,
+    };
+    /// Número do ícone no executável, dado pelo tauri-build.
+    const APP_ICON: usize = 32512;
+    let Ok(h) = w.hwnd() else { return };
+    let hwnd = h.0 as windows_sys::Win32::Foundation::HWND;
+    unsafe {
+        let exe = GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as windows_sys::Win32::Foundation::HINSTANCE;
+        let taskbar = GetSystemMetrics(SM_CXICON) * 3 / 4;
+        for (kind, px) in [(ICON_SMALL, GetSystemMetrics(SM_CXSMICON)), (ICON_BIG, taskbar)] {
+            let icon = LoadImageW(exe, APP_ICON as *const u16, IMAGE_ICON, px, px, LR_DEFAULTCOLOR);
+            if icon.is_null() {
+                log::warn!("ícone de {px} px não encontrado no executável; fica o de 32 px");
+                continue;
+            }
+            SendMessageW(hwnd, WM_SETICON, kind as usize, icon as isize);
+        }
+    }
+}
+
 #[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -159,13 +186,19 @@ pub fn run() {
                     .title("Pauta")
                     .inner_size(1440.0, 900.0)
                     .min_inner_size(820.0, 600.0)
-                    .decorations(false)
+                    // Barra de título do Windows: ícone, minimizar, maximizar (com os
+                    // layouts de encaixe) e fechar no lugar de costume. O app só tem tema claro.
+                    .decorations(true)
+                    .theme(Some(tauri::Theme::Light))
                     .transparent(true)
                     .resizable(true)
                     .center()
                     .on_navigation(|url| crate::links::is_allowed_app_origin(url))
                     .on_new_window(|_url, _features| NewWindowResponse::Deny)
                     .build()?;
+
+            #[cfg(windows)]
+            use_exact_icons(&main_window);
 
             // Fechar a janela principal só a esconde: o Pauta segue na bandeja. "Sair" (no
             // menu da bandeja) encerra de verdade.

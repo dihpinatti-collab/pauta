@@ -25,7 +25,6 @@ colors:
   button-pressed: "#E2E9EF"
   tab-inactive: "rgba(220,228,235,.7)"
   tab-selected: "#F6F9FB"
-  box-edge: "#7D8894"
   desk-mist: "#D7E1EA"
   desk-glow: "#F7FAFC"
   desk-haze: "#E9EEF5"
@@ -292,7 +291,7 @@ components:
 
 **Creative North Star: "The Mail Register, Under Glass"**
 
-Pauta is a single desktop window that behaves like an office's incoming-mail register. Every message from every account (Outlook, Gmail, IMAP) is entered in one ledger with its account mark and arrival time, and opening it strikes a receipt stamp. There are no protocol numbers: the director asked for none (2026-12-11), so nothing invents an identifier the mail does not have. Half of the frame is still classic Mac: a menu bar across the top, a pinstriped title bar with close and zoom boxes, 1px structure lines between regions, mono times and dates. The other half is modern Apple: the window, menu bar, drawer and dialogs are frosted glass over a sky-mist desk, corners are softly rounded, and shadows are diffuse and blue-grey.
+Pauta is a single desktop window that behaves like an office's incoming-mail register. Every message from every account (Outlook, Gmail, IMAP) is entered in one ledger with its account mark and arrival time, and opening it strikes a receipt stamp. There are no protocol numbers: the director asked for none (2026-12-11), so nothing invents an identifier the mail does not have. Half of the frame is still classic Mac: a menu bar across the top, pinstriped dialog title bars, 1px structure lines between regions, mono times and dates. The other half is modern Apple: the window, menu bar, drawer and dialogs are frosted glass over a sky-mist desk, corners are softly rounded, and shadows are diffuse and blue-grey.
 
 The window is for a tax-firm director who reads it between and during video calls, so nothing in it competes for attention. Opaque white paper carries the content. Light glass chrome frames it. One misty-blue stamp ink marks what is selected, what is new, what is primary and what is official. Red, green and amber only report state. The agent lives in a collapsible glass drawer on the right edge and speaks only in cited, sealed answers.
 
@@ -301,7 +300,7 @@ The world refuses the Gmail clone: coloured avatars, pill labels and AI summarie
 **Key Characteristics:**
 - Frosted glass chrome (window, menu bar, drawer, dialog) over a sky-mist desk; opaque white paper inside.
 - One misty-blue stamp ink for selection, unread marks, primary action, focus and stamps; its deep shade carries every white-on-accent fill.
-- Classic structure kept: menu bar, pinstriped title bar, close and zoom boxes, 1px lines between regions.
+- Classic structure kept: menu bar, pinstriped dialog title bars, 1px lines between regions. Window controls are never classic: they are the ones Windows users know (see Window and title bar).
 - Monospace tabular numerals for every time, date and count. No protocol numbers anywhere.
 - A soft corner scale (3, 4, 6, 7, 8, 10px) with circles reserved for status dots.
 - Signature gesture: the receipt stamp (Recebido, time, date, account), struck once when a new mail is first opened.
@@ -311,7 +310,7 @@ The world refuses the Gmail clone: coloured avatars, pill labels and AI summarie
 A cool, airy blue-grey system: sky-mist desk, translucent pale chrome, white paper, a single misty-blue ink and three state colours.
 
 ### Primary
-- **Misty Stamp Blue** (`stamp`): the accent as a mark and an outline. Focus outline, unread dot, account marks, the receipt stamp, the citation reference line, the checked provider card's border, the menu-bar brand glyph.
+- **Misty Stamp Blue** (`stamp`): the accent as a mark and an outline. Focus outline, unread dot, account marks, the receipt stamp, the citation reference line, the checked provider card's border.
 - **Deep Stamp Blue** (`stamp-deep`): the accent as a fill. Selected ledger row, selected source-list item, menu-bar hover, the primary button's lower gradient stop and border. Every white label on the accent sits on this shade.
 - **Primary Top** (`stamp-primary-top`) and **Primary Hover** (`stamp-primary-hover`): the primary button's gradient top stop and its flat hover fill.
 - **Stamp Wash** (`stamp-tint`): the ink at its faintest. Citation background, the detected-question highlight in the transcript, the arrival flash on a new row, the checked provider card, the stamp's paper wash.
@@ -332,7 +331,6 @@ A cool, airy blue-grey system: sky-mist desk, translucent pale chrome, white pap
 - **Chrome Edge** (`chrome-edge`): borders of buttons, fields, drawer tabs, provider cards, and the dashed refusal.
 - **Button Face Low** (`button-face-low`): bottom of the push-button gradient. **Button Pressed** (`button-pressed`): pushed button face.
 - **Unselected Tab** (`tab-inactive`) and **Selected Tab** (`tab-selected`): the drawer's folder tabs.
-- **Box Edge** (`box-edge`): the 1px frame of the title bar's close and zoom boxes.
 - **Desk Mist** (`desk-mist`): the desktop base, lit by three soft radial glows: **Desk Glow** (`desk-glow`) top left, **Desk Haze** (`desk-haze`) upper right, **Desk Shade** (`desk-shade`) bottom right.
 - **Paper** (`paper`): ledger rows, reading pane, transcript, answers, recording row, law list, fields, provider cards.
 - **Paper Alt** (`paper-alt`): ledger header, day-group bars, attachment chips, keyboard hint, scrollbar track.
@@ -359,7 +357,7 @@ A cool, airy blue-grey system: sky-mist desk, translucent pale chrome, white pap
 
 ### Hierarchy
 - **Headline** (650, 20px, 1.3, -0.01em): the open e-mail's subject in the reading pane, balanced, max 28em. The largest type in the window.
-- **Title** (600, 13px, 20px line, 0.005em): window and dialog titles, centred on the Chrome Solid plate over the pinstripes.
+- **Title** (600, 13px, 20px line, 0.005em): dialog titles, centred on the Chrome Solid plate over the pinstripes.
 - **Body Reading** (400, 15px, 1.6): the e-mail body, pre-wrapped as received, max 68ch.
 - **Body** (400, 13px, 1.45): all UI text: menus, buttons, ledger rows, sidebar, metadata. Unread sender and subject rise to weight 650; read subjects sit at 500.
 - **Body Dense** (400, 12.5px): agent drawer copy: transcript, citation, refusal.
@@ -375,7 +373,7 @@ A cool, airy blue-grey system: sky-mist desk, translucent pale chrome, white pap
 
 ## Layout
 
-One window on a desk. A 26px glass menu bar spans the top of the screen, above the desk. The desk pads the window by 16px (20px at the bottom). Inside the window, top to bottom: the 28px title bar, the toolbar (8px by 12px padding), the body, and the 26px status bar.
+One window on a desk. A 26px glass menu bar spans the top of the screen, above the desk. The desk pads the window by 16px (20px at the bottom). Above it, in the installed app, sits the native Windows title bar. Inside the window, top to bottom: the toolbar (8px by 12px padding), the body, and the 26px status bar.
 
 The app opens in Reuniões. The body is the source list (224px fixed) plus one area that depends on the section:
 - **Reuniões, list:** the meeting ledger takes the whole width beside the source list. There is no reading pane.
@@ -419,11 +417,11 @@ Hybrid, and strictly divided. Chrome is glass: translucent fills with `saturate(
 
 ## Shapes
 
-Softly rounded, on a fixed scale. The window and dialogs take 10px. Containers inside the drawer (recording row, transcript, answer, law list), the provider cards and the toast take 8px. Push buttons and the search field take 7px. Source-list items, text inputs, the compose textarea and the citation take 6px. The title plate, the receipt stamp and the drawer tabs (top corners only) take 4px. The close and zoom boxes and the keyboard hint take 3px. Menu-bar items take 5px. The scrollbar thumb is 8px. Circles appear only as status dots: unread (9px), sync (7px), live recording (8px to 9px).
+Softly rounded, on a fixed scale. The window and dialogs take 10px. Containers inside the drawer (recording row, transcript, answer, law list), the provider cards and the toast take 8px. Push buttons and the search field take 7px. Source-list items, text inputs, the compose textarea and the citation take 6px. The title plate, the receipt stamp and the drawer tabs (top corners only) take 4px. The keyboard hint takes 3px. Menu-bar items take 5px. The scrollbar thumb is 8px. Circles appear only as status dots: unread (9px), sync (7px), live recording (8px to 9px).
 
 Structure stays classic: 1px Chrome Line borders between regions, a 1px translucent border around the window and dialogs (`rgba(70,90,110,.30)`), and the menu bar's 1px bottom line (`rgba(120,135,150,.28)`).
 
-The title bar's close and zoom boxes are 13px squares with a 1px Box Edge border, a white-to-`#E4EAEF` face and a white top highlight. The title sits on a Chrome Solid plate that interrupts the pinstripes. The pinstripes are 1px lines on a 2px pitch (`rgba(150,166,182,.32)`), in a 12px band starting 8px down, over the glass.
+In dialogs, the title sits on a Chrome Solid plate that interrupts the pinstripes. The pinstripes are 1px lines on a 2px pitch (`rgba(150,166,182,.32)`), in a 12px band starting 8px down, over the glass.
 
 The stamp is the one rotated object (-2deg at rest). The "Não revisado" seal echoes it at -1.5deg and stays square.
 
@@ -433,11 +431,17 @@ The stamp is the one rotated object (-2deg at rest). The "Não revisado" seal ec
 ## Components
 
 ### Menu bar
-Classic application menu bar in glass. 26px, Menu Bar Glass with the chrome blur, a 1px translucent bottom line. The brand mark (14px stamp glyph in stamp ink, "Pauta" in bold) is followed by flat menu items 22px tall with 10px side padding. Hover fills the item with Deep Stamp Blue and white text, at a 5px radius. The right side holds the sync status (green dot) and the date and time in numerals.
+Classic application menu bar in glass. 26px, Menu Bar Glass with the chrome blur, a 1px translucent bottom line. There is no brand mark: the Windows title bar right above already shows the icon and the name. Flat menu items are 22px tall with 10px side padding. Hover fills the item with Deep Stamp Blue and white text, at a 5px radius. The right side holds the sync status (green dot) and the date and time in numerals.
 
 ### Window and title bar
 - **Frame:** Chrome Glass with the chrome blur, a 1px translucent border, a 10px radius and the Window float.
-- **Title bar:** 28px, transparent over the glass, a 1px Chrome Line below. A centred 600 13px title on the Chrome Solid plate over the pinstripes, a close box 12px from the left and a zoom box 12px from the right. Dialogs reuse the same title bar.
+- **Title bar:** the native Windows one, light, with the app icon and "Pauta" on the left and the system minimize, maximize and close buttons on the right. It is not drawn by the app, so snap layouts, the system menu and Alt+F4 work as in any other program. Close hides the window to the tray.
+- **Dialog title bar:** 28px, transparent over the glass, a 1px Chrome Line below. A centred 600 13px title on the Chrome Solid plate over the pinstripes, and a close button flush with the right edge: full bar height, 40px wide, an X icon, Windows red (`#C42B1C`) with a white X on hover.
+
+**The Windows Controls Rule.** A control that closes, minimizes or maximizes always shows its icon and sits on the right. No empty boxes, nothing on the left.
+
+### App icon
+A desk microphone whose head is an @: meetings and e-mail in one sign (the user's own sketch, 2026-12-15). White strokes on a dark navy tile (`#34495E` to `#1B2836`) with a thin lighter edge, so the tile does not vanish on a dark taskbar. This is the one place the navy appears; inside the window the accent stays Stamp Blue. `src-tauri/icons/gerar.py` draws every size. Below 40px the drawing changes: the @ grows and stands straight on its base, without the U-shaped cradle, because both together blur into rings. The title bar, taskbar and tray each get the exact pixel size; Windows never rescales them.
 
 ### Buttons
 - **Shape:** gently rounded (7px), 28px tall, 12px side padding, 6px icon gap, 16px line icons at 1.5 stroke.
@@ -485,7 +489,7 @@ Opening a meeting replaces the ledger with one screen. The toolbar holds a chevr
 **The refusal:** when there is no source, one Ink 3 line ("Sem resposta com fonte…") in place of the answer, with no seal and no box.
 
 ### Dialog
-Modal in Dialog Glass with the chrome blur, a 1px translucent border, a 10px radius and the Dialog float, over a misty blurred backdrop. It reuses the title bar. The body has 20px by 24px padding with an Ink 2 lead sentence. Dialogs: "Responder" (De line, Para and Assunto fields, a 14px textarea at 6px radius, "Enviar"), "Adicionar conta", "Preferências", "Sobre", the notice dialog (confirmations, alerts, shortcuts), and the Reuniões dialogs "Fila de trabalhos", "Base de normas" (search plus management), "Treinamento", "OpenAI e custos", "Transcrever de novo" and Preferências › "Transcrição". Engine choices are one white list with rules: the recommended engine pre-checked with a "Recomendado" note, unavailable engines disabled with the reason, and the download size on the right. Every dialog closes with "Cancelar" (or "Fechar" when there is no action), and Enter in a one-line field runs the primary button. Provider choice is three white cards at 8px radius with a Chrome Edge border; the checked card gets a stamp-ink border and inset ring on Stamp Wash. Fields are a 96px label column plus a 28px input at 6px radius with Field inset. Errors show in red 12px under the input. The foot is right-aligned, Cancel then primary, over a Chrome Line, with 12px by 24px padding.
+Modal in Dialog Glass with the chrome blur, a 1px translucent border, a 10px radius and the Dialog float, over a misty blurred backdrop. It uses the dialog title bar. The body has 20px by 24px padding with an Ink 2 lead sentence. Dialogs: "Responder" (De line, Para and Assunto fields, a 14px textarea at 6px radius, "Enviar"), "Adicionar conta", "Preferências", "Sobre", the notice dialog (confirmations, alerts, shortcuts), and the Reuniões dialogs "Fila de trabalhos", "Base de normas" (search plus management), "Treinamento", "OpenAI e custos", "Transcrever de novo" and Preferências › "Transcrição". Engine choices are one white list with rules: the recommended engine pre-checked with a "Recomendado" note, unavailable engines disabled with the reason, and the download size on the right. Every dialog closes with "Cancelar" (or "Fechar" when there is no action), and Enter in a one-line field runs the primary button. Provider choice is three white cards at 8px radius with a Chrome Edge border; the checked card gets a stamp-ink border and inset ring on Stamp Wash. Fields are a 96px label column plus a 28px input at 6px radius with Field inset. Errors show in red 12px under the input. The foot is right-aligned, Cancel then primary, over a Chrome Line, with 12px by 24px padding.
 
 ### Status bar
 26px, transparent over the window glass, a 1px Chrome Line on top, Caption in Ink 2, 14px side padding. Left: the count (meetings, or mails and new mails). Right, only when it applies: per-account sync state (E-mail section), the running job ("Transcrevendo Cliente 40%" with a 56px meter; it opens the Fila de trabalhos), and the demonstration note in Caution Amber.
@@ -508,7 +512,7 @@ One easing for everything: `cubic-bezier(.16,1,.3,1)`, an exponential ease-out. 
 - **Do** keep glass on chrome: window body, menu bar, dialog and toast, with `saturate(1.5) blur(28px)`.
 - **Do** keep paper panes opaque and flat, and separate their parts with hairline rules (`rule`, `row-rule`).
 - **Do** draw structure with 1px lines and give raised controls a 1px white top highlight.
-- **Do** take every radius from the scale: 10px window and dialog, 8px containers, 7px buttons and search, 6px items and inputs, 4px tabs and stamp, 3px boxes and key hints.
+- **Do** take every radius from the scale: 10px window and dialog, 8px containers, 7px buttons and search, 6px items and inputs, 4px tabs and stamp, 3px key hints.
 - **Do** tint every shadow blue-grey (`rgba(52,78,104,…)`) and keep it diffuse.
 - **Do** isolate destructive actions after a separator and require an armed second click.
 - **Do** show every agent answer with a literal citation and the amber "Não revisado" seal, or show the dashed refusal.
@@ -538,7 +542,7 @@ Reuniões and E-mail are sections of one window; the app opens in Reuniões. The
 ### Tray panel (painel da bandeja)
 
 The tray panel replaces the old flyout and minibar. It is the one surface with its own look: classic Mac OS (Platinum) with a contemporary finish, approved in `docs/prototipo/painel.html`.
-- **Frame:** `#ECECEC` window, 1px dark edge, a 24px title bar with light pinstripes and a square collapse box. Almost no colour: black ink, greys, the red recording dot.
+- **Frame:** `#ECECEC` window, 1px dark edge, a 24px title bar with light pinstripes and a minimize button (line icon) at the right that collapses it to the tray. Almost no colour: black ink, greys, the red recording dot.
 - **Layout:** status row (dot, mono clock, client, Pausar/Retomar, Encerrar armed), the question cards growing from the bottom (oldest on top), and the conversation under a disclosure triangle (oldest on top, latest at the bottom).
 - **Card hierarchy:** who and when in 11px grey; the client's question smaller and grey, in quotes; the answer to give at 14px, weight 500, black, with a 2px dark rule on its left; the source one line in grey, "Copiar" on hover. A 2px line at the base shows the time left; pinned cards lose it.
 - **✦ Aprofundar:** opens under the answer, smaller than it, in three short blocks (Por quê, Quem faz o quê, Fontes) with its own scroll (max 180px).
