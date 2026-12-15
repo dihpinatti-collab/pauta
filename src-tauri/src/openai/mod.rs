@@ -13,6 +13,7 @@ pub mod budget;
 pub mod realtime;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rusqlite::{params, OptionalExtension};
@@ -185,6 +186,9 @@ pub struct OpenAiClient {
     http: reqwest::Client,
     key: String,
     pub settings: OpenAiSettings,
+    /// O endereço recusou os campos opcionais da transcrição (idioma, vocabulário): as
+    /// próximas falas já vão só com modelo e arquivo.
+    bare_transcription: AtomicBool,
 }
 
 impl OpenAiClient {
@@ -194,7 +198,7 @@ impl OpenAiClient {
             .timeout(Duration::from_secs(60))
             .build()
             .map_err(|e| PautaError::Internal(e.to_string()))?;
-        Ok(Self { http, key, settings })
+        Ok(Self { http, key, settings, bare_transcription: AtomicBool::new(false) })
     }
 
     async fn post(&self, path: &str, body: &Value) -> PautaResult<Value> {
@@ -260,35 +264,45 @@ impl OpenAiClient {
     }
 
     /// Transcreve uma fala (PCM16 mono 24 kHz) em `POST /audio/transcriptions`, no
-    /// formato Whisper: idioma português e o vocabulário tributário como dica.
+    /// formato Whisper: idioma português e o vocabulário tributário como dica. Há modelo
+    /// que recusa esses campos com 400 (`cx/transcribe`, no 9Router): a fala é reenviada
+    /// só com modelo e arquivo.
     pub async fn transcribe_pcm(&self, pcm: &[u8]) -> PautaResult<String> {
-        let url = format!("{}/audio/transcriptions", self.settings.base_url.trim_end_matches('/'));
-        let boundary = format!("pauta-{:016x}", rand_u64());
-        let body = multipart_body(
-            &boundary,
-            &[
-                ("model", self.settings.transcribe_model.as_str()),
+        let wav = wav_pcm16_mono_24k(pcm);
+        if !self.bare_transcription.load(Ordering::SeqCst) {
+            let hints = [
                 ("language", "pt"),
                 ("prompt", crate::openai::realtime::TAX_VOCABULARY_PROMPT),
                 ("response_format", "json"),
-            ],
-            &wav_pcm16_mono_24k(pcm),
-        );
+            ];
+            let (status, v) = self.post_audio(&hints, &wav).await?;
+            if status.as_u16() != 400 {
+                return transcription_text(status, &v);
+            }
+        }
+        let (status, v) = self.post_audio(&[], &wav).await?;
+        let text = transcription_text(status, &v)?;
+        // Só guarda depois de funcionar: um 400 por outro motivo não tira as dicas.
+        self.bare_transcription.store(true, Ordering::SeqCst);
+        Ok(text)
+    }
+
+    async fn post_audio(&self, hints: &[(&str, &str)], wav: &[u8]) -> PautaResult<(reqwest::StatusCode, Value)> {
+        let url = format!("{}/audio/transcriptions", self.settings.base_url.trim_end_matches('/'));
+        let boundary = format!("pauta-{:016x}", rand_u64());
+        let mut fields = vec![("model", self.settings.transcribe_model.as_str())];
+        fields.extend_from_slice(hints);
         let resp = self
             .http
             .post(&url)
             .bearer_auth(&self.key)
             .header("content-type", format!("multipart/form-data; boundary={boundary}"))
-            .body(body)
+            .body(multipart_body(&boundary, &fields, wav))
             .send()
             .await
             .map_err(|e| PautaError::Api(format!("falha de rede: {}", e.without_url())))?;
         let status = resp.status();
-        let v: Value = resp.json().await.unwrap_or(Value::Null);
-        if !status.is_success() {
-            return Err(api_error(status, &v));
-        }
-        Ok(v["text"].as_str().unwrap_or("").trim().to_string())
+        Ok((status, resp.json().await.unwrap_or(Value::Null)))
     }
 
     /// Resposta de texto (Responses API) sem guardar nada do lado da OpenAI.
@@ -344,6 +358,17 @@ impl OpenAiClient {
         };
         Ok((rows.into_iter().map(|(_, v)| v).collect(), usage))
     }
+}
+
+fn transcription_text(status: reqwest::StatusCode, v: &Value) -> PautaResult<String> {
+    if !status.is_success() {
+        return Err(api_error(status, v));
+    }
+    // Sem `text`, a resposta não é uma transcrição: melhor avisar do que sumir com a fala.
+    v["text"]
+        .as_str()
+        .map(|t| t.trim().to_string())
+        .ok_or_else(|| PautaError::Api("a transcrição voltou sem texto".into()))
 }
 
 /// Erro de uma chamada, com o código entre parênteses que a reconexão entende como
@@ -444,6 +469,18 @@ pub(crate) mod fake_server {
 
     /// Responde cada pedido com o JSON da rota (por sufixo do caminho).
     pub async fn start(routes: Vec<(&'static str, u16, String)>) -> Fake {
+        start_with(move |path, _| {
+            routes.iter()
+                .find(|(suffix, _, _)| path.ends_with(suffix))
+                .map(|(_, s, j)| (*s, j.clone()))
+                .unwrap_or((404, "{\"error\":{\"message\":\"rota\"}}".into()))
+        })
+        .await
+    }
+
+    /// Responde conforme o caminho e o corpo do pedido.
+    pub async fn start_with(reply: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -> Fake {
+        let reply = Arc::new(reply);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -451,7 +488,7 @@ pub(crate) mod fake_server {
         tokio::spawn(async move {
             loop {
                 let Ok((mut sock, _)) = listener.accept().await else { break };
-                let routes = routes.clone();
+                let reply = reply.clone();
                 let reqs = reqs.clone();
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
@@ -479,12 +516,8 @@ pub(crate) mod fake_server {
                         .find_map(|l| l.strip_prefix("authorization: ").or_else(|| l.strip_prefix("Authorization: ")))
                         .unwrap_or("").to_string();
                     let body = String::from_utf8_lossy(&buf[head_end..]).to_string();
-                    reqs.lock().unwrap().push((line.clone(), auth, body));
-                    let path = line.split_whitespace().nth(1).unwrap_or("");
-                    let (status, json) = routes.iter()
-                        .find(|(suffix, _, _)| path.ends_with(suffix))
-                        .map(|(_, s, j)| (*s, j.clone()))
-                        .unwrap_or((404, "{\"error\":{\"message\":\"rota\"}}".into()));
+                    let (status, json) = reply(line.split_whitespace().nth(1).unwrap_or(""), &body);
+                    reqs.lock().unwrap().push((line, auth, body));
                     let resp = format!(
                         "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}",
                         json.len()
@@ -632,6 +665,25 @@ mod tests {
         for part in ["name=\"model\"\r\n\r\ngroq/whisper-large-v3-turbo", "name=\"language\"\r\n\r\npt", "filename=\"fala.wav\"", "RIFF", "WAVEfmt "] {
             assert!(body.contains(part), "faltou {part}");
         }
+    }
+
+    /// Como o `cx/transcribe` do 9Router: 400 se vier algo além de modelo e arquivo.
+    #[tokio::test]
+    async fn transcribe_pcm_drops_refused_fields_and_remembers() {
+        let fake = fake_server::start_with(|_, body| {
+            if body.contains("name=\"language\"") {
+                (400, r#"{"error":{"message":"language is not supported","code":"bad_request"}}"#.into())
+            } else {
+                (200, r#"{"text":"Bom dia."}"#.into())
+            }
+        })
+        .await;
+        let c = OpenAiClient::new("sk-test-0123456789abcdef".into(), settings_for(&fake.base_url)).unwrap();
+        assert_eq!(c.transcribe_pcm(&[0u8; 4_800]).await.unwrap(), "Bom dia.");
+        assert_eq!(c.transcribe_pcm(&[0u8; 4_800]).await.unwrap(), "Bom dia.");
+        let reqs = fake.requests.lock().unwrap();
+        assert_eq!(reqs.len(), 3, "só a primeira fala tenta com os campos opcionais");
+        assert!(!reqs[2].2.contains("name=\"prompt\"") && !reqs[2].2.contains("response_format"));
     }
 
     #[tokio::test]
