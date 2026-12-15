@@ -24,6 +24,7 @@ use crate::openai::realtime::ChannelConfig;
 use crate::openai::{self, OpenAiClient, OpenAiSettings};
 use crate::transcription::local::LocalWhisperEngine;
 use crate::transcription::models::{self, ModelStatus};
+use crate::audio::microphone::{self, MicrophoneInfo};
 use crate::transcription::{self, EngineInfo, EngineKind, OpenAiRealtimeEngine, TranscriptionEngine, TranscriptionSettings};
 
 pub const LIVE_EVENT: &str = "pauta://meeting-live";
@@ -495,7 +496,7 @@ pub async fn start_live_meeting(
     let live_on = engine.is_ok();
     let recording_dir = crate::audio::recording::meeting_dir(&crate::audio::recording::recordings_dir()?, &meeting_id);
 
-    let (director_audio, others_audio, capture) = start_meeting_capture(detail.summary.mode)?;
+    let (director_audio, others_audio, capture) = start_meeting_capture(detail.summary.mode, state.db.get_microphone()?.map(|m| m.id))?;
 
     let control = Arc::new(LiveControl::default());
     *live.current.lock().unwrap() = Some((meeting_id.clone(), control.clone()));
@@ -604,6 +605,7 @@ pub fn stop_live_meeting(app: AppHandle, live: State<'_, LiveState>) -> PautaRes
 type CaptureGuard = Box<dyn Send>;
 fn start_meeting_capture(
     mode: MeetingMode,
+    mic_device_id: Option<String>,
 ) -> PautaResult<(
     tokio::sync::mpsc::Receiver<Vec<u8>>,
     tokio::sync::mpsc::Receiver<Vec<u8>>,
@@ -611,7 +613,7 @@ fn start_meeting_capture(
 )> {
     let (tx, rx) = tokio::sync::mpsc::channel(256);
     let handle = crate::audio::capture::start_capture(
-        crate::audio::capture::CaptureConfig { mode, ..Default::default() },
+        crate::audio::capture::CaptureConfig { mode, mic_device_id, ..Default::default() },
         tx,
     )?;
     let (director, others) = crate::audio::capture::demux_chunks_to_channels(rx, 64);
@@ -620,6 +622,19 @@ fn start_meeting_capture(
         MeetingMode::Remota => (director, others),
     };
     Ok((director, others, Box::new(handle)))
+}
+
+// ---------- Microfone ----------
+// Assíncronos de propósito: consultar os dispositivos do Windows não pode travar a janela.
+
+#[tauri::command]
+pub async fn get_microphone_info(state: State<'_, AppState>) -> PautaResult<MicrophoneInfo> {
+    microphone::microphone_info(&state.db)
+}
+
+#[tauri::command]
+pub async fn choose_microphone(state: State<'_, AppState>, device_id: Option<String>) -> PautaResult<MicrophoneInfo> {
+    microphone::choose_microphone(&state.db, device_id.as_deref())
 }
 
 // ---------- Normas ----------

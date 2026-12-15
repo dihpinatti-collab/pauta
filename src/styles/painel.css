@@ -139,6 +139,8 @@ button.nm:hover { text-decoration: underline; }
 .idle, .done { padding: 12px 10px; display: flex; flex-direction: column; gap: 10px; }
 .field { display: flex; flex-direction: column; gap: 3px; }
 .notice { font-size: 11.5px; line-height: 1.4; color: var(--ink-3); }
+.mic { display: flex; flex-direction: column; gap: 3px; }
+.mic:empty { display: none; }
 .done h3 { font: 600 13px var(--ui); }
 .done p { color: var(--ink-2); }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

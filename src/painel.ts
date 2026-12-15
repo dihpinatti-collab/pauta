@@ -22,6 +22,7 @@ import {
   type LiveSnapshot,
   type MeetingQuestion,
   type MeetingTurn,
+  type MicrophoneInfo,
   type TurnOrigin,
 } from "./meetingsApi";
 
@@ -89,6 +90,8 @@ const S = {
   // Sem gravação
   client: "",
   notice: "",
+  /** O microfone que a gravação vai usar. */
+  mic: null as MicrophoneInfo | null,
   starting: false,
   startError: "",
   jobs: "",
@@ -198,6 +201,20 @@ function emptyText(): string {
   return "As perguntas do cliente aparecem aqui.";
 }
 
+function micHtml(): string {
+  if (!S.mic) return "";
+  return `<p class="notice">Microfone: ${esc(S.mic.in_use ?? "nenhum")}</p>${S.mic.warning ? `<p class="error" role="alert">${esc(S.mic.warning)} A escolha fica em Preferências › Transcrição, na janela do Pauta.</p>` : ""}`;
+}
+
+/** Redesenha só o trecho do microfone, para não tirar o foco de quem digita o cliente. */
+async function loadMic() {
+  const next = await mapi.getMicrophoneInfo().catch(() => null);
+  if (JSON.stringify(next) === JSON.stringify(S.mic)) return;
+  S.mic = next;
+  const el = document.getElementById("mic");
+  if (el) el.innerHTML = micHtml();
+}
+
 function render() {
   const keep = (id: string) => {
     const e = document.getElementById(id);
@@ -215,6 +232,7 @@ function render() {
   if (S.phase === "idle") {
     root.innerHTML = `<div class="idle">
       <label class="field">Cliente<input id="clientIn" value="${esc(S.client)}" placeholder="Nome do cliente" maxlength="120"></label>
+      <div class="mic" id="mic">${micHtml()}</div>
       <p class="notice">Avise os participantes que a reunião será gravada (LGPD). ${esc(S.notice)}</p>
       ${S.startError ? `<p class="error" role="alert">${esc(S.startError)}</p>` : ""}
       <div><button class="btn def" type="button" data-act="start"${S.starting ? " disabled" : ""}>${S.starting ? "Começando…" : "Gravar"}</button></div></div>
@@ -593,6 +611,13 @@ void mapi.getLgpdNotice().then((n) => {
   S.notice = n;
   render();
 }, () => {});
+
+// Microfone: confere ao abrir o painel e, enquanto ele está em uso, a cada 3 s.
+void loadMic();
+window.addEventListener("focus", () => void loadMic());
+window.setInterval(() => {
+  if (S.phase === "idle" && document.hasFocus()) void loadMic();
+}, 3000);
 
 // Fila, discreta, só quando há trabalho: "Transcrevendo Cliente 40%".
 const clients = new Map<string, string>();

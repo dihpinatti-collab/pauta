@@ -17,6 +17,7 @@ import {
   type MeetingQuestion,
   type MeetingSummary,
   type MeetingTurn,
+  type MicrophoneInfo,
   type Platform,
   type TrainingItem,
   type TranscriptionInfo,
@@ -128,6 +129,59 @@ export function setupMeetings(hooks: MeetingsHooks) {
     tinfo = await mapi.getTranscriptionInfo().catch(() => tinfo);
     return tinfo;
   };
+
+  // ---------- microfone ----------
+  /** O microfone que a gravação vai usar, com o aviso quando ele não serve. */
+  let mic: MicrophoneInfo | null = null;
+  const micLineHtml = () =>
+    !mic
+      ? ""
+      : `<div class="opt"><span>Microfone</span><span class="mic-name">${esc(mic.in_use ?? "Nenhum")}</span><button class="link" type="button" data-mic-change>Trocar…</button></div>${
+          mic.warning ? `<p class="warn-line" role="alert">${esc(mic.warning)}</p>` : ""
+        }`;
+  const micPrefHtml = () => {
+    if (!mic) return `<p class="muted">Não foi possível listar os microfones.</p>`;
+    const lost = mic.chosen && !mic.chosen_connected ? mic.chosen : null;
+    const opts = mic.devices.map((d) => `<option value="${esc(d.id ?? "")}"${(mic!.chosen?.id ?? null) === d.id ? " selected" : ""}>${esc(d.name)}</option>`);
+    if (lost) opts.push(`<option value="${esc(lost.id)}" selected disabled>${esc(lost.name)} (desconectado)</option>`);
+    return `<select id="micSel" aria-label="Microfone">${opts.join("")}</select>${mic.warning ? `<p class="warn-line" role="alert">${esc(mic.warning)}</p>` : ""}`;
+  };
+  /** Redesenha só os trechos do microfone: o que está sendo digitado na tela não se perde. */
+  function paintMic() {
+    const line = document.getElementById("micLine");
+    if (line) line.innerHTML = micLineHtml();
+    const pref = document.getElementById("micPref");
+    if (pref) {
+      const focused = document.activeElement?.id === "micSel";
+      pref.innerHTML = micPrefHtml();
+      if (focused) document.getElementById("micSel")?.focus();
+    }
+  }
+  async function loadMic() {
+    const next = await mapi.getMicrophoneInfo().catch(() => null);
+    if (JSON.stringify(next) === JSON.stringify(mic)) return;
+    mic = next;
+    paintMic();
+  }
+  document.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest?.("[data-mic-change]")) void openTranscription();
+  });
+  document.addEventListener("change", async (e) => {
+    const sel = e.target as HTMLSelectElement;
+    if (sel.id !== "micSel") return;
+    try {
+      mic = await mapi.chooseMicrophone(sel.value || null);
+      hooks.toast("Microfone trocado.");
+    } catch (err) {
+      hooks.toast(errText(err), "error");
+      mic = await mapi.getMicrophoneInfo().catch(() => mic);
+    }
+    paintMic();
+  });
+  // Conectar ou tirar um headset aparece sozinho enquanto o microfone está à vista.
+  window.setInterval(() => {
+    if (document.hasFocus() && (document.getElementById("micLine") || document.querySelector("dialog[open] #micPref"))) void loadMic();
+  }, 3000);
 
   // ---------- modo e cromo ----------
   type Mode = "mail" | "meetings" | "meeting";
@@ -406,6 +460,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
           <button type="button" data-where="presencial" aria-pressed="${d.mode === "presencial"}">Na sala</button>
           <button type="button" data-where="remota" aria-pressed="${d.mode === "remota"}">Chamada neste PC</button></div>
           <span class="muted">${d.mode === "presencial" ? "Só o microfone grava." : d.detected ? `${PNAME[d.detected]} detectado.` : "Microfone e som do computador em canais separados."}</span></div>
+        <div class="mic-line" id="micLine">${micLineHtml()}</div>
         <p class="notice-line">Avise os participantes que a reunião será gravada (LGPD). ${esc(d.notice)}</p>
         ${warn ? `<p class="warn-line">${esc(warn)}</p>` : ""}
         <div><button class="btn primary" type="button" id="startRec"${d.busy ? " disabled" : ""}>${icon("i-mic")}Gravar</button></div>
@@ -924,6 +979,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       mapi.getOpenAiStatus().catch(() => null),
       mapi.detectCallPlatform().catch(() => null),
       loadTinfo(),
+      loadMic(),
     ]);
     if (!active) {
       active = true;
@@ -1465,11 +1521,13 @@ export function setupMeetings(hooks: MeetingsHooks) {
     });
     d.addEventListener("close", () => offJobs(), { once: true });
     const render = async (msg = "") => {
-      const [t, s] = await Promise.all([loadTinfo(), mapi.getOpenAiStatus().catch(() => null)]);
+      const [t, s] = await Promise.all([loadTinfo(), mapi.getOpenAiStatus().catch(() => null), loadMic()]);
       if (!t) return showErr("Não foi possível ler as preferências de transcrição.");
       const st = t.settings;
       const locals = t.engines.filter((e) => e.id !== "openai");
       d.querySelector(".dbody")!.innerHTML = `
+        <p class="dsub">Microfone</p>
+        <div class="mic-line" id="micPref">${micPrefHtml()}</div>
         <p class="dsub">Ao vivo</p>
         <p class="muted">OpenAI, ${s?.has_key ? "conectada" : "sem chave"}. <button class="link" type="button" id="toOpenAi">OpenAI e custos…</button></p>
         <p class="dsub">Motor local</p>

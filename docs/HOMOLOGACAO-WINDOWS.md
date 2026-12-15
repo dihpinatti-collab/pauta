@@ -106,7 +106,7 @@ Pré-condição: dois dispositivos de saída e dois de entrada (por exemplo fone
 2. Em Configurações › Sistema › Som, troque a saída padrão para outro dispositivo.
 3. Fale e reproduza áudio por 30 segundos.
 4. Troque o microfone padrão e repita.
-5. Desconecte o fone fixo da gravação e reconecte.
+5. Em Preferências › Transcrição, escolha o microfone do fone, grave, desconecte o fone e reconecte.
 
 Esperado: o Pauta recupera o canal (mesmo que com pequena lacuna) ou avisa com clareza; não trava; a transcrição segue.
 

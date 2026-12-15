@@ -290,6 +290,8 @@ pub fn run() {
             commands_meetings::transcribe_recording,
             commands_meetings::get_transcription_info,
             commands_meetings::set_transcription_settings,
+            commands_meetings::get_microphone_info,
+            commands_meetings::choose_microphone,
             commands_meetings::download_local_model,
             commands_meetings::list_jobs,
             commands_meetings::cancel_job,

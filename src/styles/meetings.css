@@ -89,6 +89,11 @@
 .check small { display: block; color: var(--ink-3); font-size: 12px; }
 .notice-line { margin: 0; color: var(--ink-3); font-size: 12.5px; line-height: 1.45; }
 .warn-line { margin: 0; color: var(--warn); font-size: 12.5px; }
+.mic-line { display: flex; flex-direction: column; gap: 6px; }
+.mic-line:empty { display: none; }
+.mic-line .mic-name { color: var(--ink); overflow-wrap: anywhere; }
+.mic-line select { width: 100%; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--chrome-edge); border-radius: 6px; background: #fff; font: inherit; font-size: 13px; }
+dialog .dbody .mic-line .warn-line { margin: 0; color: var(--warn); }
 
 /* Gravar */
 .recbar { display: flex; align-items: center; gap: 14px; padding-bottom: 20px; margin-bottom: 22px; border-bottom: 1px solid var(--rule); }

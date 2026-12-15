@@ -2,6 +2,7 @@
 
 pub mod capture;
 pub mod gate;
+pub mod microphone;
 pub mod recording;
 
 pub use capture::{

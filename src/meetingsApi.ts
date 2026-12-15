@@ -178,6 +178,22 @@ export interface EngineInfo {
   speed_hint?: string | null;
 }
 
+export interface AudioDevice {
+  /** Nulo = padrão do Windows. */
+  id: string | null;
+  name: string;
+}
+
+export interface MicrophoneInfo {
+  devices: AudioDevice[];
+  /** Nulo = segue o padrão do Windows. */
+  chosen: { id: string; name: string } | null;
+  chosen_connected: boolean;
+  /** Nome da entrada que a gravação usará agora; nulo se não há nenhuma. */
+  in_use: string | null;
+  warning: string | null;
+}
+
 export interface TranscriptionInfo {
   settings: TranscriptionSettings;
   engines: EngineInfo[];
@@ -313,6 +329,9 @@ export interface MeetingsApi {
   transcribeRecording(meetingId: string, engine?: EngineId): Promise<string>;
   getTranscriptionInfo(): Promise<TranscriptionInfo>;
   setTranscriptionSettings(settings: TranscriptionSettings): Promise<TranscriptionInfo>;
+  getMicrophoneInfo(): Promise<MicrophoneInfo>;
+  /** Microfone das gravações; nulo volta ao padrão do Windows. */
+  chooseMicrophone(deviceId: string | null): Promise<MicrophoneInfo>;
   /** Põe o download do modelo local na fila (só depois do consentimento). Devolve o id do trabalho. */
   downloadLocalModel(): Promise<string>;
   listJobs(): Promise<Job[]>;
@@ -377,6 +396,8 @@ const realApi: MeetingsApi = {
   transcribeRecording: (meetingId, engine) => invoke("transcribe_recording", { meetingId, engine: engine ?? null }),
   getTranscriptionInfo: () => invoke("get_transcription_info"),
   setTranscriptionSettings: (settings) => invoke("set_transcription_settings", { settings }),
+  getMicrophoneInfo: () => invoke("get_microphone_info"),
+  chooseMicrophone: (deviceId) => invoke("choose_microphone", { deviceId }),
   downloadLocalModel: () => invoke("download_local_model"),
   listJobs: () => invoke("list_jobs"),
   cancelJob: (jobId) => invoke("cancel_job", { jobId }),
@@ -525,6 +546,25 @@ function createMock(): MeetingsApi {
     stateHandler?.({ ...mockState, paused_ms: mockState.paused_ms + (mockPausedAt ? now - mockPausedAt : 0) });
   };
   let tSettings: TranscriptionSettings = { local_engine: "parakeet", local_model: "small", live_only_others: false };
+  // Demonstração: o padrão do Windows é a Mixagem estéreo, para mostrar o aviso.
+  const MIX = "Mixagem estéreo (Realtek Audio)";
+  const MICS: AudioDevice[] = [
+    { id: null, name: "Padrão do Windows" },
+    { id: "mix", name: MIX },
+    { id: "headset", name: "Microfone (Headset USB)" },
+  ];
+  let micId: string | null = null;
+  const micInfo = (): MicrophoneInfo => {
+    const chosen = MICS.find((m) => m.id !== null && m.id === micId);
+    const in_use = chosen?.name ?? MIX;
+    return {
+      devices: MICS,
+      chosen: chosen ? { id: chosen.id!, name: chosen.name } : null,
+      chosen_connected: true,
+      in_use,
+      warning: in_use === MIX ? "Esta entrada grava o som do computador, não a sua voz. Escolha outro microfone." : null,
+    };
+  };
   const ENGINES: EngineInfo[] = [
     { id: "openai", name: "OpenAI", available: true, downloaded: true, approx_mb: 0, recommended: false, speed_hint: "Na nuvem, cerca de US$ 1 por hora" },
     { id: "whisper_cpu", name: "Whisper no processador", available: true, downloaded: true, approx_mb: 574, recommended: false, speed_hint: "~6 min por 10 min de áudio" },
@@ -758,6 +798,11 @@ function createMock(): MeetingsApi {
     setTranscriptionSettings: async (st) => {
       tSettings = { ...st };
       return tInfo();
+    },
+    getMicrophoneInfo: async () => micInfo(),
+    chooseMicrophone: async (id) => {
+      micId = id;
+      return micInfo();
     },
     downloadLocalModel: async () => enqueue("download_model", null, tSettings.local_engine),
     listJobs: async () => jobs.map((j) => ({ ...j })),
