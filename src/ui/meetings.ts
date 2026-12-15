@@ -1359,11 +1359,16 @@ export function setupMeetings(hooks: MeetingsHooks) {
           <span></span><div class="meter-bar${s.budget.warn ? " warn" : ""}"><i style="width:${pct}%"></i></div>
           <span>Teto mensal (US$)</span><input id="limIn" type="number" min="1" step="1" value="${s.budget.limit_usd}" />
         </div>
-        <details class="adv"><summary>Avançado: modelos da OpenAI</summary>
-          <p class="muted">Só mude se a OpenAI trocar os nomes. Os padrões são os conferidos na documentação.</p>
+        <details class="adv"${s.settings.transcribe_api === "chunks" ? " open" : ""}><summary>Avançado: endereço e modelos</summary>
+          <p class="muted">Para a OpenAI, mantenha os padrões. Para um roteador compatível (como o 9Router), informe o endereço dele, escolha "Por fala" e use os nomes de modelo que ele lista.</p>
           <div class="budget-grid">
-            <span>Transcrição</span><input id="mTr" value="${esc(s.settings.transcribe_model)}" />
-            <span>Respostas</span><input id="mAns" value="${esc(s.settings.answer_model)}" />
+            <span>Endereço</span><input id="mUrl" value="${esc(s.settings.base_url)}" spellcheck="false" />
+            <span>Transcrição ao vivo</span><select id="mApi">
+              <option value="realtime"${s.settings.transcribe_api === "realtime" ? " selected" : ""}>Contínua (Realtime, só OpenAI)</option>
+              <option value="chunks"${s.settings.transcribe_api === "chunks" ? " selected" : ""}>Por fala (/audio/transcriptions)</option>
+            </select>
+            <span>Modelo de transcrição</span><input id="mTr" value="${esc(s.settings.transcribe_model)}" spellcheck="false" />
+            <span>Modelo de respostas</span><input id="mAns" value="${esc(s.settings.answer_model)}" spellcheck="false" />
           </div>
         </details>
         <p class="muted">As demais preferências ficam em <button class="link" type="button" id="toPrefs">Arquivo › Preferências…</button></p>
@@ -1395,17 +1400,21 @@ export function setupMeetings(hooks: MeetingsHooks) {
       if (un) un.onclick = async () => (await mapi.unlockBudget().catch((e) => showErr(e)), (hooks.toast("Liberado até o fim do mês."), render()));
       $("#oaSave", d).onclick = async () => {
         try {
+          // Endereço e modelos antes da chave: a chave é conferida no endereço salvo.
+          const next = {
+            ...s.settings,
+            base_url: $<HTMLInputElement>("#mUrl", d).value.trim(),
+            transcribe_api: $<HTMLSelectElement>("#mApi", d).value as "realtime" | "chunks",
+            transcribe_model: $<HTMLInputElement>("#mTr", d).value.trim(),
+            answer_model: $<HTMLInputElement>("#mAns", d).value.trim(),
+          };
+          if (JSON.stringify(next) !== JSON.stringify(s.settings)) await mapi.setOpenAiSettings(next);
           const key = d.querySelector<HTMLInputElement>("#keyIn")?.value.trim();
-          // A chave é conferida na OpenAI antes de salvar; chave recusada volta como erro.
+          // A chave é conferida antes de salvar; chave recusada volta como erro.
           const saved = key ? await mapi.setOpenAiKey(key) : null;
           if (saved?.key_warning) hooks.toast(`Chave salva, mas a conferência falhou: ${saved.key_warning}`, "error");
           const lim = Number($<HTMLInputElement>("#limIn", d).value);
           if (lim && lim !== s.budget.limit_usd) await mapi.setMonthlyLimit(lim);
-          const tr = $<HTMLInputElement>("#mTr", d).value.trim();
-          const an = $<HTMLInputElement>("#mAns", d).value.trim();
-          if (tr !== s.settings.transcribe_model || an !== s.settings.answer_model) {
-            await mapi.setOpenAiSettings({ ...s.settings, transcribe_model: tr, answer_model: an });
-          }
           hooks.toast("Configurações da OpenAI salvas.");
           await render();
         } catch (e) {

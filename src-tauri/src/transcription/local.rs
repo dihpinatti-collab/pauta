@@ -8,23 +8,18 @@
 //! Preferências oferecem só a OpenAI.
 
 use std::path::Path;
-use std::time::Duration;
 
 use tokio::sync::mpsc;
 
-use super::{BoxFuture, TranscriptionEngine};
+use super::{run_utterances, BoxFuture, TranscriptionEngine};
 use crate::audio::recording::Frame;
 use crate::error::{PautaError, PautaResult};
-use crate::openai::realtime::{RealtimeEvent, BYTES_PER_SECOND};
+use crate::openai::realtime::RealtimeEvent;
 #[cfg(feature = "whisper")]
 use crate::openai::realtime::TAX_VOCABULARY_PROMPT;
 
 /// O motor local está nesta compilação?
 pub const AVAILABLE: bool = cfg!(feature = "whisper");
-
-/// Pausa que fecha uma fala e fala máxima antes de transcrever mesmo sem pausa.
-const SILENCE: Duration = Duration::from_millis(700);
-const MAX_UTTERANCE_BYTES: usize = 15 * BYTES_PER_SECOND as usize;
 
 /// PCM16 LE mono 24 kHz -> f32 mono 16 kHz (o que o whisper espera).
 pub fn pcm24k_to_f32_16k(pcm: &[u8]) -> Vec<f32> {
@@ -123,31 +118,7 @@ impl TranscriptionEngine for LocalWhisperEngine {
         audio: &'a mut mpsc::Receiver<Vec<u8>>,
         events: mpsc::Sender<RealtimeEvent>,
     ) -> BoxFuture<'a, PautaResult<()>> {
-        Box::pin(async move {
-            let mut buf: Vec<u8> = Vec::new();
-            let mut n = 0u64;
-            loop {
-                let chunk = tokio::time::timeout(SILENCE, audio.recv()).await;
-                let (flush, done) = match chunk {
-                    Ok(Some(pcm)) => {
-                        buf.extend_from_slice(&pcm);
-                        (buf.len() >= MAX_UTTERANCE_BYTES, false)
-                    }
-                    Ok(None) => (true, true),
-                    Err(_) => (!buf.is_empty(), false),
-                };
-                if flush && !buf.is_empty() {
-                    let text = self.transcribe(std::mem::take(&mut buf)).await?;
-                    if !text.is_empty() {
-                        n += 1;
-                        let _ = events.send(RealtimeEvent::Final { item_id: format!("local-{n}"), text }).await;
-                    }
-                }
-                if done {
-                    return Ok(());
-                }
-            }
-        })
+        Box::pin(run_utterances(audio, events, "local", move |pcm| self.transcribe(pcm)))
     }
 
     fn transcribe_batch<'a>(&'a self, utterances: &'a [Frame]) -> BoxFuture<'a, PautaResult<Vec<String>>> {

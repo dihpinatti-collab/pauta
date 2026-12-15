@@ -38,6 +38,20 @@ pub struct OpenAiSettings {
     pub transcribe_model: String,
     pub answer_model: String,
     pub embed_model: String,
+    /// Como a transcrição ao vivo chega à nuvem. Preferências antigas não têm o campo.
+    #[serde(default)]
+    pub transcribe_api: TranscribeApi,
+}
+
+/// `realtime`: WebSocket da OpenAI (só a OpenAI oferece). `chunks`: cada fala vai,
+/// ao fim da pausa, a `POST /audio/transcriptions` (formato Whisper), que a OpenAI e os
+/// roteadores compatíveis (9Router, Groq...) aceitam.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscribeApi {
+    #[default]
+    Realtime,
+    Chunks,
 }
 
 impl Default for OpenAiSettings {
@@ -48,6 +62,7 @@ impl Default for OpenAiSettings {
             transcribe_model: "gpt-live-transcribe".into(),
             answer_model: "gpt-5.4-mini".into(),
             embed_model: "text-embedding-3-small".into(),
+            transcribe_api: TranscribeApi::Realtime,
         }
     }
 }
@@ -221,15 +236,59 @@ impl OpenAiClient {
             return Ok(());
         }
         let v: Value = resp.json().await.unwrap_or(Value::Null);
-        let code = v["error"]["code"].as_str().filter(|c| !c.is_empty()).unwrap_or(match status.as_u16() {
-            401 => "invalid_api_key",
-            403 => "authentication_error",
-            404 => "model_not_found",
-            429 => "rate_limit_exceeded",
-            _ => "",
-        });
-        let msg = v["error"]["message"].as_str().unwrap_or("sem mensagem");
-        Err(PautaError::Api(friendly_error(code, &format!("{status}: {msg}"))))
+        // Roteadores compatíveis usam ids com prefixo (`cx/...`, `groq/...`) que não cabem
+        // em `/models/{id}`: antes de dizer que o modelo não existe, procura nas listas.
+        if status.as_u16() == 404 && self.listed_model(model).await {
+            return Ok(());
+        }
+        Err(api_error(status, &v))
+    }
+
+    /// O modelo aparece em `GET /models` ou em `GET /models/stt` (lista de voz do 9Router)?
+    async fn listed_model(&self, model: &str) -> bool {
+        let base = self.settings.base_url.trim_end_matches('/');
+        for url in [format!("{base}/models"), format!("{base}/models/stt")] {
+            let Ok(resp) = self.http.get(&url).bearer_auth(&self.key).timeout(Duration::from_secs(15)).send().await else {
+                continue;
+            };
+            let v: Value = resp.json().await.unwrap_or(Value::Null);
+            if v["data"].as_array().into_iter().flatten().any(|m| m["id"] == model) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Transcreve uma fala (PCM16 mono 24 kHz) em `POST /audio/transcriptions`, no
+    /// formato Whisper: idioma português e o vocabulário tributário como dica.
+    pub async fn transcribe_pcm(&self, pcm: &[u8]) -> PautaResult<String> {
+        let url = format!("{}/audio/transcriptions", self.settings.base_url.trim_end_matches('/'));
+        let boundary = format!("pauta-{:016x}", rand_u64());
+        let body = multipart_body(
+            &boundary,
+            &[
+                ("model", self.settings.transcribe_model.as_str()),
+                ("language", "pt"),
+                ("prompt", crate::openai::realtime::TAX_VOCABULARY_PROMPT),
+                ("response_format", "json"),
+            ],
+            &wav_pcm16_mono_24k(pcm),
+        );
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(&self.key)
+            .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| PautaError::Api(format!("falha de rede: {}", e.without_url())))?;
+        let status = resp.status();
+        let v: Value = resp.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(api_error(status, &v));
+        }
+        Ok(v["text"].as_str().unwrap_or("").trim().to_string())
     }
 
     /// Resposta de texto (Responses API) sem guardar nada do lado da OpenAI.
@@ -285,6 +344,63 @@ impl OpenAiClient {
         };
         Ok((rows.into_iter().map(|(_, v)| v).collect(), usage))
     }
+}
+
+/// Erro de uma chamada, com o código entre parênteses que a reconexão entende como
+/// permanente ou não (`is_permanent_failure`).
+fn api_error(status: reqwest::StatusCode, v: &Value) -> PautaError {
+    let code = v["error"]["code"].as_str().filter(|c| !c.is_empty()).unwrap_or(match status.as_u16() {
+        401 => "invalid_api_key",
+        403 => "authentication_error",
+        404 => "model_not_found",
+        429 => "rate_limit_exceeded",
+        _ => "",
+    });
+    let msg = v["error"]["message"].as_str().unwrap_or("sem mensagem");
+    PautaError::Api(friendly_error(code, &format!("{status}: {msg}")))
+}
+
+fn rand_u64() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    h.finish()
+}
+
+/// Cabeçalho WAV (RIFF, PCM 16 bits, mono, 24 kHz) na frente do áudio cru.
+pub fn wav_pcm16_mono_24k(pcm: &[u8]) -> Vec<u8> {
+    const RATE: u32 = 24_000;
+    let len = pcm.len() as u32;
+    let mut w = Vec::with_capacity(44 + pcm.len());
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + len).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    w.extend_from_slice(&1u16.to_le_bytes()); // mono
+    w.extend_from_slice(&RATE.to_le_bytes());
+    w.extend_from_slice(&(RATE * 2).to_le_bytes()); // bytes por segundo
+    w.extend_from_slice(&2u16.to_le_bytes()); // bytes por amostra
+    w.extend_from_slice(&16u16.to_le_bytes());
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&len.to_le_bytes());
+    w.extend_from_slice(pcm);
+    w
+}
+
+/// Corpo `multipart/form-data` com campos de texto e o arquivo `fala.wav`.
+fn multipart_body(boundary: &str, fields: &[(&str, &str)], wav: &[u8]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(wav.len() + 1024);
+    for (name, value) in fields {
+        b.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
+    }
+    b.extend_from_slice(
+        format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fala.wav\"\r\nContent-Type: audio/wav\r\n\r\n")
+            .as_bytes(),
+    );
+    b.extend_from_slice(wav);
+    b.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    b
 }
 
 fn extract_output_text(v: &Value) -> String {
@@ -478,5 +594,67 @@ mod tests {
         .await;
         assert!(matches!(r, Err(PautaError::BudgetBlocked(_))));
         assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn old_settings_without_transcribe_api_use_realtime() {
+        let old = r#"{"base_url":"https://api.openai.com/v1","realtime_url":"wss://x/v1/realtime","transcribe_model":"m","answer_model":"a","embed_model":"e"}"#;
+        let s: OpenAiSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(s.transcribe_api, TranscribeApi::Realtime);
+    }
+
+    #[test]
+    fn wav_header_describes_pcm16_mono_24k() {
+        let w = wav_pcm16_mono_24k(&[1, 2, 3, 4]);
+        assert_eq!(w.len(), 48);
+        assert_eq!(&w[0..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(w[4..8].try_into().unwrap()), 40);
+        assert_eq!(u32::from_le_bytes(w[24..28].try_into().unwrap()), 24_000);
+        assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()), 4);
+        assert_eq!(&w[44..], &[1, 2, 3, 4]);
+    }
+
+    #[tokio::test]
+    async fn transcribe_pcm_posts_whisper_multipart() {
+        let fake = fake_server::start(vec![("/audio/transcriptions", 200, r#"{"text":" Prazo de dois meses. "}"#.into())]).await;
+        let settings = OpenAiSettings {
+            transcribe_model: "groq/whisper-large-v3-turbo".into(),
+            transcribe_api: TranscribeApi::Chunks,
+            ..settings_for(&fake.base_url)
+        };
+        let c = OpenAiClient::new("sk-test-0123456789abcdef".into(), settings).unwrap();
+        let text = c.transcribe_pcm(&[0u8; 4_800]).await.unwrap();
+        assert_eq!(text, "Prazo de dois meses.");
+        let reqs = fake.requests.lock().unwrap();
+        let (line, auth, body) = &reqs[0];
+        assert!(line.starts_with("POST /v1/audio/transcriptions"), "{line}");
+        assert_eq!(auth, "Bearer sk-test-0123456789abcdef");
+        for part in ["name=\"model\"\r\n\r\ngroq/whisper-large-v3-turbo", "name=\"language\"\r\n\r\npt", "filename=\"fala.wav\"", "RIFF", "WAVEfmt "] {
+            assert!(body.contains(part), "faltou {part}");
+        }
+    }
+
+    #[tokio::test]
+    async fn transcribe_pcm_marks_rejected_key_as_permanent() {
+        let fake = fake_server::start(vec![("/audio/transcriptions", 401, r#"{"error":{"message":"bad key"}}"#.into())]).await;
+        let c = OpenAiClient::new("sk-test-0123456789abcdef".into(), settings_for(&fake.base_url)).unwrap();
+        let err = c.transcribe_pcm(&[0u8; 4_800]).await.unwrap_err().to_string();
+        assert!(crate::openai::realtime::is_permanent_failure(&err), "{err}");
+        assert!(!err.contains("0123456789abcdef"));
+    }
+
+    #[tokio::test]
+    async fn check_model_finds_prefixed_ids_in_the_lists() {
+        // /models/groq/whisper-large-v3-turbo dá 404 (rota inexistente); a lista de voz tem o id.
+        let fake = fake_server::start(vec![
+            ("/models/stt", 200, r#"{"data":[{"id":"groq/whisper-large-v3-turbo"}]}"#.into()),
+            ("/v1/models", 200, r#"{"data":[{"id":"cx/gpt-6-luna"}]}"#.into()),
+        ])
+        .await;
+        let c = OpenAiClient::new("sk-test-0123456789abcdef".into(), settings_for(&fake.base_url)).unwrap();
+        c.check_model("groq/whisper-large-v3-turbo").await.unwrap();
+        c.check_model("cx/gpt-6-luna").await.unwrap();
+        let err = c.check_model("groq/nao-existe").await.unwrap_err().to_string();
+        assert!(err.contains("(model_not_found)"), "{err}");
     }
 }

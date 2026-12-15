@@ -139,6 +139,8 @@ export interface OpenAiSettings {
   transcribe_model: string;
   answer_model: string;
   embed_model: string;
+  /** realtime = WebSocket da OpenAI; chunks = cada fala em /audio/transcriptions (9Router, Groq...). */
+  transcribe_api: "realtime" | "chunks";
 }
 
 export interface OpenAiStatus {
@@ -502,7 +504,7 @@ function createMock(): MeetingsApi {
   const budget: BudgetStatus = { month: "2026-12", spent_usd: 14.2, limit_usd: 50, fraction: 0.284, warn: false, blocked: false, unlocked: false };
   const settings: OpenAiSettings = {
     base_url: "https://api.openai.com/v1", realtime_url: "wss://api.openai.com/v1/realtime?intent=transcription",
-    transcribe_model: "gpt-live-transcribe", answer_model: "gpt-5.4-mini", embed_model: "text-embedding-3-small",
+    transcribe_model: "gpt-live-transcribe", answer_model: "gpt-5.4-mini", embed_model: "text-embedding-3-small", transcribe_api: "realtime",
   };
   const find = (id: string) => details.find((d) => d.summary.id === id)!;
   const fail = (msg: string) => Promise.reject(msg);

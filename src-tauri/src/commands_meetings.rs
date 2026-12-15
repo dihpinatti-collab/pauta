@@ -379,6 +379,10 @@ async fn build_engine(
             db.ensure_budget_allows().map_err(|e| e.to_string())?;
             let client = OpenAiClient::new(key.to_string(), settings.clone()).map_err(|e| e.to_string())?;
             client.check_model(&settings.transcribe_model).await.map_err(|e| e.to_string())?;
+            // Endereço sem Realtime (9Router, Groq...): cada fala vai a /audio/transcriptions.
+            if settings.transcribe_api == openai::TranscribeApi::Chunks {
+                return Ok(Arc::new(transcription::CloudChunksEngine { client: Arc::new(client), sent_bytes: sent }));
+            }
             let mut cfg = ChannelConfig::new(&settings.realtime_url, key, &settings.transcribe_model);
             cfg.sent_bytes = sent;
             Ok(Arc::new(OpenAiRealtimeEngine { cfg }))

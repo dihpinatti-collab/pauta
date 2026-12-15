@@ -3,12 +3,17 @@
 //! - **Local** (padrão quando compilado com a feature `whisper`): whisper.cpp no próprio
 //!   computador. Nenhum áudio sai da máquina e não há custo por hora.
 //! - **OpenAI Realtime**: envia o áudio à OpenAI (custo por minuto, precisa de créditos).
+//! - **Nuvem por trechos**: cada fala vai, ao fim da pausa, a `/audio/transcriptions`
+//!   (formato Whisper) do endereço configurado: OpenAI ou roteador compatível (9Router).
 //!
 //! A reunião ao vivo (`live.rs`) e o "Transcrever depois" só falam com `TranscriptionEngine`.
 
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -18,7 +23,8 @@ use crate::audio::recording::Frame;
 use crate::db::Database;
 use crate::error::{PautaError, PautaResult};
 use crate::jobs::{Job, JobKind, JobQueue};
-use crate::openai::realtime::{run_channel, ChannelConfig, RealtimeEvent};
+use crate::openai::realtime::{run_channel, ChannelConfig, RealtimeEvent, BYTES_PER_SECOND};
+use crate::openai::OpenAiClient;
 
 pub mod local;
 pub mod models;
@@ -50,6 +56,95 @@ pub trait TranscriptionEngine: Send + Sync {
     /// janela de 30 s por chamada, por menor que seja a fala).
     fn prefers_blocks(&self) -> bool {
         false
+    }
+}
+
+// ---------- Falas: junta o áudio até a pausa ----------
+
+/// Pausa que fecha uma fala e fala máxima antes de transcrever mesmo sem pausa.
+const SILENCE: Duration = Duration::from_millis(700);
+const MAX_UTTERANCE_BYTES: usize = 15 * BYTES_PER_SECOND as usize;
+
+/// Ao vivo para motores que transcrevem uma fala inteira por vez (whisper local, nuvem
+/// por trechos): junta os trechos de voz até uma pausa (ou 15 s), transcreve e publica.
+/// Um erro de `transcribe` é uma queda: quem chamou reconecta.
+pub(crate) async fn run_utterances<F, Fut>(
+    audio: &mut mpsc::Receiver<Vec<u8>>,
+    events: mpsc::Sender<RealtimeEvent>,
+    prefix: &str,
+    mut transcribe: F,
+) -> PautaResult<()>
+where
+    F: FnMut(Vec<u8>) -> Fut,
+    Fut: Future<Output = PautaResult<String>>,
+{
+    let mut buf: Vec<u8> = Vec::new();
+    let mut n = 0u64;
+    loop {
+        let chunk = tokio::time::timeout(SILENCE, audio.recv()).await;
+        let (flush, done) = match chunk {
+            Ok(Some(pcm)) => {
+                buf.extend_from_slice(&pcm);
+                (buf.len() >= MAX_UTTERANCE_BYTES, false)
+            }
+            Ok(None) => (true, true),
+            Err(_) => (!buf.is_empty(), false),
+        };
+        if flush && !buf.is_empty() {
+            let text = transcribe(std::mem::take(&mut buf)).await?;
+            if !text.is_empty() {
+                n += 1;
+                let _ = events.send(RealtimeEvent::Final { item_id: format!("{prefix}-{n}"), text }).await;
+            }
+        }
+        if done {
+            return Ok(());
+        }
+    }
+}
+
+// ---------- Nuvem por trechos ----------
+
+/// Falas mais curtas que isso não vão à nuvem: tosse e estalo viram texto inventado.
+const MIN_CHUNK_BYTES: usize = BYTES_PER_SECOND as usize * 3 / 10;
+
+pub struct CloudChunksEngine {
+    pub client: Arc<OpenAiClient>,
+    /// Bytes de áudio enviados (base do custo), o mesmo contador do Realtime.
+    pub sent_bytes: Arc<AtomicU64>,
+}
+
+impl CloudChunksEngine {
+    async fn send(&self, pcm: Vec<u8>) -> PautaResult<String> {
+        if pcm.len() < MIN_CHUNK_BYTES {
+            return Ok(String::new());
+        }
+        self.sent_bytes.fetch_add(pcm.len() as u64, Ordering::SeqCst);
+        self.client.transcribe_pcm(&pcm).await
+    }
+}
+
+impl TranscriptionEngine for CloudChunksEngine {
+    fn label(&self) -> &'static str {
+        "nuvem"
+    }
+
+    fn run_live<'a>(
+        &'a self,
+        audio: &'a mut mpsc::Receiver<Vec<u8>>,
+        events: mpsc::Sender<RealtimeEvent>,
+    ) -> BoxFuture<'a, PautaResult<()>> {
+        Box::pin(run_utterances(audio, events, "nuvem", move |pcm| self.send(pcm)))
+    }
+
+    fn transcribe_batch<'a>(&'a self, utterances: &'a [Frame]) -> BoxFuture<'a, PautaResult<Vec<String>>> {
+        Box::pin(async move {
+            let mut out = Vec::with_capacity(utterances.len());
+            for u in utterances {
+                out.push(self.send(u.pcm.clone()).await?);
+            }
+            Ok(out)
+        })
     }
 }
 
@@ -322,6 +417,29 @@ pub fn local_model_path(model: models::WhisperModel) -> PautaResult<Option<PathB
 
 #[cfg(test)]
 mod tests {
+
+    #[tokio::test]
+    async fn cloud_chunks_sends_each_utterance_and_counts_bytes() {
+        let fake = crate::openai::fake_server::start(vec![("/audio/transcriptions", 200, r#"{"text":"Bom dia."}"#.into())]).await;
+        let settings = crate::openai::OpenAiSettings {
+            base_url: fake.base_url.clone(),
+            transcribe_api: crate::openai::TranscribeApi::Chunks,
+            ..Default::default()
+        };
+        let client = OpenAiClient::new("sk-test-0123456789abcdef".into(), settings).unwrap();
+        let sent = Arc::new(AtomicU64::new(0));
+        let engine = CloudChunksEngine { client: Arc::new(client), sent_bytes: sent.clone() };
+        let (tx, mut rx) = mpsc::channel(8);
+        let (ev_tx, mut ev_rx) = mpsc::channel(8);
+        tx.send(vec![0u8; 48_000]).await.unwrap(); // 1 s de fala
+        drop(tx);
+        engine.run_live(&mut rx, ev_tx).await.unwrap();
+        assert_eq!(ev_rx.recv().await, Some(RealtimeEvent::Final { item_id: "nuvem-1".into(), text: "Bom dia.".into() }));
+        assert_eq!(sent.load(Ordering::SeqCst), 48_000);
+        // Estalo curto não vai à nuvem nem entra no custo.
+        assert_eq!(engine.send(vec![0u8; 4_800]).await.unwrap(), "");
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
     use super::*;
 
     #[test]

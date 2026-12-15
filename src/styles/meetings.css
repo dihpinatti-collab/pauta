@@ -196,7 +196,7 @@ dialog .dbody .dsub ~ .dsub { margin-top: 16px; }
 .train-nav { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; font-size: 12px; color: var(--ink-2); }
 .train-nav select { flex: 1; min-width: 0; height: 26px; }
 .budget-grid { display: grid; grid-template-columns: 150px 1fr; gap: 6px 10px; align-items: center; font-size: 13px; margin-bottom: 12px; }
-.budget-grid input { height: 26px; padding: 0 6px; border: 1px solid var(--chrome-edge); border-radius: 6px; background: #fff; min-width: 0; font: inherit; }
+.budget-grid input, .budget-grid select { height: 26px; padding: 0 6px; border: 1px solid var(--chrome-edge); border-radius: 6px; background: #fff; min-width: 0; font: inherit; }
 .meter-bar { height: 6px; border-radius: 3px; background: var(--paper-alt); overflow: hidden; border: 1px solid var(--rule); }
 .meter-bar i { display: block; height: 100%; background: var(--stamp); }
 .meter-bar.warn i { background: var(--warn); }
