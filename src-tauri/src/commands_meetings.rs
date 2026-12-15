@@ -121,8 +121,7 @@ pub async fn deepen_question(
     meeting_id: String,
     question_id: String,
 ) -> PautaResult<crate::assistant::Deepening> {
-    let key = openai::load_api_key().map_err(|_| PautaError::Config("Sem chave da OpenAI para aprofundar a resposta.".into()))?;
-    let client = OpenAiClient::new(key, state.db.get_openai_settings()?)?;
+    let client = openai::answer_client(&state.db.get_openai_settings()?)?;
     let db = Arc::clone(&state.db);
     crate::assistant::deepen_question(&db, &meeting_id, &question_id, |input| {
         let db = Arc::clone(&db);
@@ -489,10 +488,8 @@ pub async fn start_live_meeting(
     // e o teto permitirem; senão a reunião só grava, o motivo aparece na hora e o motor
     // local transcreve a gravação no fim.
     let key = openai::load_api_key().ok();
-    let client = match &key {
-        Some(k) => Some(Arc::new(OpenAiClient::new(k.clone(), settings.clone())?)),
-        None => None,
-    };
+    // As respostas podem ter endereço e chave próprios (ex.: 9Router).
+    let client = openai::answer_client(&settings).map(Arc::new).map_err(|e| e.to_string());
     let sent = Arc::new(AtomicU64::new(0));
     let engine = build_engine(&state.db, &settings, key.as_deref(), sent.clone(), "openai").await;
     let live_on = engine.is_ok();
@@ -533,8 +530,8 @@ pub async fn start_live_meeting(
         let client = client.clone();
         Box::pin(async move {
             match client {
-                Some(c) => openai_answer(&db, &c, input).await,
-                None => Err(PautaError::Config("Sem chave da OpenAI para responder.".into())),
+                Ok(c) => openai_answer(&db, &c, input).await,
+                Err(reason) => Err(PautaError::Config(reason)),
             }
         }) as AnswerFuture
     });
@@ -745,6 +742,8 @@ pub fn delete_training_item(state: State<'_, AppState>, item_id: String) -> Paut
 pub struct OpenAiStatus {
     pub has_key: bool,
     pub masked_key: Option<String>,
+    /// Chave do endereço próprio das respostas, mascarada.
+    pub masked_answer_key: Option<String>,
     pub settings: OpenAiSettings,
     pub pricing: Pricing,
     pub budget: BudgetStatus,
@@ -758,6 +757,7 @@ pub fn get_openai_status(state: State<'_, AppState>) -> PautaResult<OpenAiStatus
     Ok(OpenAiStatus {
         has_key: masked_key.is_some(),
         masked_key,
+        masked_answer_key: openai::load_answer_key().ok().map(|k| openai::mask_key(&k)),
         settings: state.db.get_openai_settings()?,
         pricing: state.db.get_pricing()?,
         budget: state.db.budget_status()?,
@@ -789,6 +789,34 @@ pub async fn set_openai_key(state: State<'_, AppState>, key: String) -> PautaRes
 #[tauri::command]
 pub fn delete_openai_key(state: State<'_, AppState>) -> PautaResult<OpenAiStatus> {
     openai::delete_api_key()?;
+    get_openai_status(state)
+}
+
+/// Confere a chave no endereço próprio das respostas antes de salvar, com a mesma regra
+/// da chave da OpenAI.
+#[tauri::command]
+pub async fn set_answer_key(state: State<'_, AppState>, key: String) -> PautaResult<OpenAiStatus> {
+    let key = key.trim().to_string();
+    let settings = state.db.get_openai_settings()?;
+    if !settings.has_own_answer_url() {
+        return Err(PautaError::Config("Informe o endereço das respostas antes da chave dele.".into()));
+    }
+    let check = OpenAiClient::for_answers(key.clone(), &settings)?.check_model(&settings.answer_model).await;
+    if let Err(e) = &check {
+        let msg = e.to_string();
+        if msg.contains("(invalid_api_key)") || msg.contains("(authentication_error)") {
+            return Err(PautaError::Config("O endereço das respostas recusou a chave.".into()));
+        }
+    }
+    openai::save_answer_key(&key)?;
+    let mut status = get_openai_status(state)?;
+    status.key_warning = check.err().map(|e| e.to_string());
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn delete_answer_key(state: State<'_, AppState>) -> PautaResult<OpenAiStatus> {
+    openai::delete_answer_key()?;
     get_openai_status(state)
 }
 

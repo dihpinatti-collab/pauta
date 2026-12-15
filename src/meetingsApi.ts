@@ -139,11 +139,14 @@ export interface OpenAiSettings {
   transcribe_model: string;
   answer_model: string;
   embed_model: string;
+  /** Endereço próprio das respostas (ex.: 9Router). Vazio = OpenAI. */
+  answer_url: string;
 }
 
 export interface OpenAiStatus {
   has_key: boolean;
   masked_key: string | null;
+  masked_answer_key: string | null;
   settings: OpenAiSettings;
   budget: BudgetStatus;
   /** Aviso da conferência da chave ao salvar (rede fora, modelo indisponível). */
@@ -344,6 +347,8 @@ export interface MeetingsApi {
   getOpenAiStatus(): Promise<OpenAiStatus>;
   setOpenAiKey(key: string): Promise<OpenAiStatus>;
   deleteOpenAiKey(): Promise<OpenAiStatus>;
+  setAnswerKey(key: string): Promise<OpenAiStatus>;
+  deleteAnswerKey(): Promise<OpenAiStatus>;
   setOpenAiSettings(settings: OpenAiSettings): Promise<OpenAiStatus>;
   setMonthlyLimit(limitUsd: number): Promise<BudgetStatus>;
   unlockBudget(): Promise<BudgetStatus>;
@@ -399,6 +404,8 @@ const realApi: MeetingsApi = {
   getOpenAiStatus: () => invoke("get_openai_status"),
   setOpenAiKey: (key) => invoke("set_openai_key", { key }),
   deleteOpenAiKey: () => invoke("delete_openai_key"),
+  setAnswerKey: (key) => invoke("set_answer_key", { key }),
+  deleteAnswerKey: () => invoke("delete_answer_key"),
   setOpenAiSettings: (settings) => invoke("set_openai_settings", { settings }),
   setMonthlyLimit: (limitUsd) => invoke("set_monthly_limit", { limitUsd }),
   unlockBudget: () => invoke("unlock_budget"),
@@ -502,7 +509,7 @@ function createMock(): MeetingsApi {
   const budget: BudgetStatus = { month: "2026-12", spent_usd: 14.2, limit_usd: 50, fraction: 0.284, warn: false, blocked: false, unlocked: false };
   const settings: OpenAiSettings = {
     base_url: "https://api.openai.com/v1", realtime_url: "wss://api.openai.com/v1/realtime?intent=transcription",
-    transcribe_model: "gpt-live-transcribe", answer_model: "gpt-5.4-mini", embed_model: "text-embedding-3-small",
+    transcribe_model: "gpt-live-transcribe", answer_model: "gpt-5.4-mini", embed_model: "text-embedding-3-small", answer_url: "",
   };
   const find = (id: string) => details.find((d) => d.summary.id === id)!;
   const fail = (msg: string) => Promise.reject(msg);
@@ -786,10 +793,12 @@ function createMock(): MeetingsApi {
       const matched = it.concepts.filter((c) => norm.includes(c));
       return { item_id: itemId, matched, missing: it.concepts.filter((c) => !matched.includes(c)), total: it.concepts.length, reference_text: it.reference_text };
     },
-    getOpenAiStatus: async () => ({ has_key: false, masked_key: null, settings, budget }),
+    getOpenAiStatus: async () => ({ has_key: false, masked_key: null, masked_answer_key: null, settings, budget }),
     setOpenAiKey: () => fail("Prévia no navegador: a chave só é guardada no app."),
-    deleteOpenAiKey: async () => ({ has_key: false, masked_key: null, settings, budget }),
-    setOpenAiSettings: async () => ({ has_key: false, masked_key: null, settings, budget }),
+    setAnswerKey: () => fail("Prévia no navegador: a chave só é guardada no app."),
+    deleteAnswerKey: async () => ({ has_key: false, masked_key: null, masked_answer_key: null, settings, budget }),
+    deleteOpenAiKey: async () => ({ has_key: false, masked_key: null, masked_answer_key: null, settings, budget }),
+    setOpenAiSettings: async () => ({ has_key: false, masked_key: null, masked_answer_key: null, settings, budget }),
     setMonthlyLimit: async (v) => ({ ...budget, limit_usd: v }),
     unlockBudget: async () => budget,
   };
