@@ -1,5 +1,13 @@
 Versão de teste do Pauta para Windows 11: caixa de entrada consolidada e seção Reuniões.
 
+## Novidades da 0.5.0
+- Barra de título do Windows, com minimizar, maximizar e fechar no lugar de costume. Fechar continua mandando o Pauta para a bandeja.
+- Ícone novo: um microfone cuja cabeça é um arroba.
+- Respostas por um endereço próprio compatível com a OpenAI, com chave e modelo separados (Reuniões › OpenAI e custos › Avançado).
+- Conta da OpenAI sem créditos: o app mostra o motivo e desliga só a transcrição ao vivo; a gravação continua.
+
+**Ainda sem teste com conta real:** a transcrição ao vivo com créditos na OpenAI e as respostas pelo endereço próprio dentro do app.
+
 ## Novidades da 0.4.0
 - Reuniões gravadas e cifradas neste computador; se a transcrição cair, a gravação continua e dá para **Transcrever depois**.
 - Erros da transcrição aparecem com o motivo, acima dos diálogos, e a reunião não cai junto. Reconexão automática.
@@ -15,7 +23,7 @@ Versão de teste do Pauta para Windows 11: caixa de entrada consolidada e seçã
 
 ## Primeiro uso
 - E-mail: Arquivo › Adicionar conta… (Gmail com senha de app; Hotmail exige o registro no Microsoft Entra descrito no README).
-- Reuniões: Arquivo › Preferências › Transcrição… para o motor; Agente › OpenAI e custos… para a chave e o teto (só se usar a OpenAI); Agente › Base de normas… para importar e conferir as normas.
+- Reuniões: Arquivo › Preferências › Transcrição… para o motor; Reuniões › OpenAI e custos… para a chave e o teto (só se usar a OpenAI); Reuniões › Base de normas… para importar e conferir as normas.
 - Nada é enviado sem o clique em **Enviar**. O uso da OpenAI gasta crédito e respeita o teto mensal.
 
 ## Assinatura de código / Code signing
