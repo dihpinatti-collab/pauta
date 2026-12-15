@@ -1,13 +1,12 @@
 //! Motores de transcrição atrás de uma interface única.
 //!
-//! - **Local** (padrão quando compilado com a feature `whisper`): whisper.cpp no próprio
+//! - **Local** (features `parakeet` e `whisper`): Parakeet ou whisper.cpp no próprio
 //!   computador. Nenhum áudio sai da máquina e não há custo por hora.
 //! - **OpenAI Realtime**: envia o áudio à OpenAI (custo por minuto, precisa de créditos).
 //!
 //! A reunião ao vivo (`live.rs`) e o "Transcrever depois" só falam com `TranscriptionEngine`.
 
 use std::future::Future;
-use std::path::PathBuf;
 use std::pin::Pin;
 
 use rusqlite::{params, OptionalExtension};
@@ -22,6 +21,8 @@ use crate::openai::realtime::{run_channel, ChannelConfig, RealtimeEvent};
 
 pub mod local;
 pub mod models;
+pub mod pending;
+pub mod readiness;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -50,6 +51,11 @@ pub trait TranscriptionEngine: Send + Sync {
     /// janela de 30 s por chamada, por menor que seja a fala).
     fn prefers_blocks(&self) -> bool {
         false
+    }
+
+    /// Motor local: segundos de áudio já transcritos e segundos gastos neles.
+    fn measured(&self) -> Option<(f64, f64)> {
+        None
     }
 }
 
@@ -128,12 +134,10 @@ pub enum EngineKind {
 }
 
 /// Motor local preferido, usado na reunião que só gravou e no "Transcrever depois".
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalEngine {
-    #[default]
     WhisperCpu,
-    WhisperGpu,
     Parakeet,
 }
 
@@ -141,14 +145,30 @@ impl LocalEngine {
     pub fn id(self) -> &'static str {
         match self {
             LocalEngine::WhisperCpu => "whisper_cpu",
-            LocalEngine::WhisperGpu => "whisper_gpu",
             LocalEngine::Parakeet => "parakeet",
         }
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            LocalEngine::WhisperCpu => "Whisper",
+            LocalEngine::Parakeet => "Parakeet",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.id() == id)
+    }
+
+    /// Na ordem em que são oferecidos: o Parakeet é o mais rápido e o mais preciso.
+    pub const ALL: [LocalEngine; 2] = [LocalEngine::Parakeet, LocalEngine::WhisperCpu];
 }
 
-/// Motivo de um motor ainda não integrado.
-pub const NOT_YET_AVAILABLE: &str = "Ainda não disponível nesta versão.";
+impl Default for LocalEngine {
+    fn default() -> Self {
+        if local::compiled(LocalEngine::Parakeet) { LocalEngine::Parakeet } else { LocalEngine::WhisperCpu }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -165,14 +185,48 @@ pub struct TranscriptionSettings {
 
 impl Default for TranscriptionSettings {
     fn default() -> Self {
-        Self { local_engine: LocalEngine::WhisperCpu, local_model: models::WhisperModel::Small, live_only_others: false }
+        Self { local_engine: LocalEngine::default(), local_model: models::WhisperModel::Small, live_only_others: false }
     }
+}
+
+impl TranscriptionSettings {
+    /// O modelo deste motor está baixado por inteiro?
+    pub fn is_ready(&self, engine: LocalEngine) -> bool {
+        let Ok(dir) = models::models_dir() else { return false };
+        local::compiled(engine)
+            && match engine {
+                LocalEngine::WhisperCpu => models::model_path(&dir, self.local_model).exists(),
+                LocalEngine::Parakeet => models::parakeet_ready(&dir),
+            }
+    }
+
+    /// O motor local que vai trabalhar: o preferido ou, se o modelo dele não foi baixado,
+    /// outro que já esteja pronto. Sem nenhum pronto, o preferido (que precisa do download).
+    pub fn engine_to_use(&self) -> LocalEngine {
+        choose_engine(self.local_engine, local::compiled, |e| self.is_ready(e))
+    }
+
+    pub fn approx_mb(&self, engine: LocalEngine) -> u32 {
+        match engine {
+            LocalEngine::WhisperCpu => self.local_model.approx_mb(),
+            LocalEngine::Parakeet => models::parakeet_mb(),
+        }
+    }
+}
+
+fn choose_engine(
+    preferred: LocalEngine,
+    compiled: impl Fn(LocalEngine) -> bool,
+    ready: impl Fn(LocalEngine) -> bool,
+) -> LocalEngine {
+    let order = || std::iter::once(preferred).chain(LocalEngine::ALL);
+    order().find(|e| ready(*e)).or_else(|| order().find(|e| compiled(*e))).unwrap_or(preferred)
 }
 
 /// Um motor como a tela de Preferências e o "Transcrever com..." o veem.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct EngineInfo {
-    /// `openai`, `whisper_cpu`, `whisper_gpu` ou `parakeet`.
+    /// `openai`, `parakeet` ou `whisper_cpu`.
     pub id: String,
     pub name: String,
     pub available: bool,
@@ -185,50 +239,62 @@ pub struct EngineInfo {
     pub speed_hint: Option<String>,
 }
 
-/// A lista de motores. `has_key` = há chave da OpenAI; `model_downloaded` = o modelo do
-/// whisper escolhido já foi baixado.
-pub fn engines(has_key: bool, model_downloaded: bool, model: models::WhisperModel) -> Vec<EngineInfo> {
-    let not_yet = |id: &str, name: &str, approx_mb: u32| EngineInfo {
-        id: id.into(),
-        name: name.into(),
-        available: false,
-        unavailable_reason: Some(NOT_YET_AVAILABLE.into()),
-        downloaded: false,
-        approx_mb,
-        recommended: false,
-        speed_hint: None,
-    };
-    vec![
+/// A lista de motores. `has_key` = há chave da OpenAI; `ready` = o modelo do motor já foi
+/// baixado; `speed` = velocidade medida neste computador.
+pub fn engines(
+    has_key: bool,
+    settings: &TranscriptionSettings,
+    ready: impl Fn(LocalEngine) -> bool,
+    speed: impl Fn(LocalEngine) -> Option<f64>,
+) -> Vec<EngineInfo> {
+    let mut out = vec![EngineInfo {
+        id: "openai".into(),
+        name: "OpenAI".into(),
+        available: has_key,
+        unavailable_reason: (!has_key).then(|| "Falta a chave da OpenAI em Reuniões › OpenAI e custos.".to_string()),
+        downloaded: true,
+        approx_mb: 0,
+        // Caminho principal: com chave, é o recomendado; sem chave, o local.
+        recommended: has_key,
+        speed_hint: Some("Em tempo real, na nuvem.".into()),
+    }];
+    let best = LocalEngine::default();
+    out.extend(LocalEngine::ALL.into_iter().map(|e| {
+        let available = local::compiled(e);
         EngineInfo {
-            id: "openai".into(),
-            name: "OpenAI".into(),
-            available: has_key,
-            unavailable_reason: (!has_key).then(|| "Falta a chave da OpenAI em Reuniões › OpenAI e custos.".to_string()),
-            downloaded: true,
-            approx_mb: 0,
-            // Caminho principal: com chave, é o recomendado; sem chave, o local.
-            recommended: has_key,
-            speed_hint: Some("Em tempo real, na nuvem.".into()),
-        },
-        EngineInfo {
-            id: "whisper_cpu".into(),
-            name: "Whisper no processador".into(),
-            available: local::AVAILABLE,
-            unavailable_reason: (!local::AVAILABLE)
-                .then(|| "Esta versão do Pauta foi compilada sem o motor local.".to_string()),
-            downloaded: model_downloaded,
-            approx_mb: model.approx_mb(),
-            recommended: !has_key && local::AVAILABLE,
-            speed_hint: None,
-        },
-        not_yet("whisper_gpu", "Whisper na placa de vídeo", model.approx_mb()),
-        not_yet("parakeet", "Parakeet", 640),
-    ]
+            id: e.id().into(),
+            name: match e {
+                LocalEngine::Parakeet => "Parakeet".into(),
+                LocalEngine::WhisperCpu => "Whisper no processador".into(),
+            },
+            available,
+            unavailable_reason: (!available).then(|| "Esta versão do Pauta foi compilada sem este motor.".to_string()),
+            downloaded: ready(e),
+            approx_mb: settings.approx_mb(e),
+            recommended: !has_key && available && e == best,
+            speed_hint: Some(speed(e).map(speed_text).unwrap_or_else(|| {
+                match e {
+                    LocalEngine::Parakeet => "O mais rápido e o mais preciso dos locais.",
+                    LocalEngine::WhisperCpu => "Mais lento.",
+                }
+                .into()
+            })),
+        }
+    }));
+    out
+}
+
+/// "Neste computador: cerca de 3 min por 10 min de áudio." `ratio` = segundos gastos por
+/// segundo de áudio.
+fn speed_text(ratio: f64) -> String {
+    let s = ratio * 600.0;
+    let t = if s < 90.0 { format!("{} s", s.max(1.0).round()) } else { format!("{} min", (s / 60.0).round()) };
+    format!("Neste computador: cerca de {t} por 10 min de áudio.")
 }
 
 /// Confere se o motor pode ser usado agora; o erro é a mensagem para a tela.
 pub fn check_engine(id: &str, has_key: bool) -> PautaResult<()> {
-    let found = engines(has_key, false, models::WhisperModel::Small).into_iter().find(|e| e.id == id);
+    let found = engines(has_key, &TranscriptionSettings::default(), |_| false, |_| None).into_iter().find(|e| e.id == id);
     match found {
         None => Err(PautaError::Config(format!("Motor de transcrição desconhecido: {id}."))),
         Some(e) if !e.available => Err(PautaError::Config(format!(
@@ -251,32 +317,32 @@ pub fn enqueue_transcription(
 ) -> PautaResult<Job> {
     let id = match engine {
         Some(e) => e.to_string(),
-        None => db.get_transcription_settings()?.local_engine.id().to_string(),
+        None => db.get_transcription_settings()?.engine_to_use().id().to_string(),
     };
     check_engine(&id, has_key)?;
     jobs.enqueue(JobKind::TranscribeRecording, Some(meeting_id), Some(&id))
 }
 
 /// Fim da reunião: a que só gravou (sem chave ou com o ao vivo fora do ar) entra sozinha
-/// na fila com o motor local preferido. `live_transcribed` = o ao
-/// vivo funcionou até o fim. `local_available` = o motor local está nesta compilação;
-/// sem ele, nada entra na fila (a pessoa usa "Transcrever depois").
+/// na fila com o motor local. `live_transcribed` = o ao vivo funcionou até o fim.
+/// `local_ready` = há um motor local com o modelo baixado; sem ele, nada entra na fila: a
+/// gravação fica guardada e aparece entre as pendentes da lista (`pending`).
 pub fn enqueue_after_stop(
     jobs: &JobQueue,
     db: &Database,
     meeting_id: &str,
     live_transcribed: bool,
-    local_available: bool,
+    local_ready: bool,
 ) -> PautaResult<Option<Job>> {
     db.get_meeting_detail(meeting_id)?;
     if live_transcribed {
         return Ok(None);
     }
-    let engine = db.get_transcription_settings()?.local_engine;
-    if !local_available || engine != LocalEngine::WhisperCpu {
-        log::warn!("transcrição local depois da reunião não entrou na fila: motor {} indisponível", engine.id());
+    if !local_ready {
+        log::warn!("a gravação ficou sem transcrição: nenhum modelo local foi baixado");
         return Ok(None);
     }
+    let engine = db.get_transcription_settings()?.engine_to_use();
     Ok(Some(jobs.enqueue(JobKind::TranscribeRecording, Some(meeting_id), Some(engine.id()))?))
 }
 
@@ -303,6 +369,36 @@ impl Database {
     }
 }
 
+const SPEED_KEY: &str = "local_engine_speed";
+/// Abaixo disso a medida é ruído (carregar o modelo na memória pesa mais que transcrever).
+const MIN_MEASURED_SECONDS: f64 = 20.0;
+
+impl Database {
+    /// Segundos gastos por segundo de áudio na última transcrição de cada motor local.
+    pub fn engine_speeds(&self) -> PautaResult<std::collections::HashMap<String, f64>> {
+        let raw: Option<String> = self
+            .lock()?
+            .query_row("SELECT value FROM app_preferences WHERE key = ?1", params![SPEED_KEY], |r| r.get(0))
+            .optional()?;
+        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+    }
+
+    pub fn save_engine_speed(&self, engine: &str, audio_s: f64, took_s: f64) -> PautaResult<()> {
+        if audio_s < MIN_MEASURED_SECONDS {
+            return Ok(());
+        }
+        let mut all = self.engine_speeds()?;
+        all.insert(engine.to_string(), took_s / audio_s);
+        let json = serde_json::to_string(&all).map_err(|e| PautaError::Internal(e.to_string()))?;
+        self.lock()?.execute(
+            "INSERT INTO app_preferences (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![SPEED_KEY, json],
+        )?;
+        Ok(())
+    }
+}
+
 /// Custo estimado por hora de reunião, conforme o motor (para a interface).
 /// `channels_live` = quantos canais vão ao vivo (2, ou 1 com "só a outra parte").
 pub fn estimated_cost_per_hour(engine: EngineKind, usd_per_audio_minute: f64, channels_live: u32) -> f64 {
@@ -314,21 +410,15 @@ pub fn estimated_cost_per_hour(engine: EngineKind, usd_per_audio_minute: f64, ch
     }
 }
 
-/// Caminho do modelo local escolhido, se já foi baixado.
-pub fn local_model_path(model: models::WhisperModel) -> PautaResult<Option<PathBuf>> {
-    let p = models::model_path(&models::models_dir()?, model);
-    Ok(p.exists().then_some(p))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn settings_round_trip_and_default_is_whisper_cpu() {
+    fn settings_round_trip_and_default_is_the_best_local_engine() {
         let db = Database::open_in_memory().unwrap();
         let d = db.get_transcription_settings().unwrap();
-        assert_eq!(d.local_engine, LocalEngine::WhisperCpu);
+        assert_eq!(d.local_engine, if cfg!(feature = "parakeet") { LocalEngine::Parakeet } else { LocalEngine::WhisperCpu });
         let s = TranscriptionSettings { local_engine: LocalEngine::WhisperCpu, local_model: models::WhisperModel::Base, live_only_others: true };
         db.set_transcription_settings(&s).unwrap();
         assert_eq!(db.get_transcription_settings().unwrap(), s);
@@ -345,38 +435,55 @@ mod tests {
             )
             .unwrap();
         let s = db.get_transcription_settings().unwrap();
-        assert_eq!(s.local_engine, LocalEngine::WhisperCpu);
+        assert_eq!(s.local_engine, LocalEngine::default());
         assert_eq!(s.local_model, models::WhisperModel::Base);
         assert!(s.live_only_others);
         let json = serde_json::to_value(&s).unwrap();
-        assert_eq!(json["local_engine"], "whisper_cpu");
+        assert_eq!(json["local_engine"], LocalEngine::default().id());
     }
 
     #[test]
-    fn engines_list_follows_the_rules_of_this_stage() {
-        let list = engines(true, false, models::WhisperModel::Small);
+    fn engines_list_marks_the_best_one_and_shows_the_measured_speed() {
+        let st = TranscriptionSettings::default();
+        let list = engines(true, &st, |_| false, |_| None);
         let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, vec!["openai", "whisper_cpu", "whisper_gpu", "parakeet"]);
-        let by = |id: &str| list.iter().find(|e| e.id == id).unwrap().clone();
-        assert!(by("openai").available);
-        assert!(by("openai").recommended, "com chave, a OpenAI é o caminho principal");
-        assert_eq!(by("openai").name, "OpenAI");
-        assert_eq!(by("whisper_cpu").name, "Whisper no processador");
-        assert_eq!(by("whisper_cpu").available, local::AVAILABLE);
-        assert!(!by("whisper_cpu").recommended);
-        assert!(!by("whisper_cpu").downloaded);
-        assert_eq!(by("whisper_cpu").approx_mb, models::WhisperModel::Small.approx_mb());
-        for id in ["whisper_gpu", "parakeet"] {
-            let e = by(id);
-            assert!(!e.available && !e.recommended);
-            assert_eq!(e.unavailable_reason.as_deref(), Some("Ainda não disponível nesta versão."));
+        assert_eq!(ids, vec!["openai", "parakeet", "whisper_cpu"]);
+        assert!(list[0].available && list[0].recommended, "com chave, a OpenAI é o caminho principal");
+        assert!(list[1..].iter().all(|e| !e.recommended && !e.downloaded));
+        for e in LocalEngine::ALL {
+            let i = list.iter().find(|x| x.id == e.id()).unwrap();
+            assert_eq!(i.available, local::compiled(e));
+            assert_eq!(i.unavailable_reason.is_none(), i.available);
         }
-        assert_eq!(by("whisper_gpu").name, "Whisper na placa de vídeo");
-        let no_key = engines(false, true, models::WhisperModel::Small);
-        assert!(!no_key[0].available);
-        assert!(no_key[0].unavailable_reason.is_some());
-        assert!(no_key[1].downloaded);
-        assert_eq!(no_key[1].recommended, local::AVAILABLE, "sem chave, o local é o recomendado");
+        assert_eq!(list[2].approx_mb, models::WhisperModel::Small.approx_mb());
+
+        let no_key = engines(false, &st, |e| e == LocalEngine::WhisperCpu, |_| Some(0.07));
+        assert!(!no_key[0].available && no_key[0].unavailable_reason.is_some());
+        assert!(no_key[2].downloaded && !no_key[1].downloaded);
+        let rec: Vec<&str> = no_key.iter().filter(|e| e.recommended).map(|e| e.id.as_str()).collect();
+        assert_eq!(rec, if local::AVAILABLE { vec![LocalEngine::default().id()] } else { vec![] });
+        assert_eq!(no_key[1].speed_hint.as_deref(), Some("Neste computador: cerca de 42 s por 10 min de áudio."));
+        assert!(speed_text(0.313).contains("3 min"));
+    }
+
+    #[test]
+    fn uses_a_ready_engine_when_the_preferred_one_is_not_downloaded() {
+        use LocalEngine::*;
+        assert_eq!(choose_engine(WhisperCpu, |_| true, |e| e == Parakeet), Parakeet);
+        assert_eq!(choose_engine(WhisperCpu, |_| true, |_| true), WhisperCpu);
+        assert_eq!(choose_engine(WhisperCpu, |_| true, |_| false), WhisperCpu, "nenhum baixado: o preferido");
+        assert_eq!(choose_engine(Parakeet, |e| e == WhisperCpu, |_| false), WhisperCpu, "só o que existe nesta versão");
+    }
+
+    #[test]
+    fn speed_is_kept_per_engine_and_short_audio_does_not_count() {
+        let db = Database::open_in_memory().unwrap();
+        db.save_engine_speed("parakeet", 5.0, 30.0).unwrap();
+        assert!(db.engine_speeds().unwrap().is_empty());
+        db.save_engine_speed("parakeet", 300.0, 21.0).unwrap();
+        db.save_engine_speed("whisper_cpu", 300.0, 90.0).unwrap();
+        let m = db.engine_speeds().unwrap();
+        assert!((m["parakeet"] - 0.07).abs() < 1e-9 && (m["whisper_cpu"] - 0.3).abs() < 1e-9);
     }
 
     fn meeting(db: &Database) -> String {
@@ -403,9 +510,9 @@ mod tests {
         let only_recorded = meeting(&db);
         assert!(enqueue_after_stop(&q, &db, &normal, true, true).unwrap().is_none(), "ao vivo deu certo");
         let j = enqueue_after_stop(&q, &db, &only_recorded, false, true).unwrap().expect("só gravou: vai para a fila");
-        assert_eq!((j.kind, j.meeting_id.as_deref(), j.arg.as_deref()), (JobKind::TranscribeRecording, Some(only_recorded.as_str()), Some("whisper_cpu")));
+        assert_eq!((j.kind, j.meeting_id.as_deref(), j.arg.as_deref()), (JobKind::TranscribeRecording, Some(only_recorded.as_str()), Some(LocalEngine::default().id())));
         let other = meeting(&db);
-        assert!(enqueue_after_stop(&q, &db, &other, false, false).unwrap().is_none(), "sem motor local");
+        assert!(enqueue_after_stop(&q, &db, &other, false, false).unwrap().is_none(), "sem modelo baixado: fica pendente na lista");
     }
 
     #[test]
@@ -415,7 +522,7 @@ mod tests {
         let m = meeting(&db);
         let j = enqueue_transcription(&q, &db, &m, Some("openai"), true).unwrap();
         assert_eq!(j.arg.as_deref(), Some("openai"));
-        assert!(enqueue_transcription(&q, &db, &m, Some("parakeet"), true).is_err());
+        assert_eq!(enqueue_transcription(&q, &db, &m, Some("parakeet"), true).is_ok(), local::compiled(LocalEngine::Parakeet));
         assert_eq!(enqueue_transcription(&q, &db, &m, None, false).is_ok(), local::AVAILABLE);
     }
 
@@ -423,10 +530,10 @@ mod tests {
     fn engine_ids_are_checked_before_queueing() {
         assert!(check_engine("openai", true).is_ok());
         assert!(check_engine("openai", false).unwrap_err().to_string().contains("chave"));
-        assert!(check_engine("parakeet", true).is_err());
-        assert!(check_engine("whisper_gpu", true).is_err());
         assert!(check_engine("xyz", true).unwrap_err().to_string().contains("desconhecido"));
-        assert_eq!(check_engine("whisper_cpu", false).is_ok(), local::AVAILABLE);
+        for e in LocalEngine::ALL {
+            assert_eq!(check_engine(e.id(), false).is_ok(), local::compiled(e));
+        }
     }
 
     #[test]

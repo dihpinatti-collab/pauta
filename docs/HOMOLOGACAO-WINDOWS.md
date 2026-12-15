@@ -15,7 +15,7 @@ Use uma máquina Windows 11 física (ou uma VM com placa de som real), com fone 
 - Reunião de teste autorizada: avise os participantes de que há gravação.
 - Anote: versão do Windows, versão do Pauta, dispositivos de áudio, rede e horário.
 - O motor é escolhido em **Arquivo › Preferências › Transcrição** (Local ou OpenAI). O instalador oficial já traz o motor local, que é o padrão. Se ele aparecer desabilitado, o build foi feito sem a feature `whisper`: anote a versão e marque os testes do motor local como "Não se aplica".
-- Para o motor local, baixe o modelo antes (mesma tela, botão **Baixar…**, cerca de 488 MB para o `small`).
+- Para o motor local, baixe o modelo antes (mesma tela, botão **Baixar…**, 671 MB para o Parakeet, o recomendado).
 - A gravação local cifrada é sempre feita. O áudio fica em `%APPDATA%\Pauta\recordings\<id da reunião>`, e o botão **Transcrever depois** aparece na aba **Transcrição** da reunião encerrada.
 
 Preencha as tabelas de resultado ao fim de cada caso (campo **Resultado**: OK ou Falhou).
@@ -219,6 +219,27 @@ Esperado: nenhuma chave, token, senha nem conteúdo de fala no log; os erros dos
 | Bearer / token | | | | |
 | api_key / password | | | | |
 | Texto de falas | | | | |
+
+## Caso 12. Checagem, teste de som e gravações sem transcrição
+
+1. Sem motor local baixado e com a conta **sem créditos**, abra **Nova gravação**.
+   Esperado: aviso de que a reunião vai ficar sem transcrição, com **Baixar o Parakeet** e **Conferir os créditos de novo**.
+2. Clique em **Testar**, na linha Som. Fale e toque um vídeo no computador.
+   Esperado: os dois medidores se mexem e os dois canais mostram "Com som". Com o microfone mudo, o teste termina em "Sem som". Nada aparece em `recordings`.
+3. Grave duas reuniões curtas assim mesmo e encerre.
+   Esperado: a lista de reuniões mostra "2 gravações ficaram sem transcrição".
+4. Clique em **Baixar o Parakeet e transcrever**.
+   Esperado: o progresso do download aparece, as duas reuniões são transcritas em seguida e a faixa some.
+5. Abra **Preferências › Transcrição**.
+   Esperado: o Parakeet mostra a velocidade medida neste computador (só depois de transcrever pelo menos 20 s de áudio).
+
+| Passo | Resultado | Observações |
+|---|---|---|
+| 1 | | |
+| 2 | | |
+| 3 | | |
+| 4 | | |
+| 5 | | |
 
 ## Fechamento
 

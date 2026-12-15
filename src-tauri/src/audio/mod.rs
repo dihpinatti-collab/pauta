@@ -4,6 +4,7 @@ pub mod capture;
 pub mod gate;
 pub mod microphone;
 pub mod recording;
+pub mod sound_test;
 
 pub use capture::{
     demux_chunks_to_channels, list_input_devices, list_output_devices, start_capture, AudioChunk,
