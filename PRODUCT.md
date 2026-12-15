@@ -6,7 +6,7 @@
 
 desktop (Windows 11)
 
-App Tauri 2 para Windows 11, versão 0.4.0. O HTML começou como mockup e hoje é a interface do app; em `npm run dev` ele roda no navegador com dados de exemplo.
+App Tauri 2 para Windows 11, versão 0.5.0. O HTML começou como mockup e hoje é a interface do app; em `npm run dev` ele roda no navegador com dados de exemplo.
 
 ## Stack
 

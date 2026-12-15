@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "pauta",
   "display_name": "Pauta",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Reuniões, transcrições, normas e rascunho de ata do Pauta para o Claude, pela assinatura, sem chave de API.",
   "long_description": "Lê o banco local do Pauta em modo só leitura. A única escrita é salvar o rascunho da ata, que o usuário aprova dentro do Pauta. Transcrições, normas e atas chegam ao Claude como dados delimitados, nunca como instruções.",
   "author": { "name": "Pauta" },
