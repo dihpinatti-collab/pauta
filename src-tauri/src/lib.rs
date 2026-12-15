@@ -274,6 +274,8 @@ pub fn run() {
             commands_meetings::get_openai_status,
             commands_meetings::set_openai_key,
             commands_meetings::delete_openai_key,
+            commands_meetings::set_answer_key,
+            commands_meetings::delete_answer_key,
             commands_meetings::set_openai_settings,
             commands_meetings::set_openai_pricing,
             commands_meetings::set_monthly_limit,

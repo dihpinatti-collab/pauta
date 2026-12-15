@@ -28,6 +28,8 @@ use budget::UsageDelta;
 
 const SETTINGS_PREF_KEY: &str = "openai_settings";
 const KEY_FILE_NAME: &str = "openai.bin";
+/// Chave do endereço próprio das respostas (ex.: 9Router), separada da chave da OpenAI.
+const ANSWER_KEY_FILE_NAME: &str = "respostas.bin";
 
 /// Modelos e endereço. Os padrões seguem os nomes usados no Diego Copilot e precisam ser
 /// conferidos na documentação oficial antes da homologação real.
@@ -38,6 +40,10 @@ pub struct OpenAiSettings {
     pub transcribe_model: String,
     pub answer_model: String,
     pub embed_model: String,
+    /// Endereço próprio das respostas, compatível com a OpenAI (ex.: 9Router). Vazio = as
+    /// respostas usam a OpenAI, como a transcrição.
+    #[serde(default)]
+    pub answer_url: String,
 }
 
 impl Default for OpenAiSettings {
@@ -48,6 +54,7 @@ impl Default for OpenAiSettings {
             transcribe_model: "gpt-live-transcribe".into(),
             answer_model: "gpt-5.4-mini".into(),
             embed_model: "text-embedding-3-small".into(),
+            answer_url: String::new(),
         }
     }
 }
@@ -61,12 +68,20 @@ impl OpenAiSettings {
                 "Endereço da OpenAI deve usar HTTPS/WSS (http/ws só para 127.0.0.1 em testes).".into(),
             ));
         }
+        if self.has_own_answer_url() && !ok_http(self.answer_url.trim()) {
+            return Err(PautaError::Config("O endereço das respostas deve começar com https://.".into()));
+        }
         for m in [&self.transcribe_model, &self.answer_model, &self.embed_model] {
             if m.trim().is_empty() || m.len() > 100 {
                 return Err(PautaError::Config("Nome de modelo inválido.".into()));
             }
         }
         Ok(())
+    }
+
+    /// As respostas saem por um endereço próprio, com chave própria?
+    pub fn has_own_answer_url(&self) -> bool {
+        !self.answer_url.trim().is_empty()
     }
 }
 
@@ -122,6 +137,51 @@ pub fn has_api_key() -> bool {
 }
 pub fn delete_api_key() -> PautaResult<()> {
     delete_api_key_in_dir(&secrets_dir()?)
+}
+
+pub fn save_answer_key_in_dir(dir: &Path, key: &str) -> PautaResult<()> {
+    let key = key.trim();
+    if key.len() < 16 || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(PautaError::Config("Chave das respostas com formato inválido.".into()));
+    }
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(ANSWER_KEY_FILE_NAME), protect_string(key)?)?;
+    Ok(())
+}
+
+pub fn load_answer_key_in_dir(dir: &Path) -> PautaResult<String> {
+    let bytes = std::fs::read(dir.join(ANSWER_KEY_FILE_NAME)).map_err(|_| {
+        PautaError::Config("Falta a chave das respostas em Reuniões › OpenAI e custos.".into())
+    })?;
+    unprotect_string(&bytes)
+}
+
+pub fn save_answer_key(key: &str) -> PautaResult<()> {
+    save_answer_key_in_dir(&secrets_dir()?, key)
+}
+pub fn load_answer_key() -> PautaResult<String> {
+    load_answer_key_in_dir(&secrets_dir()?)
+}
+pub fn delete_answer_key() -> PautaResult<()> {
+    let p = secrets_dir()?.join(ANSWER_KEY_FILE_NAME);
+    if p.exists() {
+        std::fs::remove_file(p)?;
+    }
+    Ok(())
+}
+
+/// Cliente das respostas (cartões e aprofundamento). Com endereço próprio, usa só a chave
+/// dele: a chave da OpenAI nunca é enviada a outro endereço.
+pub fn answer_client(settings: &OpenAiSettings) -> PautaResult<OpenAiClient> {
+    answer_client_in_dir(&secrets_dir()?, settings)
+}
+
+pub fn answer_client_in_dir(dir: &Path, settings: &OpenAiSettings) -> PautaResult<OpenAiClient> {
+    if settings.has_own_answer_url() {
+        OpenAiClient::for_answers(load_answer_key_in_dir(dir)?, settings)
+    } else {
+        OpenAiClient::new(load_api_key_in_dir(dir)?, settings.clone())
+    }
 }
 
 /// Mostra só o fim da chave na interface.
@@ -180,6 +240,12 @@ impl OpenAiClient {
             .build()
             .map_err(|e| PautaError::Internal(e.to_string()))?;
         Ok(Self { http, key, settings })
+    }
+
+    /// Cliente apontado para o endereço próprio das respostas.
+    pub fn for_answers(key: String, settings: &OpenAiSettings) -> PautaResult<Self> {
+        let base_url = settings.answer_url.trim().to_string();
+        Self::new(key, OpenAiSettings { base_url, ..settings.clone() })
     }
 
     async fn post(&self, path: &str, body: &Value) -> PautaResult<Value> {
@@ -387,6 +453,38 @@ mod tests {
 
     fn settings_for(base: &str) -> OpenAiSettings {
         OpenAiSettings { base_url: base.into(), ..OpenAiSettings::default() }
+    }
+
+    #[test]
+    fn old_settings_without_answer_url_keep_answers_on_openai() {
+        let old = r#"{"base_url":"https://api.openai.com/v1","realtime_url":"wss://x/v1","transcribe_model":"m","answer_model":"a","embed_model":"e"}"#;
+        let s: OpenAiSettings = serde_json::from_str(old).unwrap();
+        assert!(!s.has_own_answer_url());
+        s.validate().unwrap();
+        assert!(OpenAiSettings { answer_url: "http://exemplo.com/v1".into(), ..s }.validate().is_err());
+    }
+
+    /// Com endereço próprio, a chave da OpenAI não serve de reserva: ela iria para fora.
+    #[tokio::test]
+    async fn answers_use_their_own_address_and_never_the_openai_key() {
+        let dir = tempfile::tempdir().unwrap();
+        save_api_key_in_dir(dir.path(), "sk-openai-0123456789abcdef").unwrap();
+        let fake = fake_server::start(vec![("/responses", 200, r#"{"output_text":"Dois meses."}"#.into())]).await;
+        let own = OpenAiSettings { answer_url: fake.base_url.clone(), answer_model: "cx/gpt-6-luna".into(), ..Default::default() };
+        let err = answer_client_in_dir(dir.path(), &own).err().unwrap().to_string();
+        assert!(err.contains("Falta a chave das respostas"), "{err}");
+
+        save_answer_key_in_dir(dir.path(), "sk-roteador-0123456789").unwrap();
+        let a = answer_client_in_dir(dir.path(), &own).unwrap().respond("i", "p", 100).await.unwrap();
+        assert_eq!(a.text, "Dois meses.");
+        let reqs = fake.requests.lock().unwrap();
+        assert_eq!(reqs[0].1, "Bearer sk-roteador-0123456789");
+        assert!(reqs[0].2.contains("cx/gpt-6-luna"));
+
+        // Sem endereço próprio, tudo continua na OpenAI, com a chave dela.
+        let c = answer_client_in_dir(dir.path(), &OpenAiSettings::default()).unwrap();
+        assert_eq!(c.key, "sk-openai-0123456789abcdef");
+        assert_eq!(c.settings.base_url, "https://api.openai.com/v1");
     }
 
     #[test]

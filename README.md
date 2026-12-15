@@ -75,6 +75,7 @@ npm run tauri build        # gera .msi e .exe em src-tauri\target\release\bundle
 | Modelos do whisper (motor local) | `%APPDATA%\Pauta\models\ggml-<modelo>.bin` | Baixados só com consentimento (Preferências › Transcrição); dado público, sem cifra |
 | Logs do app (sem chaves; rotação de 5 MB) | `%LOCALAPPDATA%\br.com.pauta.desktop\logs` | Menu Ajuda → Abrir pasta de logs |
 | Chave da OpenAI | `%APPDATA%\Pauta\secrets\openai.bin` | Cifrada com DPAPI; a interface mostra só `sk-…` e os 4 últimos caracteres |
+| Chave das respostas (opcional) | `%APPDATA%\Pauta\secrets\respostas.bin` | Só quando as respostas usam endereço próprio, como o 9Router. Cifrada com DPAPI; a chave da OpenAI nunca é enviada a esse endereço |
 | Refresh token Microsoft (OAuth2) | `%APPDATA%\Pauta\secrets\<account_id>.bin` | Cifrado com **DPAPI do Windows** (`CryptProtectData`, escopo do usuário; sem limite de 2560 bytes). **Nunca** grava `access_token` em disco |
 | Access token Microsoft | Apenas em memória (`TokenCache`) | Renovado automaticamente na abertura e serializado por conta (`tokio::sync::Mutex`) |
 | Senhas Gmail e IMAP | **Gerenciador de Credenciais do Windows** (`PautaDesktopMail`) | Via crate `keyring` (`windows-native`) |

@@ -98,7 +98,13 @@ pub fn parse_server_event(raw: &str) -> Option<RealtimeEvent> {
 /// Falhas que não se resolvem reconectando (chave recusada, sem créditos, modelo
 /// indisponível): a transcrição ao vivo desliga e a gravação segue.
 pub fn is_permanent_failure(message: &str) -> bool {
-    ["(insufficient_quota)", "(invalid_api_key)", "(authentication_error)", "(model_not_found)"]
+    [
+        "(insufficient_quota)",
+        "(credit_balance_exhausted)",
+        "(invalid_api_key)",
+        "(authentication_error)",
+        "(model_not_found)",
+    ]
         .iter()
         .any(|c| message.contains(c))
 }
@@ -107,7 +113,7 @@ pub fn is_permanent_failure(message: &str) -> bool {
 /// mantendo o código entre parênteses para suporte.
 pub fn friendly_error(code: &str, message: &str) -> String {
     let base = match code {
-        "insufficient_quota" => "A conta da OpenAI está sem créditos ou atingiu a cota da API.",
+        "insufficient_quota" | "credit_balance_exhausted" => "A conta da OpenAI está sem créditos ou atingiu a cota da API.",
         "invalid_api_key" | "authentication_error" => "A OpenAI recusou a chave. Confira a chave em Preferências.",
         "rate_limit_exceeded" => "Limite de uso da API da OpenAI atingido. Tente de novo em instantes.",
         "model_not_found" => "O modelo de transcrição não está disponível para esta chave da OpenAI.",
@@ -243,7 +249,11 @@ pub async fn run_channel(
                     break;
                 }
                 Some(Ok(_)) => {}
-                Some(Err(e)) => return Err(ws_err(e)),
+                // Depois de recusar (ex.: sem créditos), a OpenAI derruba a conexão sem o
+                // fechamento normal: o motivo que vale é o erro que ela mandou antes.
+                Some(Err(e)) => {
+                    return Err(if last_error.is_some() { server_closed(last_error, None) } else { ws_err(e) });
+                }
             },
             _ = tokio::time::sleep_until(drain_deadline.unwrap_or_else(Instant::now).into()), if drain_deadline.is_some() => break,
         }
@@ -474,5 +484,33 @@ mod tests {
         assert!(err.contains("interrompida") && err.contains("insufficient_quota"), "{err}");
         assert!(is_permanent_failure(&err));
         assert!(matches!(ev_rx.try_recv(), Ok(RealtimeEvent::Error { .. })));
+    }
+
+    /// Visto em 15/12/2026: com o saldo zerado, a OpenAI manda `credit_balance_exhausted`
+    /// e derruba a conexão sem fechamento. O motivo não pode virar "connection reset",
+    /// senão o canal fica reconectando a reunião inteira.
+    #[tokio::test]
+    async fn dropped_connection_after_no_credits_keeps_the_reason() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+            let _ = ws.next().await; // session.update
+            let ev = json!({"type":"error","error":{"code":"credit_balance_exhausted","message":"You have no credits remaining."}});
+            ws.send(Message::Text(ev.to_string())).await.unwrap();
+            drop(ws);
+        });
+
+        let (_audio_tx, mut audio_rx) = mpsc::channel(16);
+        let (ev_tx, _ev_rx) = mpsc::channel(16);
+        let cfg = ChannelConfig::new(&format!("ws://127.0.0.1:{port}"), "sk-test-0123456789", "gpt-live-transcribe");
+        let err = tokio::time::timeout(Duration::from_secs(5), run_channel(cfg, &mut audio_rx, ev_tx))
+            .await
+            .expect("o canal não pode ficar pendurado")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("sem créditos"), "{err}");
+        assert!(is_permanent_failure(&err), "{err}");
     }
 }

@@ -1359,11 +1359,13 @@ export function setupMeetings(hooks: MeetingsHooks) {
           <span></span><div class="meter-bar${s.budget.warn ? " warn" : ""}"><i style="width:${pct}%"></i></div>
           <span>Teto mensal (US$)</span><input id="limIn" type="number" min="1" step="1" value="${s.budget.limit_usd}" />
         </div>
-        <details class="adv"><summary>Avançado: modelos da OpenAI</summary>
-          <p class="muted">Só mude se a OpenAI trocar os nomes. Os padrões são os conferidos na documentação.</p>
+        <details class="adv"${s.settings.answer_url ? " open" : ""}><summary>Avançado: modelos e endereço das respostas</summary>
+          <p class="muted">A transcrição é sempre pela OpenAI. As respostas podem sair por um endereço compatível, como o 9Router, com chave própria. Vazio, usam a OpenAI.</p>
           <div class="budget-grid">
-            <span>Transcrição</span><input id="mTr" value="${esc(s.settings.transcribe_model)}" />
-            <span>Respostas</span><input id="mAns" value="${esc(s.settings.answer_model)}" />
+            <span>Modelo de transcrição</span><input id="mTr" value="${esc(s.settings.transcribe_model)}" spellcheck="false" />
+            <span>Endereço das respostas</span><input id="aUrl" value="${esc(s.settings.answer_url)}" placeholder="OpenAI" spellcheck="false" />
+            <span>Chave das respostas</span><span>${s.masked_answer_key ? `<span class="num">${esc(s.masked_answer_key)}</span> <button class="btn sm" type="button" id="aKeyDel">Remover</button>` : `<input id="aKeyIn" type="password" placeholder="opcional" autocomplete="off" />`}</span>
+            <span>Modelo de respostas</span><input id="mAns" value="${esc(s.settings.answer_model)}" spellcheck="false" />
           </div>
         </details>
         <p class="muted">As demais preferências ficam em <button class="link" type="button" id="toPrefs">Arquivo › Preferências…</button></p>
@@ -1391,21 +1393,44 @@ export function setupMeetings(hooks: MeetingsHooks) {
           hooks.toast("Chave da OpenAI removida.");
           await render();
         };
+      const aDel = d.querySelector<HTMLButtonElement>("#aKeyDel");
+      if (aDel)
+        aDel.onclick = async () => {
+          const ok = await openNoticeDialog({
+            title: "Remover chave das respostas",
+            lead: "A chave sai deste computador. As respostas param até você informar outra ou apagar o endereço próprio.",
+            details: [],
+            safeLabel: "Cancelar",
+            actionLabel: "Remover",
+            actionStyle: "danger",
+          });
+          if (!ok) return;
+          await mapi.deleteAnswerKey().catch((e) => showErr(e));
+          await render();
+        };
       const un = d.querySelector<HTMLButtonElement>("#unlock");
       if (un) un.onclick = async () => (await mapi.unlockBudget().catch((e) => showErr(e)), (hooks.toast("Liberado até o fim do mês."), render()));
       $("#oaSave", d).onclick = async () => {
         try {
+          // Endereço e modelos antes das chaves: cada chave é conferida no endereço salvo.
+          const next = {
+            ...s.settings,
+            transcribe_model: $<HTMLInputElement>("#mTr", d).value.trim(),
+            answer_model: $<HTMLInputElement>("#mAns", d).value.trim(),
+            answer_url: $<HTMLInputElement>("#aUrl", d).value.trim(),
+          };
+          if (JSON.stringify(next) !== JSON.stringify(s.settings)) await mapi.setOpenAiSettings(next);
           const key = d.querySelector<HTMLInputElement>("#keyIn")?.value.trim();
-          // A chave é conferida na OpenAI antes de salvar; chave recusada volta como erro.
+          const answerKey = d.querySelector<HTMLInputElement>("#aKeyIn")?.value.trim();
+          // Chave recusada não é salva e volta como erro.
+          if (answerKey) {
+            const r = await mapi.setAnswerKey(answerKey);
+            if (r.key_warning) hooks.toast(`Chave das respostas salva, mas a conferência falhou: ${r.key_warning}`, "error");
+          }
           const saved = key ? await mapi.setOpenAiKey(key) : null;
           if (saved?.key_warning) hooks.toast(`Chave salva, mas a conferência falhou: ${saved.key_warning}`, "error");
           const lim = Number($<HTMLInputElement>("#limIn", d).value);
           if (lim && lim !== s.budget.limit_usd) await mapi.setMonthlyLimit(lim);
-          const tr = $<HTMLInputElement>("#mTr", d).value.trim();
-          const an = $<HTMLInputElement>("#mAns", d).value.trim();
-          if (tr !== s.settings.transcribe_model || an !== s.settings.answer_model) {
-            await mapi.setOpenAiSettings({ ...s.settings, transcribe_model: tr, answer_model: an });
-          }
           hooks.toast("Configurações da OpenAI salvas.");
           await render();
         } catch (e) {
