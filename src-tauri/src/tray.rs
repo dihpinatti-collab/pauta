@@ -196,12 +196,27 @@ fn icon_for(app: &AppHandle, mode: TrayMode) -> Option<Image<'static>> {
     Some(Image::new_owned(px, *w, *h))
 }
 
+/// O desenho feito para o tamanho da bandeja (16 px em 100%): reduzido pelo Windows, borra.
+fn tray_base_icon(app: &AppHandle) -> Option<Image<'static>> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        match unsafe { GetSystemMetrics(SM_CXSMICON) } {
+            16 => return Some(tauri::include_image!("icons/bandeja-16.png")),
+            20 => return Some(tauri::include_image!("icons/bandeja-20.png")),
+            24 => return Some(tauri::include_image!("icons/bandeja-24.png")),
+            _ => {}
+        }
+    }
+    app.default_window_icon().map(|i| Image::new_owned(i.rgba().to_vec(), i.width(), i.height()))
+}
+
 /// Monta a bandeja, o painel (escondido) e os atalhos globais. Chamado no `setup`.
 pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     let handle = app.handle();
     app.manage(ShellState::default());
     let st = handle.state::<ShellState>();
-    if let Some(icon) = handle.default_window_icon() {
+    if let Some(icon) = tray_base_icon(handle) {
         *st.base_icon.lock().unwrap() = Some((icon.rgba().to_vec(), icon.width(), icon.height()));
     }
 

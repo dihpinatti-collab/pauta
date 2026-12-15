@@ -531,6 +531,7 @@ function createPreviewMock() {
       minimize: async () => {},
       toggleMaximize: async () => {},
       close: async () => {},
+      onCloseRequested: async (_handler: () => void): Promise<UnlistenFn> => () => {},
     },
   };
 }
@@ -589,5 +590,9 @@ export const api = mockApi ?? {
     minimize: () => getCurrentWindow().minimize(),
     toggleMaximize: () => getCurrentWindow().toggleMaximize(),
     close: () => getCurrentWindow().close(),
+    /** O X da barra do Windows. `listen` direto: o `onCloseRequested` do Tauri destruiria a
+     *  janela depois do aviso, e aqui fechar só a esconde na bandeja. */
+    onCloseRequested: (handler: () => void): Promise<UnlistenFn> =>
+      getCurrentWindow().listen("tauri://close-requested", () => handler()),
   },
 };

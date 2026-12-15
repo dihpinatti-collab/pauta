@@ -10,7 +10,8 @@
   --dialog-glass: rgba(240, 244, 247, 0.86);
   --button-face-low: #F1F5F8;
   --button-pressed: #E2E9EF;
-  --box-edge: #7D8894;
+  --win-close: #C42B1C;
+  --win-close-pressed: #B3271A;
 
   --paper: #FFFFFF;
   --paper-alt: #F5F8FA;
