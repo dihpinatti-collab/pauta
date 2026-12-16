@@ -20,9 +20,9 @@ Futuro (confirmado como intenção): outros escritórios ou clientes, quando o a
 
 ## Product Purpose
 
-Primordialmente, o lugar das **reuniões com clientes** (decisão do usuário, 2026-12-14, que substitui a de 2026-12-11): o app abre em Reuniões, e cada reunião tem uma tela com três etapas, Preparar, Gravar e Revisar. A **caixa de entrada consolidada** continua como seção secundária: todos os e-mails de todas as contas (Microsoft/Outlook, Gmail, IMAP) caem num lugar só, como chegaram. O app não resume e não reescreve os e-mails; só os junta (decisão do usuário, 2026-12-11).
+Primordialmente, o lugar das **reuniões com clientes** (decisão do usuário, 2026-12-14, que substitui a de 2026-12-11): o app abre em Reuniões, e cada reunião é uma página, a mesma antes, durante e depois da gravação (decisão do usuário, 2026-12-16, que substitui a tela de três etapas). A **caixa de entrada consolidada** continua como seção secundária: todos os e-mails de todas as contas (Microsoft/Outlook, Gmail, IMAP) caem num lugar só, como chegaram. O app não resume e não reescreve os e-mails; só os junta (decisão do usuário, 2026-12-11).
 
-A caixa é só de e-mail; o WhatsApp fica fora (módulo separado no futuro). Durante a reunião, o app ouve pelo áudio do PC (sem bot na chamada), detecta perguntas tributárias e mostra a resposta com citação literal da norma. Fora da janela, o painel da bandeja conduz a gravação: grava com o aviso LGPD à vista, pausa, encerra, mostra um cartão por pergunta do cliente (resposta com fonte em destaque, ✦ para aprofundar com por quê, quem faz o quê e fontes) e a conversa ao vivo, e fica fora da captura de tela. Os protótipos aprovados estão em `docs/prototipo/reformulacao.html` e `docs/prototipo/painel.html`. Sucesso: começar a gravar em dois cliques, nunca perder o andamento de uma transcrição, e a resposta com fonte a um clique.
+A caixa é só de e-mail; o WhatsApp fica fora (módulo separado no futuro). Durante a reunião, o app ouve pelo áudio do PC (sem bot na chamada), transcreve, detecta perguntas tributárias e mostra a resposta com citação literal da norma. O diretor anota na página, e cada anotação guarda a hora da gravação. Fora da janela principal, a **janelinha** fica no canto da tela, sobre a chamada e fora da captura de tela: relógio, som, pausar, encerrar, a última pergunta com a resposta, a última fala e um campo para anotar. Um ponto vermelho no botão do Pauta na barra de tarefas mostra que está gravando. Sucesso: começar a gravar em dois cliques, perceber na hora quando o microfone não está captando, nunca perder o andamento de uma transcrição, e a resposta com fonte a um clique.
 
 ## Positioning
 
@@ -31,7 +31,7 @@ O diferencial não é gravar: é responder certo. Base tributária local (LC 214
 ## Operating Context
 
 - Captura: o próprio Pauta grava microfone e som do sistema (WASAPI), em dois canais, e guarda o áudio cifrado no PC (local-first).
-- Transcrição: ao vivo pela OpenAI Realtime (rápida, paga, com teto mensal). O caminho principal é a chave da OpenAI (decisão do usuário, 2026-12-14). Toda reunião segue o mesmo fluxo: não há reunião "sigilosa" (removida a pedido do usuário, 2026-12-14). Sem chave, a reunião só grava e um motor local escolhido em Preferências transcreve ao encerrar; o mesmo motor serve ao "Transcrever de novo". Hoje só o Whisper no processador está disponível.
+- Transcrição: ao vivo neste PC pelo Parakeet, sem custo e sem enviar áudio; sem o modelo baixado, pela OpenAI Realtime (paga, com teto mensal). Sem nenhum dos dois, a reunião só grava e é transcrita depois. Toda reunião segue o mesmo fluxo: não há reunião "sigilosa" (removida a pedido do usuário, 2026-12-14).
 - Ata e resumo: Claude Desktop/Claude Code pela assinatura, via o servidor MCP `pauta-mcp`, que lê as reuniões e só grava rascunho de ata (aprovar continua no Pauta).
 - Respostas com fonte durante a reunião: OpenAI (exceção paga aprovada, com teto mensal).
 - E-mail: Thunderbird com Microsoft/Outlook, Gmail e um provedor IMAP; Claude lê via conector Gmail e MCP IMAP.
@@ -49,7 +49,7 @@ O diferencial não é gravar: é responder certo. Base tributária local (LC 214
 
 ## Brand Commitments
 
-Nenhum nome, logo ou paleta definidos. Restrição visual dada pelo usuário: estilo Mac OS clássico / Windows antigo, porém minimalista moderno; elegante, sofisticado, sóbrio e estável.
+Nome provisório "Pauta" e ícone próprio (microfone com @). Direção visual dada pelo usuário em 2026-12-16: experiência alinhada com a do Notion, calma e centrada na página. Substitui a direção anterior (Mac OS clássico e Windows antigo).
 
 ## Evidence on Hand
 

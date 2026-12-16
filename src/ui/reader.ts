@@ -3,8 +3,6 @@ import {
   escapeHtml,
   formatFileSize,
   formatFullDate,
-  formatStampDayOnly,
-  formatTimeHm,
   providerLabel,
   renderAccountMark,
 } from "./marks";
@@ -41,19 +39,11 @@ export function renderReader(callbacks: {
     return;
   }
 
-  const animateStamp = state.stampAnimateMessageId === m.id;
-  // Regra "The One Strike Rule": anima o carimbo apenas na primeira abertura da mensagem não lida.
-  if (animateStamp) {
-    state.stampAnimateMessageId = null;
-  }
-
   const imagesAllowed = state.showImagesForMessageIds.has(m.id);
   const showImagesBanner = m.body_text === null && m.has_remote_images && !imagesAllowed;
 
   const acctLabel = providerLabel(m.provider);
-  const stampTime = formatTimeHm(m.date_iso);
-  const stampDay = formatStampDayOnly(m.date_iso);
-  const lidoLine = m.read_at_local ? `<span class="lido">Lido ${escapeHtml(m.read_at_local)}</span>` : "";
+  const read = m.read_at_local ? ` <span class="muted">Lido ${escapeHtml(m.read_at_local)}</span>` : "";
 
   const ccRow = m.cc_addrs ? `<dt>Cc</dt><dd>${escapeHtml(m.cc_addrs)}</dd>` : "";
 
@@ -97,21 +87,16 @@ export function renderReader(callbacks: {
 
   readEl.innerHTML = `
     <div class="read-inner scroll">
-      <div class="head-wrap">
-        <div>
+      <header class="read-head">
           <h3>${escapeHtml(m.subject)}</h3>
           <dl class="meta">
             <dt>De</dt><dd>${escapeHtml(m.from_name)}${m.from_email && m.from_email !== m.from_name ? ` &lt;${escapeHtml(m.from_email)}&gt;` : ""}</dd>
             <dt>Para</dt><dd>${escapeHtml(m.to_addrs || m.account_email)}</dd>
             ${ccRow}
-            <dt>Conta</dt><dd><span style="display:inline-flex;align-items:center;gap:6px">${renderAccountMark(m.provider)}<span>${escapeHtml(acctLabel)} · ${escapeHtml(m.account_email)}</span></span></dd>
-            <dt>Data</dt><dd class="num">${escapeHtml(formatFullDate(m.date_iso))}</dd>
+            <dt>Conta</dt><dd><span class="acct-line">${renderAccountMark(m.provider)}<span>${escapeHtml(acctLabel)} · ${escapeHtml(m.account_email)}</span></span></dd>
+            <dt>Data</dt><dd>${escapeHtml(formatFullDate(m.date_iso))}${read}</dd>
           </dl>
-        </div>
-        <div class="stamp${animateStamp ? " press" : ""}" aria-label="Carimbo de recebimento">
-          Recebido<b>${escapeHtml(stampTime)}</b>${escapeHtml(stampDay)}<br />${escapeHtml(acctLabel)}${lidoLine}
-        </div>
-      </div>
+      </header>
       ${imagesBannerHtml}
       ${bodyHtml}
       ${attHtml}

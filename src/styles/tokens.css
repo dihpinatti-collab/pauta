@@ -1,46 +1,32 @@
-/* Tokens oficiais de DESIGN.md / .impeccable/design.json */
+/* Tokens de DESIGN.md. Um mundo só: papel branco, lateral clara, tinta quente. */
 :root {
-  --chrome: rgba(236, 241, 245, 0.74);
-  --chrome-solid: #ECF1F5;
-  --chrome-hi: #FFFFFF;
-  --chrome-lo: #C9D1D9;
-  --chrome-edge: #B3BCC6;
-  --menubar-glass: rgba(255, 255, 255, 0.55);
-  --drawer-glass: rgba(245, 248, 250, 0.82);
-  --dialog-glass: rgba(240, 244, 247, 0.86);
-  --button-face-low: #F1F5F8;
-  --button-pressed: #E2E9EF;
-  --win-close: #C42B1C;
-  --win-close-pressed: #B3271A;
+  color-scheme: light;
+  --paper: #fff;
+  --side: #f7f7f5;
+  --sunk: #eceae7;
+  --ink: #32302c;
+  --ink-2: #65635e;
+  --ink-side: #55534e;
+  --ghost: #75726c;
+  --line: #e8e7e4;
+  --edge: #d9d7d3;
+  --hover: rgba(50, 48, 44, 0.06);
+  --press: rgba(50, 48, 44, 0.1);
 
-  --paper: #FFFFFF;
-  --paper-alt: #F5F8FA;
-  --rule: #E1E7EC;
-  --row-rule: #EEF2F5;
-  --row-hover: #F3F7FA;
-  --scroll-thumb: #C9D3DC;
+  --blue: #1f6bb8;
+  --blue-deep: #1a5893;
+  --blue-wash: #e9f2fb;
+  --blue-line: #cfdff0;
+  --red: #b9332b;
+  --red-wash: #fcebe9;
+  --amber: #7d5200;
+  --amber-wash: #fbf3db;
+  --green: #2c684b;
+  --green-wash: #eaf3ed;
 
-  --ink: #1C2026;
-  --ink-2: #48505A;
-  --ink-3: #5A636E;
-  --toast-ink: rgba(28, 32, 38, 0.88);
-
-  --stamp: #5B7C99;
-  --stamp-tint: #E7EEF4;
-  --stamp-deep: #46647F;
-  --stamp-primary-top: #52728E;
-  --stamp-primary-hover: #4D6C88;
-  --stamp-soft: #DCE6EE;
-
-  --urgent: #9C2B2B;
-  --urgent-deep: #7A1F1F;
-  --done: #2E6A4E;
-  --warn: #8A5A12;
-
-  --u: 8px;
-  --r: 10px;
-  --glass-blur: saturate(1.5) blur(28px);
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --num: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --float: 0 1px 2px rgba(30, 28, 24, 0.08), 0 8px 24px -6px rgba(30, 28, 24, 0.18);
+  --ring: 0 0 0 1px rgba(30, 28, 24, 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }

@@ -96,7 +96,6 @@ npm run tauri build        # gera .msi e .exe em src-tauri\target\release\bundle
   - `windows-sys` (`0.59`, MIT/Apache) — DPAPI (`CryptProtectData` / `CryptUnprotectData`) para `refresh_token` Microsoft
   - `keyring` (`3.6`, `windows-native`) — senhas curtas (Gmail/IMAP) e fallback fora do Windows
   - `rusqlite` (`0.32`, `bundled`) — cache local e migrações via `PRAGMA user_version`
-  - `window-vibrancy` (`0.6`, MIT/Apache) — efeito Mica/Acrylic do Windows 11 somente na moldura (fallback `--chrome-solid`)
 - **Decisões registradas:**
   - **Sincronização estritamente somente leitura:** toda caixa abre com `EXAMINE` e baixa com `BODY.PEEK[]` / `BODY.PEEK[HEADER]`. E-mails apagados ou movidos no servidor (ou com `UIDVALIDITY` antigo) são removidos do cache local junto com seus anexos em transação, sem tocar no servidor.
   - **Ordenação da caixa:** `date_ts` decrescente (mais recente primeiro) com `id` como desempate; ordenação alternativa por Remetente.
@@ -152,29 +151,33 @@ docker compose -f docker/docker-compose.test.yml down
 ### O que só o workflow do GitHub Actions (`windows-latest`) testa
 - `secrets::tests::dpapi_roundtrip_handles_4000_char_token` (`#[cfg(windows)]`).
 - `attachments::tests::writes_ntfs_zone_identifier_mark_of_the_web` (`#[cfg(windows)]`).
-- Compilação desktop completa (`tauri` 2.13 com `on_new_window(NewWindowResponse::Deny)` + `window-vibrancy` Mica/Acrylic) e geração dos instaladores `.msi` / `.exe`.
+- Compilação desktop completa (`tauri` 2.13 com `on_new_window(NewWindowResponse::Deny)`) e geração dos instaladores `.msi` / `.exe`.
 
 ### O que ficou sem testar
 - Leitura, movimentação (`MOVE`) e envio ao vivo com contas reais de teste em Hotmail pessoal (OAuth2 Entra ID + `outlook.office365.com:993` / `smtp-mail.outlook.com:587`) e Gmail (`imap.gmail.com:993` / `smtp.gmail.com:587` com senha de app).
-- Conferência manual interativa dos diálogos nativos e do efeito Mica/Acrylic dentro da janela Tauri instalada no Windows 11.
+- Conferência manual interativa dos diálogos nativos dentro da janela Tauri instalada no Windows 11.
 - Agenda continua fora de escopo. Reuniões: ver a seção 8.
 
 ---
 
 ## 8. Reuniões (branch `feat/reunioes`)
 
-O Pauta abre em **Reuniões**. A lista (Hoje, Próximas, Anteriores) mostra um estado por reunião. Abrir uma reunião troca a lista por uma tela só, em três etapas: **Preparar** (escopo, participantes, e-mails do cliente; numa reunião nova, Cliente, Assunto, onde é a conversa e o aviso LGPD), **Gravar** (relógio, Pausar, Encerrar com segundo clique, transcrição corrida e perguntas do cliente) e **Revisar** (transcrição com busca, "Transcrever de novo" com a escolha do motor e o andamento, perguntas pendentes e a ata). **Nova gravação** (`Ctrl+N`) abre o Preparar. O aviso LGPD aparece como texto acima de **Gravar**; clicar em Gravar confirma que os participantes foram avisados.
+O Pauta abre em **Reuniões**, uma tabela com as vistas Todas, Por cliente e Com pendência. Cada reunião é **uma página**, a mesma antes, durante e depois da gravação. **Nova reunião** (`Ctrl+N`) abre a página em branco: título, cliente, onde é a conversa e as anotações, com **Gravar** logo abaixo. O aviso LGPD aparece como texto junto de **Gravar**; clicar em Gravar confirma que os participantes foram avisados.
 
-O **painel da bandeja** (clique no ícone, menu Nova gravação ou `Ctrl+Alt+G`) grava sem abrir a janela principal: Cliente, o aviso e Gravar. Gravando, ele abre sozinho no canto da tela (Preferências › Abrir o painel ao começar a gravar), com relógio, Pausar/Retomar, Encerrar (segundo clique), um cartão por pergunta do cliente e a conversa. Os cartões vêm em ordem, o mais recente embaixo; cada um some no prazo de Preferências › Cartões de pergunta somem após (20 s a 5 min, ou nunca), a menos que seja fixado pelo alfinete. A ✦ aprofunda a resposta (por quê, quem faz o quê, fontes) numa chamada paga, só sob demanda; frase sem citação conferida é descartada. O painel fica fora da captura de tela: quem vê a tela compartilhada não o vê. O menu **Reuniões** reúne Fila de trabalhos, Base de normas, Treinamento e OpenAI e custos. A barra de status mostra o trabalho em andamento. Exceção paga aprovada pelo diretor: OpenAI, teto de US$ 50/mês.
+**Anotações:** escreva em qualquer ponto da página. `/` abre o menu de blocos (texto, título, lista, a fazer, pergunta do cliente); `#`, `-` e `[]` também funcionam. Gravando, cada bloco guarda a hora da gravação, e clicar na hora abre a conversa naquele ponto. **Perguntas** e **Conversa** ficam no painel da direita, que pode ser escondido.
+
+**Gravando:** a barra no pé da página mostra o relógio, o nível do microfone e o do computador, Pausar e Encerrar. Se o microfone ficar mudo, ela avisa "Sua voz não está sendo gravada." e oferece trocar de microfone. Encerrar vale no primeiro clique, e o aviso seguinte traz **Continuar gravando**, que retoma a mesma reunião. O botão do Pauta na barra de tarefas do Windows ganha um ponto vermelho.
+
+A **janelinha** (ícone da bandeja, menu Nova gravação ou `Ctrl+Alt+G`) grava sem abrir a janela principal. Gravando, ela abre sozinha no canto da tela (Preferências › Abrir a janelinha ao começar a gravar), com relógio, som, pausar, encerrar, a última pergunta com a resposta, a última fala e um campo **Anotar…**, que escreve na página da reunião. Fica fora da captura de tela: quem vê a tela compartilhada não a vê. **Aprofundar**, na página, detalha uma resposta (por quê, quem faz o quê, fontes) numa chamada paga, só sob demanda; frase sem citação conferida é descartada. O botão **Mais**, na lateral, reúne a fila de trabalhos, OpenAI e custos, atalhos e sobre. Exceção paga aprovada pelo diretor: OpenAI, teto de US$ 50/mês.
 
 ### Como funciona
 - **Dois canais:** Eu (microfone do diretor) e Outros (áudio do computador). Só falas do canal Outros viram pergunta do cliente.
-- **Aviso obrigatório:** a reunião só é criada com a caixa "Avisei os participantes…" marcada. O texto muda com o motor: com o local, diz que o áudio não sai do computador; com a OpenAI, que o áudio também vai à OpenAI (EUA). Os dois dizem que áudio e transcrição ficam cifrados por 90 dias e podem ser excluídos.
-- **Gravação local:** sempre ligada. O áudio de cada canal vai primeiro para a gravação cifrada e só depois para a transcrição, que nunca segura a captura. Se a transcrição cair (rede, créditos, chave), a reunião continua gravando; ao final, **Transcrever de novo** (Revisar) refaz as falas a partir da gravação, com o motor escolhido; as falas atuais só são trocadas quando a nova transcrição termina.
-- **Sem chave da OpenAI ou sem créditos:** a reunião só grava. Ao encerrar, o motor local transcreve a gravação sozinho, se o modelo dele estiver baixado; senão, a gravação fica na lista como "sem transcrição".
+- **Aviso obrigatório:** o texto fica à vista ao lado de **Gravar** e é guardado com a reunião. Muda com o motor: com o local, diz que o áudio não sai do computador; com a OpenAI, que o áudio também vai à OpenAI (EUA). Os dois dizem que áudio e transcrição ficam cifrados por 90 dias e podem ser excluídos.
+- **Gravação local:** sempre ligada. O áudio de cada canal vai primeiro para a gravação cifrada e só depois para a transcrição, que nunca segura a captura. Se a transcrição cair (rede, créditos, chave), a reunião continua gravando; ao final, **Transcrever de novo** (menu "…" da página) refaz as falas a partir da gravação, com o motor escolhido; as falas atuais só são trocadas quando a nova transcrição termina.
+- **Ao vivo:** com o Parakeet baixado, a conversa é transcrita neste computador enquanto a reunião acontece, sem custo. Sem ele, pela OpenAI, se houver chave e créditos. Sem nenhum dos dois, a reunião só grava e é transcrita depois; a gravação fica na lista como "sem transcrição". As **respostas** às perguntas precisam da OpenAI em qualquer caso; sem créditos, as perguntas aparecem sem resposta e ficam pendentes.
 - **Antes de gravar:** a tela diz o que vai acontecer com a transcrição e, se não houver nenhuma, oferece baixar o motor local ali mesmo. A OpenAI não informa o saldo, então o Pauta confere os créditos com uma chamada mínima (um vetor de uma palavra, muito abaixo de um centavo, que entra no teto), no máximo a cada 10 minutos. "Testar" mede o microfone e o som do computador pelo mesmo caminho da gravação, sem gravar nada.
 - **Gravações sem transcrição:** a lista de reuniões mostra quantas são e transcreve todas de uma vez quando há um motor pronto (o local primeiro; pela OpenAI, só depois de confirmar, porque é paga).
-- **Motores de transcrição** (Preferências › Transcrição: "Ao vivo" é a OpenAI; "Motor local" é uma lista com o recomendado e "Baixar" por linha), atrás da interface `TranscriptionEngine`:
+- **Motores de transcrição** (Preferências › Transcrição), atrás da interface `TranscriptionEngine`:
   - **Local (Parakeet TDT 0.6b v3, sherpa-onnx)**: o recomendado, sem custo e sem enviar áudio. Modelo da NVIDIA (CC-BY-4.0), 671 MB, baixado do Hugging Face numa revisão fixa. Num áudio de teste em português de 4 min 50 s, num PC de 12 núcleos lógicos: 21 s e 13% de palavras erradas, contra 91 s e 20% do whisper `small`. As siglas novas (CBS, IBS) ainda saem erradas nos dois.
   - **Local (whisper.cpp, `whisper-rs`)**: idioma `pt`, `initial_prompt` com o vocabulário tributário. Precisa do modelo baixado (base 148 MB, small 488 MB, medium 1,5 GB ou large-v3-turbo q5_0 574 MB, o de melhor qualidade em português e o mais lento em CPU, indicado para "Transcrever de novo"). O instalador oficial já vem com os dois motores. A tela mostra a velocidade medida neste computador na última transcrição de cada um.
   - A placa de vídeo não é usada: nos testes, o whisper com CUDA numa GT 1030 levou 53 s no mesmo áudio, mais que o Parakeet no processador, e exigiria centenas de MB de bibliotecas.

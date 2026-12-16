@@ -2,23 +2,24 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Pauta</title>
+  <link rel="stylesheet" href="/src/styles/tokens.css" />
+  <link rel="stylesheet" href="/src/styles/app.css" />
+  <link rel="stylesheet" href="/src/styles/meetings.css" />
   <link rel="stylesheet" href="/src/styles/painel.css" />
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></symbol>
-  <symbol id="i-min" viewBox="0 0 16 16"><path d="M3 8.5h10"/></symbol>
-  <symbol id="i-pin" viewBox="0 0 16 16"><path d="M6 2.5h4l-.6 4 2.1 2.2H4.5l2.1-2.2z"/><path d="M8 8.7V14"/></symbol>
-  <symbol id="i-spark" viewBox="0 0 16 16"><path d="M8 1.8c.5 3.2 1.4 4.6 6.2 6.2-4.8 1.6-5.7 3-6.2 6.2-.5-3.2-1.4-4.6-6.2-6.2C6.6 6.4 7.5 5 8 1.8z"/></symbol>
-  <symbol id="i-tri" viewBox="0 0 10 10"><path d="M3 1.5 7.5 5 3 8.5z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 16 16"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25"/><path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 16 16"><path d="M2 6v4h2.5L8 13V3L4.5 6zM10.5 6a3 3 0 0 1 0 4M12.5 4a6 6 0 0 1 0 8"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2v9.6L12.5 8z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1"/></symbol>
+  <symbol id="i-open" viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5l-5 5M6.5 13.5h-4v-4M2.5 13.5l5-5"/></symbol>
+  <symbol id="i-min" viewBox="0 0 16 16"><path d="M3 12.5h10"/></symbol>
 </svg>
-<div class="title">
-  <span class="stripes" aria-hidden="true"></span><h1>Pauta</h1><span class="stripes" aria-hidden="true"></span>
-  <button class="min" type="button" id="hide" aria-label="Recolher o painel" title="Recolher (Esc)"><svg class="i" aria-hidden="true"><use href="#i-min"/></svg></button>
-</div>
-<main id="root" aria-live="off"></main>
-<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<main id="root"></main>
 <script type="module" src="/src/painel.ts"></script>
 </body>
 </html>

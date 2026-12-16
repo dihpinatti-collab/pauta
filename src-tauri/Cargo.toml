@@ -20,7 +20,7 @@ path = "src/bin/pauta_mcp.rs"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-log", "dep:tauri-plugin-positioner", "dep:tauri-plugin-global-shortcut", "dep:tauri-build", "dep:window-vibrancy"]
+desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-log", "dep:tauri-plugin-positioner", "dep:tauri-plugin-global-shortcut", "dep:tauri-build"]
 # Motor de transcrição local (whisper.cpp). Fora do `default` porque precisa de CMake e
 # libclang no build; o instalador oficial liga com `--features whisper` (ver CI e README).
 whisper = ["dep:whisper-rs"]
@@ -37,7 +37,6 @@ tauri-plugin-log = { version = "2", optional = true }
 tauri-plugin-positioner = { version = "2", features = ["tray-icon"], optional = true }
 tauri-plugin-global-shortcut = { version = "2", optional = true }
 log = "0.4"
-window-vibrancy = { version = "0.6", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }

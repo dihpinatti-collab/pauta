@@ -25,12 +25,12 @@ Preencha as tabelas de resultado ao fim de cada caso (campo **Resultado**: OK ou
 Pré-condição: Pauta instalado; microfone funcionando; reunião presencial ou conversa na mesma sala, com o app de reunião aberto ao lado.
 
 1. Abra o Pauta e vá à seção Reuniões.
-2. Clique em **Nova gravação** e escolha **Na sala**.
-3. Leia o aviso de transcrição e clique em **Avisei, gravar**.
+2. Clique em **Nova reunião** e, em Onde, escolha **Na sala, presencial**.
+3. Leia o aviso ao lado do botão e clique em **Gravar**.
 4. Fale e peça a outra pessoa que fale. Repita a frase: "Podemos retificar dezembro para atualizar o PUC de Cofins, PER/DCOMP e EFD-Contribuições?".
-5. Confira a transcrição na ficha da reunião e o indicador de nível do microfone.
-6. Abra a gaveta da Reunião (**Ctrl+J**) e confira que a pergunta aparece no canal certo.
-7. Clique em **Encerrar** e abra a aba **Ata**.
+5. Confira a conversa no painel da direita e o nível do microfone na barra do pé da página.
+6. Abra **Perguntas** e confira que só a fala do outro lado vira pergunta do cliente.
+7. Clique em **Encerrar** e confira o bloco **Ata** na página.
 8. Repita com o motor Local whisper e com o OpenAI Realtime.
 
 Esperado: a fala sai na transcrição em poucos segundos; sem eco; o aviso é mostrado antes de gravar; ao encerrar, a ata é gerada.
@@ -49,12 +49,12 @@ Esperado: a fala sai na transcrição em poucos segundos; sem eco; o aviso é mo
 Pré-condição: fone ligado; chamada em andamento no computador, com a outra pessoa falando.
 
 1. Inicie a chamada no app (Meet, Teams ou Zoom).
-2. No Pauta, clique em **Nova gravação** e escolha **Chamada neste PC**.
-3. Clique em **Avisei, gravar**.
+2. No Pauta, clique em **Nova reunião** e confira em Onde o programa da chamada, **neste PC**.
+3. Clique em **Gravar**.
 4. Peça à pessoa remota que fale por 30 segundos; fale você também.
 5. Confira que a voz remota (saída do PC) e a sua (microfone) aparecem na transcrição, cada uma no seu canal, sem eco.
-6. Teste a gravação local: encerre, abra a aba **Transcrição**, clique em **Transcrever depois** e confira que as falas são refeitas a partir da gravação.
-7. Encerre e confira a aba **Ata**.
+6. Teste a gravação local: encerre, abra o menu **…** da página, clique em **Transcrever de novo** e confira que as falas são refeitas a partir da gravação.
+7. Confira o bloco **Ata** na página.
 
 Esperado: os dois lados transcritos; sem eco; gravação local íntegra, se ativa.
 
@@ -222,9 +222,9 @@ Esperado: nenhuma chave, token, senha nem conteúdo de fala no log; os erros dos
 
 ## Caso 12. Checagem, teste de som e gravações sem transcrição
 
-1. Sem motor local baixado e com a conta **sem créditos**, abra **Nova gravação**.
+1. Sem motor local baixado e com a conta **sem créditos**, abra **Nova reunião**.
    Esperado: aviso de que a reunião vai ficar sem transcrição, com **Baixar o Parakeet** e **Conferir os créditos de novo**.
-2. Clique em **Testar**, na linha Som. Fale e toque um vídeo no computador.
+2. Clique em **Testar o som**. Fale e toque um vídeo no computador.
    Esperado: os dois medidores se mexem e os dois canais mostram "Com som". Com o microfone mudo, o teste termina em "Sem som". Nada aparece em `recordings`.
 3. Grave duas reuniões curtas assim mesmo e encerre.
    Esperado: a lista de reuniões mostra "2 gravações ficaram sem transcrição".
@@ -240,6 +240,30 @@ Esperado: nenhuma chave, token, senha nem conteúdo de fala no log; os erros dos
 | 3 | | |
 | 4 | | |
 | 5 | | |
+
+## Caso 13. Página, janelinha e barra de tarefas
+
+1. Comece a gravar e olhe o botão do Pauta na barra de tarefas.
+   Esperado: ponto vermelho no botão; some ao encerrar.
+2. Olhe o canto de baixo, à direita, da tela.
+   Esperado: a janelinha abriu sozinha, sobre a chamada, com a altura do conteúdo. Compartilhe a tela: a outra pessoa não vê a janelinha.
+3. Escreva uma anotação na página e outra em **Anotar…**, na janelinha.
+   Esperado: as duas aparecem na página, com a hora da gravação. Clicar na hora abre a conversa naquele ponto.
+4. Deixe o microfone mudo no Windows por 10 segundos e depois religue.
+   Esperado: "Sua voz não está sendo gravada." na página e na janelinha; some quando o som volta.
+5. Clique em **Encerrar** e, em seguida, em **Continuar gravando**.
+   Esperado: a mesma reunião volta a gravar; a hora das novas anotações continua de onde parou.
+6. Com o Parakeet baixado, grave 5 minutos de conversa.
+   Esperado: as falas aparecem em poucos segundos, sem custo e sem travar a chamada.
+
+| Passo | Resultado | Observações |
+|---|---|---|
+| 1 | | |
+| 2 | | |
+| 3 | | |
+| 4 | | |
+| 5 | | |
+| 6 | | |
 
 ## Fechamento
 

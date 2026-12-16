@@ -69,12 +69,7 @@ pub struct AppPreferences {
     /// Abrir o painel da bandeja ao começar a gravar (ligada por padrão). O nome vem do
     /// tempo da barra mínima, que o painel substituiu.
     pub show_minibar: bool,
-    /// Em quantos segundos um cartão de pergunta some do painel (0 = nunca).
-    pub card_ttl_secs: u32,
 }
-
-/// Preferências mudaram: o painel da bandeja relê o prazo dos cartões.
-pub const PREFS_EVENT: &str = "pauta://prefs";
 
 #[derive(Debug, Deserialize)]
 pub struct SendReplyInput {
@@ -426,17 +421,7 @@ pub fn get_preferences(state: State<'_, AppState>) -> PautaResult<AppPreferences
     Ok(AppPreferences {
         mark_read_on_server: state.db.get_mark_read_on_server()?,
         show_minibar: state.db.get_show_minibar()?,
-        card_ttl_secs: state.db.get_card_ttl_secs()?,
     })
-}
-
-#[tauri::command]
-pub fn set_card_ttl(app: tauri::AppHandle, state: State<'_, AppState>, secs: u32) -> PautaResult<AppPreferences> {
-    use tauri::Emitter;
-    state.db.set_card_ttl_secs(secs)?;
-    let prefs = get_preferences(state)?;
-    let _ = app.emit(PREFS_EVENT, &prefs);
-    Ok(prefs)
 }
 
 #[tauri::command]

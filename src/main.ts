@@ -14,8 +14,8 @@ import {
 } from "./ui/noticeDialog";
 import { renderMailList, scrollSelectedRowIntoView } from "./ui/mailList";
 import { isSpoofedLinkText, renderReader } from "./ui/reader";
-import { renderSidebar } from "./ui/sidebar";
-import { renderStatusBar } from "./ui/statusBar";
+import { renderSidebar, renderSync } from "./ui/sidebar";
+import { openMenu } from "./ui/menu";
 import { setupMeetings } from "./ui/meetings";
 import { meetingsApi } from "./meetingsApi";
 import { initToasts, showToast } from "./ui/toast";
@@ -23,6 +23,25 @@ import { initToasts, showToast } from "./ui/toast";
 let searchDebounce: number | null = null;
 let delArmTimer: number | null = null;
 let openAddAccountFn: () => void = () => {};
+
+const paintSidebar = () =>
+  renderSidebar({
+    onSelectFolder: (folder) => void selectFolder(folder),
+    onSelectAccount: (accId) => void selectAccountFilter(accId),
+    onRemoveAccount: (accId, email) => void removeAccount(accId, email),
+  });
+const paintMailList = () =>
+  renderMailList({
+    onSelectMessage: (id) => void selectMessage(id),
+    onClearSearch: clearSearchNow,
+    onAddAccount: () => openAddAccountFn(),
+  });
+const paintReader = () =>
+  renderReader({
+    onShowImages: handleShowImages,
+    onOpenAttachment: (attId) => void handleOpenAttachment(attId),
+    onOpenLink: (href, text) => void handleOpenLink(href, text),
+  });
 
 function disarmDelete(): void {
   if (delArmTimer !== null) {
@@ -78,12 +97,8 @@ async function refreshAccountsAndStatus(): Promise<void> {
     state.accountFilter = null;
   }
 
-  renderSidebar({
-    onSelectFolder: (folder) => void selectFolder(folder),
-    onSelectAccount: (accId) => void selectAccountFilter(accId),
-    onRemoveAccount: (accId, email) => void removeAccount(accId, email),
-  });
-  renderStatusBar();
+  paintSidebar();
+  renderSync();
   updateToolbarButtons();
 }
 
@@ -112,17 +127,8 @@ async function refreshMessages(): Promise<void> {
     return;
   }
 
-  renderMailList({
-    onSelectMessage: (id) => void selectMessage(id),
-    onClearSearch: clearSearchNow,
-    onAddAccount: () => openAddAccountFn(),
-  });
-  renderReader({
-    onShowImages: handleShowImages,
-    onOpenAttachment: (attId) => void handleOpenAttachment(attId),
-    onOpenLink: (href, text) => void handleOpenLink(href, text),
-  });
-  renderStatusBar();
+  paintMailList();
+  paintReader();
   updateToolbarButtons();
 }
 
@@ -137,11 +143,7 @@ async function selectFolder(folder: FolderKind): Promise<void> {
   state.folder = folder;
   state.selectedMessageId = null;
   state.selectedDetail = null;
-  renderSidebar({
-    onSelectFolder: (f) => void selectFolder(f),
-    onSelectAccount: (accId) => void selectAccountFilter(accId),
-    onRemoveAccount: (accId, email) => void removeAccount(accId, email),
-  });
+  paintSidebar();
   await refreshMessages();
 }
 
@@ -150,11 +152,7 @@ async function selectAccountFilter(accountId: string | null): Promise<void> {
   meetingsView?.leave();
   state.folder = "inbox";
   state.accountFilter = accountId;
-  renderSidebar({
-    onSelectFolder: (f) => void selectFolder(f),
-    onSelectAccount: (accId) => void selectAccountFilter(accId),
-    onRemoveAccount: (accId, email) => void removeAccount(accId, email),
-  });
+  paintSidebar();
   await refreshMessages();
 }
 
@@ -179,9 +177,6 @@ async function selectMessage(messageId: string, openReadingOnNarrow = true): Pro
   const wasUnread = summary ? !summary.is_read_local : false;
 
   state.selectedMessageId = messageId;
-  if (wasUnread) {
-    state.stampAnimateMessageId = messageId;
-  }
 
   try {
     const detail = await api.getMessage(messageId);
@@ -206,22 +201,9 @@ async function selectMessage(messageId: string, openReadingOnNarrow = true): Pro
       if (backBtn) backBtn.dataset.on = "1";
     }
 
-    renderMailList({
-      onSelectMessage: (id) => void selectMessage(id),
-      onClearSearch: clearSearchNow,
-      onAddAccount: () => openAddAccountFn(),
-    });
-    renderReader({
-      onShowImages: handleShowImages,
-      onOpenAttachment: (attId) => void handleOpenAttachment(attId),
-      onOpenLink: (href, text) => void handleOpenLink(href, text),
-    });
-    renderSidebar({
-      onSelectFolder: (f) => void selectFolder(f),
-      onSelectAccount: (accId) => void selectAccountFilter(accId),
-      onRemoveAccount: (accId, email) => void removeAccount(accId, email),
-    });
-    renderStatusBar();
+    paintMailList();
+    paintReader();
+    paintSidebar();
     updateToolbarButtons();
     scrollSelectedRowIntoView();
     meetingsView?.decorateMail(detail.id, detail.from_email);
@@ -267,11 +249,7 @@ async function moveSelected(target: "archive" | "trash"): Promise<void> {
 
 function handleShowImages(messageId: string): void {
   state.showImagesForMessageIds.add(messageId);
-  renderReader({
-    onShowImages: handleShowImages,
-    onOpenAttachment: (attId) => void handleOpenAttachment(attId),
-    onOpenLink: (href, text) => void handleOpenLink(href, text),
-  });
+  paintReader();
 }
 
 async function handleOpenLink(href: string, visibleText: string): Promise<void> {
@@ -374,117 +352,46 @@ function clearSearchNow(): void {
   }
 }
 
-function setupMenus(actions: {
-  openNewEmail: () => void;
-  openAddAccount: () => void;
-  openPrefs: () => void;
-  openAbout: () => void;
-  focusSearch: () => void;
-  meetings: (action: string) => void;
-}): void {
-  const closeMenus = () => {
-    document.querySelectorAll<HTMLElement>(".menu-pop").forEach((d) => (d.hidden = true));
-    document.querySelectorAll<HTMLElement>(".menubar .m").forEach((t) => t.classList.remove("is-open"));
-  };
-
-  document.querySelectorAll<HTMLButtonElement>(".menubar [data-menu]").forEach((trigger) => {
-    trigger.onclick = (e) => {
-      e.stopPropagation();
-      const name = trigger.dataset.menu;
-      const pop = document.querySelector<HTMLElement>(`.menu-pop[data-dropdown="${name}"]`);
-      const wasOpen = pop ? !pop.hidden : false;
-      closeMenus();
-      if (pop && !wasOpen) {
-        pop.hidden = false;
-        trigger.classList.add("is-open");
-      }
-    };
+function showShortcuts(): void {
+  void openNoticeDialog({
+    title: "Atalhos de teclado",
+    lead: "Valem nas listas, fora dos campos de texto.",
+    details: [
+      { label: "J ou ↓", value: "Próximo item da lista" },
+      { label: "K ou ↑", value: "Item anterior" },
+      { label: "/", value: "Buscar na seção aberta. Nas anotações da reunião, inserir um bloco" },
+      { label: "Esc", value: "Limpar a busca ou fechar a janela aberta" },
+      { label: "E", value: "Arquivar o e-mail" },
+      { label: "Delete", value: "Excluir o e-mail ou a reunião aberta (pede confirmação)" },
+      { label: "Ctrl+N", value: "Nova reunião" },
+      { label: "Ctrl+,", value: "Preferências" },
+      { label: "Ctrl+Alt+P", value: "Pausar ou retomar a gravação, em qualquer programa" },
+      { label: "Ctrl+Alt+G", value: "Nova gravação, em qualquer programa" },
+    ],
+    safeLabel: "Fechar",
   });
+}
 
-  document.addEventListener("click", closeMenus);
-
-  document.querySelectorAll<HTMLButtonElement>(".menu-pop [data-action]").forEach((btn) => {
-    btn.onclick = () => {
-      const action = btn.dataset.action;
-      closeMenus();
-      switch (action) {
-        case "new-email":
-          actions.openNewEmail();
-          break;
-        case "new-meeting":
-          meetingsView?.openNewMeeting();
-          break;
-        case "add-account":
-          actions.openAddAccount();
-          break;
-        case "open-prefs":
-          actions.openPrefs();
-          break;
-        case "sync-now":
-          void triggerSync();
-          break;
-        case "quit":
-          void (async () => {
-            await meetingsView?.flush().catch(() => {});
-            await api.window.close();
-          })();
-          break;
-        case "focus-search":
-          actions.focusSearch();
-          break;
-        case "clear-search":
-          clearSearchNow();
-          break;
-        case "sort-date":
-          toggleSort("date");
-          break;
-        case "sort-sender":
-          toggleSort("sender");
-          break;
-        case "mail-inbox":
-          void selectAccountFilter(null);
-          break;
-        case "win-min":
-          void api.window.minimize();
-          break;
-        case "win-max":
-          void api.window.toggleMaximize();
-          break;
-        case "open-logs":
-          api.openLogsFolder().catch((err) =>
-            showAlertDialog("Pasta de logs", typeof err === "string" ? err : String(err)),
-          );
-          break;
-        case "show-about":
-          actions.openAbout();
-          break;
-        case "show-shortcuts":
-          void openNoticeDialog({
-            title: "Atalhos de teclado",
-            lead: "Valem na Entrada e em Reuniões, fora dos campos de texto.",
-            details: [
-              { label: "J ou ↓", value: "Próximo item da lista" },
-              { label: "K ou ↑", value: "Item anterior" },
-              { label: "/", value: "Buscar na seção aberta" },
-              { label: "Esc", value: "Limpar a busca ou fechar a janela aberta" },
-              { label: "E", value: "Arquivar o e-mail (só na Entrada)" },
-              { label: "Delete", value: "Excluir o e-mail ou a reunião aberta (pede confirmação)" },
-              { label: "Ctrl+N", value: "Nova gravação" },
-              { label: "Ctrl+,", value: "Preferências" },
-            ],
-            safeLabel: "Fechar",
-          });
-          break;
-        default:
-          if (action?.startsWith("meet-")) actions.meetings(action);
-      }
-    };
-  });
+/** Sai de verdade (fechar a janela só a esconde). Com gravação em andamento, pergunta antes. */
+async function quit(): Promise<void> {
+  if ((await meetingsApi.getLiveState()).meeting_id) {
+    const ok = await openNoticeDialog({
+      title: "Sair do Pauta",
+      lead: "Há uma gravação em andamento. Sair encerra a gravação; o que já foi gravado fica salvo neste computador.",
+      details: [],
+      safeLabel: "Continuar gravando",
+      actionLabel: "Encerrar e sair",
+      actionStyle: "danger",
+    });
+    if (!ok) return;
+  }
+  await meetingsView?.flush().catch(() => {});
+  await meetingsApi.quitApp().catch(() => {});
 }
 
 async function bootstrap(): Promise<void> {
   initToasts();
-  // Antes de fechar, grava a ata que ainda está sendo digitada.
+  // Antes de fechar, grava a página e a ata que ainda estão sendo digitadas.
   void api.window.onCloseRequested(() => void meetingsView?.flush().catch(() => {}));
 
   document.getElementById("back")?.addEventListener("click", () => {
@@ -518,11 +425,7 @@ async function bootstrap(): Promise<void> {
       state.selectedMessageId = null;
       state.selectedDetail = null;
       updateToolbarButtons();
-      renderSidebar({
-        onSelectFolder: (f) => void selectFolder(f),
-        onSelectAccount: (accId) => void selectAccountFilter(accId),
-        onRemoveAccount: (accId, email) => void removeAccount(accId, email),
-      });
+      paintSidebar();
     },
     openMail: (messageId) => {
       void (async () => {
@@ -550,7 +453,6 @@ async function bootstrap(): Promise<void> {
   const prefsDlg = document.getElementById("prefsDlg") as HTMLDialogElement;
   const prefCheckbox = document.getElementById("prefMarkReadServer") as HTMLInputElement;
   const prefMinibar = document.getElementById("prefShowMinibar") as HTMLInputElement;
-  const prefCardTtl = document.getElementById("prefCardTtl") as HTMLSelectElement;
   const closePrefs = () => {
     if (prefsDlg.open) prefsDlg.close();
   };
@@ -559,11 +461,9 @@ async function bootstrap(): Promise<void> {
       const prefs = await api.getPreferences();
       prefCheckbox.checked = prefs.mark_read_on_server;
       prefMinibar.checked = prefs.show_minibar;
-      prefCardTtl.value = String(prefs.card_ttl_secs);
     } catch {
       prefCheckbox.checked = false;
       prefMinibar.checked = true;
-      prefCardTtl.value = "60";
     }
     if (!prefsDlg.open) prefsDlg.showModal();
   };
@@ -572,9 +472,6 @@ async function bootstrap(): Promise<void> {
   });
   prefMinibar.addEventListener("change", () => {
     void api.setShowMinibar(prefMinibar.checked);
-  });
-  prefCardTtl.addEventListener("change", () => {
-    void api.setCardTtl(Number(prefCardTtl.value));
   });
   document.getElementById("prefsClose")?.addEventListener("click", closePrefs);
   document.getElementById("prefsOk")?.addEventListener("click", closePrefs);
@@ -611,29 +508,15 @@ async function bootstrap(): Promise<void> {
   });
   document.getElementById("archive")?.addEventListener("click", () => void moveSelected("archive"));
   document.getElementById("newEmail")?.addEventListener("click", openNewEmail);
-  document.getElementById("secMail")?.addEventListener("click", () => {
-    if (meetingsView?.isActive()) void selectAccountFilter(null);
-  });
-  document.getElementById("secMeet")?.addEventListener("click", () => void meetingsView?.enter("all"));
   document.getElementById("newMeeting")?.addEventListener("click", () => meetingsView?.openNewMeeting());
 
-  // "Nova gravação" pedida de fora da janela abre aqui o Preparar; "Revisar" no painel abre a reunião.
+  // "Nova gravação" pedida de fora da janela abre uma página; "Abrir a página" na janelinha abre a reunião.
   void meetingsApi.onOpenNewMeeting((mode) => meetingsView?.openNewMeeting(mode ?? undefined));
   void meetingsApi.onOpenMeeting((id) => meetingsView?.openMeeting(id));
   // "Fila" no menu da bandeja abre a Fila de trabalhos.
   void meetingsApi.onOpenDrawer(() => meetingsView?.openQueue());
   // "Sair" na bandeja com gravação em andamento.
-  void meetingsApi.onConfirmQuit(async () => {
-    const ok = await openNoticeDialog({
-      title: "Sair do Pauta",
-      lead: "Há uma gravação em andamento. Sair encerra a gravação; o que já foi gravado fica salvo neste computador.",
-      details: [],
-      safeLabel: "Continuar gravando",
-      actionLabel: "Encerrar e sair",
-      actionStyle: "danger",
-    });
-    if (ok) await meetingsApi.quitApp().catch(() => {});
-  });
+  void meetingsApi.onConfirmQuit(() => void quit());
   document.getElementById("syncBtn")?.addEventListener("click", () => void triggerSync());
   document.getElementById("addAcct")?.addEventListener("click", () => accountModal.open());
 
@@ -674,22 +557,29 @@ async function bootstrap(): Promise<void> {
     }, 140);
   });
 
-  setupMenus({
-    openNewEmail,
-    openAddAccount: () => accountModal.open(),
-    openPrefs: () => void openPrefs(),
-    openAbout,
-    focusSearch,
-    meetings: (action) => {
-      if (action === "meet-all") void meetingsView?.enter("all");
-      else if (action === "meet-pending") void meetingsView?.enter("pending");
-      else if (action === "meet-queue") meetingsView?.openQueue();
-      else if (action === "meet-norms") meetingsView?.openNorms();
-      else if (action === "meet-training") meetingsView?.openTraining();
-      else if (action === "meet-openai") meetingsView?.openOpenAi();
-      else if (action === "meet-delete") meetingsView?.deleteCurrent();
-    },
-  });
+  const onClick = (id: string, run: () => void) => document.getElementById(id)?.addEventListener("click", run);
+  onClick("navNorms", () => meetingsView?.openNorms());
+  onClick("navTraining", () => meetingsView?.openTraining());
+  onClick("navPrefs", () => void openPrefs());
+  onClick("navMore", () =>
+    openMenu(document.getElementById("navMore")!, [
+      { label: "Fila de trabalhos", run: () => meetingsView?.openQueue() },
+      { label: "OpenAI e custos…", run: () => meetingsView?.openOpenAi() },
+      null,
+      { label: "Novo e-mail…", run: openNewEmail },
+      { label: "Adicionar conta…", run: () => accountModal.open() },
+      { label: "Sincronizar e-mails", disabled: state.syncing || !state.accounts.length, run: () => void triggerSync() },
+      null,
+      { label: "Atalhos de teclado", run: showShortcuts },
+      {
+        label: "Abrir pasta de logs",
+        run: () => void api.openLogsFolder().catch((err) => showAlertDialog("Pasta de logs", typeof err === "string" ? err : String(err))),
+      },
+      { label: "Sobre o Pauta", run: openAbout },
+      null,
+      { label: "Sair", run: () => void quit() },
+    ]),
+  );
 
   setupShortcuts({
     onNext: () => moveSelection(1),
@@ -726,8 +616,6 @@ async function bootstrap(): Promise<void> {
       }
     },
   });
-
-  window.setInterval(() => renderStatusBar(), 30_000);
 
   try {
     // O Pauta abre em Reuniões.

@@ -25,7 +25,6 @@ export interface AppState {
   messages: MessageSummary[];
   selectedMessageId: string | null;
   selectedDetail: MessageDetail | null;
-  stampAnimateMessageId: string | null;
   showImagesForMessageIds: Set<string>;
   syncing: boolean;
 }
@@ -45,7 +44,6 @@ export const state: AppState = {
   messages: [],
   selectedMessageId: null,
   selectedDetail: null,
-  stampAnimateMessageId: null,
   showImagesForMessageIds: new Set<string>(),
   syncing: false,
 };

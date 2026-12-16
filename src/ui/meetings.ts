@@ -1,11 +1,19 @@
 import {
+  SILENT_MIC,
   citationText,
+  formatClock,
   isDemo,
   jobIsOpen,
   jobPosition,
+  liveElapsed,
+  loudness,
   meetingsApi as mapi,
+  note,
   onJobs,
-  type CreateMeetingInput,
+  recordedAt,
+  titleOf,
+  DEFAULT_TITLE,
+  type Deepening,
   type EngineId,
   type EngineInfo,
   type Job,
@@ -27,8 +35,10 @@ import {
 } from "../meetingsApi";
 import { state } from "../state";
 import { escapeHtml as esc } from "./marks";
+import { openMenu } from "./menu";
+import { createNotes, type NotesEditor } from "./notes";
 import { openNoticeDialog } from "./noticeDialog";
-import { hideErrorToast } from "./toast";
+import { hideErrorToast, type ToastAction } from "./toast";
 
 export interface MeetingsHooks {
   /** Entrou na seção: limpar a seleção de e-mail e desativar as ações de e-mail. */
@@ -38,65 +48,84 @@ export interface MeetingsHooks {
   /** Abre o compositor com rascunho (nunca envia). `onSent` roda só se o diretor enviar. */
   openDraft: (draft: Draft, onSent: () => Promise<void>) => void;
   /** Aviso curto; com `"error"` fica na tela, acima dos modais, até o usuário fechar. */
-  toast: (text: string, kind?: "info" | "error") => void;
+  toast: (text: string, kind?: "info" | "error", action?: ToastAction) => void;
   /** Erro que precisa de atenção: mesma janela de alerta usada nos e-mails. */
   alert: (title: string, text: string) => void;
   openPrefs: () => void;
 }
 
-type Step = "preparar" | "gravar" | "revisar";
 type Screen = "list" | "meeting";
-/** Reunião nova, ainda no Preparar: nada foi gravado nem criado no banco. */
-interface NewDraft {
-  client: string;
-  title: string;
-  mode: MeetingMode;
-  notice: string;
-  detected: Platform | null;
-  busy: boolean;
-}
+/** Visões da lista de reuniões. */
+type View = "all" | "client" | "pending";
 
 const PNAME: Record<Platform, string> = {
   meet: "Google Meet", teams: "Microsoft Teams", zoom: "Zoom", whatsapp: "WhatsApp", presencial: "Presencial", outra: "Chamada",
 };
+
+/** "Onde" na página: o programa da chamada, ou a sala. */
+const WHERE: [Platform, string][] = [
+  ["teams", "Microsoft Teams, neste PC"], ["meet", "Google Meet, neste PC"], ["zoom", "Zoom, neste PC"],
+  ["whatsapp", "WhatsApp, neste PC"], ["outra", "Outra chamada, neste PC"], ["presencial", "Na sala, presencial"],
+];
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 const ddmm = (iso: string) => new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 const dayKey = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
-/** Duração real: segundos abaixo de 1 min (uma queda em 3 s não vira "1 min"). */
-export const formatDuration = (startedIso: string, endedIso: string): string => {
-  const s = Math.max(0, Math.round((new Date(endedIso).getTime() - new Date(startedIso).getTime()) / 1000));
-  if (s < 60) return `${s} s`;
-  const min = Math.round(s / 60);
-  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min`;
-};
+const longDate = (iso: string) => `${new Date(iso).toLocaleDateString("pt-BR", { day: "numeric", month: "long" })}, ${hhmm(iso)}`;
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 const icon = (id: string) => `<svg class="i" aria-hidden="true"><use href="#${id}"/></svg>`;
-const mark = (p: Platform) => `<span class="mark" title="${PNAME[p]}"><svg aria-hidden="true"><use href="#p-${p}"/></svg></span>`;
+const tag = (color: "red" | "amber" | "green" | "blue" | "gray", text: string) => `<span class="tag ${color}">${text}</span>`;
+/** A fonte aparece logo abaixo da resposta: os marcadores [n] só atrapalham a leitura. */
+const plain = (s: string) => s.replace(/\s*\[\d+\]/g, "");
 const isTranscribe = (j: Job) => j.kind === "transcribe_recording" || j.kind === "transcribe_director";
 type Draft = { to: string; subject: string; body: string; account_id?: string };
+
+const NOT_LIVE: LiveSnapshot = { meeting_id: null, paused: false, stopping: false, client: "", started_at: 0, paused_ms: 0, record_only: false, gaps: [] };
+
+/** Troca o HTML só se mudou: o foco e a rolagem do que está na tela não se perdem. */
+const painted = new WeakMap<HTMLElement, string>();
+function put(el: HTMLElement, html: string): boolean {
+  if (painted.get(el) === html) return false;
+  painted.set(el, html);
+  el.innerHTML = html;
+  return true;
+}
 
 export function setupMeetings(hooks: MeetingsHooks) {
   let active = false;
   let screen: Screen = "list";
-  let filter: "all" | "pending" = "all";
+  let view: View = "all";
   let search = "";
   let list: MeetingSummary[] = [];
-  let allCount = 0;
+  /** Todas as reuniões, sem a busca: contagens e Recentes. */
+  let all: MeetingSummary[] = [];
   /** Fila de trabalhos (transcrição da gravação, download do modelo), sempre atual. */
   let jobs: Job[] = [];
   /** Motores e preferências de transcrição (nomes dos motores na fila e no andamento). */
   let tinfo: TranscriptionInfo | null = null;
 
-  // tela da reunião
+  // ---------- estado da página ----------
+  /** A página aberta. Página nova: `summary.id` fica vazio até haver o que guardar. */
   let current: MeetingDetail | null = null;
-  let draft: NewDraft | null = null;
-  let step: Step = "preparar";
-  /** O carimbo "Gravada" bate uma vez, ao encerrar. */
-  let stampFor: string | null = null;
+  let editor: NotesEditor | null = null;
+  /** Aviso LGPD da próxima gravação. */
+  let notice = "";
+  /** O usuário escolheu onde é a reunião: a detecção do programa não mexe mais. */
+  let whereChosen = false;
+  let starting = false;
+  /** Na janela estreita o painel fica embaixo da página: só abre a pedido. */
+  let peekOpen = innerWidth > 980;
+  let tab: "perguntas" | "conversa" = "perguntas";
+  /** Perguntas já vistas nesta página: as novas acendem a aba. */
+  let seen = 0;
+  /** Fala destacada depois de clicar na hora de uma anotação. */
+  let hit: string | null = null;
   let txSearch = "";
+  const deep = new Map<string, { open: boolean; loading?: boolean; error?: string; data?: Deepening }>();
+  /** Reuniões com o pedido da ata copiado: a página espera o rascunho do Claude. */
+  const asked = new Map<string, string>();
   let editingMinutes = false;
   /** Texto da ata ainda não salvo, por reunião: sobrevive a troca de etapa e a redesenhos. */
   const minutesDraft = new Map<string, string>();
@@ -105,25 +134,25 @@ export function setupMeetings(hooks: MeetingsHooks) {
   let returnTo: { meetingId: string; title: string; mailId: string } | null = null;
   const showErr = (e: unknown) => hooks.alert("Não foi possível concluir", errText(e));
 
-  // estado ao vivo
-  let liveId: string | null = null;
-  let livePaused = false;
-  /** Só grava (sem chave ou sem ao vivo): o motor local transcreve ao encerrar. */
-  let liveRecordOnly = false;
-  let liveStart = 0;
-  // Tempo pausado não conta no relógio; "Encerrando" vale do clique até o fim chegar.
-  let pausedMs = 0;
-  let pausedAt = 0;
-  let liveStopping = false;
-  let livePartial = "";
+  // ---------- estado ao vivo ----------
+  let snap: LiveSnapshot = NOT_LIVE;
+  let snapAt = Date.now();
+  let livePartial: { origin: string; text: string } | null = null;
+  /** Perguntas com a resposta ainda sendo buscada. */
+  let searching: { excerpt: string; at_iso: string }[] = [];
+  let micSilent = false;
+  /** "Continuar gravando" clicado enquanto a gravação ainda encerrava. */
+  let resumeId: string | null = null;
   let budgetWarned = false;
-  /** Encerrar armado: o 1º clique mostra "Confirmar" por 3 s; o 2º encerra. */
-  let armedUntil = 0;
+  const isLive = (id?: string) => Boolean(snap.meeting_id) && (id === undefined || snap.meeting_id === id);
+  const liveHere = () => Boolean(current?.summary.id) && isLive(current!.summary.id);
+  const liveClock = () => formatClock(liveElapsed(snap, snapAt));
 
   const bodyEl = $("#body");
-  const rowsEl = $("#rows");
   const viewEl = $("#meetView");
-  const seg = $("#stepSeg");
+  const peekEl = $("#peek");
+  const streamEl = $("#stream");
+  const dockEl = $("#dockWrap");
 
   const engineName = (id: string | null | undefined) =>
     tinfo?.engines.find((e) => e.id === id)?.name ?? (id === "openai" ? "OpenAI" : "Transcrição");
@@ -135,7 +164,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
   const jobEngine = (j: Job) => (j.kind === "download_model" && j.arg !== "parakeet" ? "whisper_cpu" : j.arg);
   const openDownload = (engine?: string) =>
     jobs.find((j) => j.kind === "download_model" && jobIsOpen(j) && (!engine || jobEngine(j) === engine)) ?? null;
-  const localReady = () => Boolean(tinfo?.engines.some((e) => e.id !== "openai" && e.downloaded));
 
   /** Pede o consentimento, escolhe o motor e põe o download na fila. `false` = não baixou. */
   async function offerDownload(e: { id: LocalEngineId; name: string; approx_mb: number }, then = ""): Promise<boolean> {
@@ -159,27 +187,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
   let checkedCreditsAt = 0;
   let checkingCredits = false;
   const downloadingHtml = (job: Job) =>
-    `<span class="muted">Baixando o ${esc(engineName(jobEngine(job)))}: <span class="num">${pctOf(job)}%</span></span>`;
-  const readyHtml = () => {
-    if (!ready?.message) return "";
-    const job = openDownload();
-    const dl = ready.download;
-    const acts = [
-      job
-        ? downloadingHtml(job)
-        : dl
-          ? `<button class="btn" type="button" data-ready="download">Baixar o ${esc(dl.name)} (${dl.approx_mb} MB)</button>`
-          : "",
-      ready.no_credits
-        ? `<button class="link" type="button" data-ready="credits"${checkingCredits ? " disabled" : ""}>${checkingCredits ? "Conferindo…" : "Conferir os créditos de novo"}</button>`
-        : "",
-    ].filter(Boolean);
-    return `<p class="${ready.outcome === "none" ? "warn-line" : "notice-line"}" role="status">${esc(ready.message)}</p>${acts.length ? `<div class="acts">${acts.join("")}</div>` : ""}`;
-  };
-  function paintReady() {
-    const el = document.getElementById("readyLine");
-    if (el) el.innerHTML = readyHtml();
-  }
+    `<span>Baixando o ${esc(engineName(jobEngine(job)))}: <span class="num">${pctOf(job)}%</span></span>`;
+  const paintReady = () => paintTop();
   async function loadReady() {
     ready = await mapi.getReadiness().catch(() => ready);
     paintReady();
@@ -214,37 +223,23 @@ export function setupMeetings(hooks: MeetingsHooks) {
   // ---------- teste de som ----------
   /** Nível de agora e se cada canal já captou algum som neste teste. */
   let sound: { on: boolean; level: SoundLevel; mic: boolean; computer: boolean } | null = null;
-  /** De 0 a 100, em decibéis: fala baixa já aparece e fala alta não estoura. */
-  const loud = (rms: number) => (rms > 0 ? Math.round(Math.max(6, Math.min(100, ((20 * Math.log10(rms) + 50) / 45) * 100))) : 0);
   const channelHtml = (id: "mic" | "computer", name: string, silent: string) => {
     const s = sound!;
     const state = s[id]
       ? `<span class="ok-line">${icon("i-check")}Com som</span>`
       : `<span class="${s.on ? "muted" : "warn-line"}">${s.on ? "Sem som ainda" : silent}</span>`;
-    return `<div class="level"><span>${name}</span><span class="meter"><i data-level="${id}" style="width:${loud(s.level[id] ?? 0)}%"></i></span>${state}</div>`;
+    return `<div class="level"><span>${name}</span><span class="meter"><i data-level="${id}"></i></span>${state}</div>`;
   };
-  const soundHtml = () => {
-    const hint = !sound
-      ? "Confira se a gravação está ouvindo você."
-      : !sound.on
-        ? "Teste encerrado."
-        : sound.level.computer === null
-          ? "Fale algo."
-          : "Fale algo e toque um som no computador.";
-    return `<div class="opt"><span>Som</span><span class="muted">${hint}</span><button class="link" type="button" data-sound="${sound?.on ? "stop" : "start"}">${sound?.on ? "Parar" : sound ? "Testar de novo" : "Testar"}</button></div>${
-      sound
-        ? `<div class="levels" role="status">${channelHtml("mic", "Microfone", "Sem som. Fale mais perto ou troque o microfone.")}${sound.level.computer === null ? "" : channelHtml("computer", "Computador", "Sem som. Confira a saída de áudio do Windows.")}</div>`
-        : ""
-    }`;
-  };
-  function paintSound() {
-    const el = document.getElementById("soundLine");
-    if (el) el.innerHTML = soundHtml();
-  }
+  const soundHtml = () =>
+    sound
+      ? `<div class="levels" role="status">${channelHtml("mic", "Microfone", "Sem som. Fale mais perto ou troque o microfone.")}${
+          sound.level.computer === null ? "" : channelHtml("computer", "Computador", "Sem som. Confira a saída de áudio do Windows.")
+        }${sound.on ? `<p class="muted">${sound.level.computer === null ? "Fale algo." : "Fale algo e toque um som no computador."}</p>` : ""}</div>`
+      : "";
   async function startSound() {
-    const remote = draft?.mode === "remota";
+    const remote = current?.summary.platform !== "presencial";
     sound = { on: true, level: { mic: 0, computer: remote ? 0 : null, done: false }, mic: false, computer: false };
-    paintSound();
+    paintTop();
     try {
       await mapi.startSoundTest(remote ? "remota" : "presencial");
     } catch (e) {
@@ -252,25 +247,23 @@ export function setupMeetings(hooks: MeetingsHooks) {
       hooks.toast(`Não foi possível testar o som: ${errText(e)}`, "error");
     }
   }
-  /** Sair da tela, trocar o lugar da reunião ou o microfone encerra o teste. */
+  /** Sair da página, trocar o lugar da reunião ou o microfone encerra o teste. */
   function dropSound() {
     if (sound?.on) void mapi.stopSoundTest().catch(() => {});
     sound = null;
-    paintSound();
+    paintTop();
   }
   void mapi.onSoundLevel((l) => {
     if (!sound?.on) return;
-    if (!document.getElementById("soundLine")) return dropSound();
-    const before = `${sound.mic} ${sound.computer}`;
+    if (!document.getElementById("startBox")) return dropSound();
     sound.level = l;
     sound.mic ||= l.mic > 0;
     sound.computer ||= (l.computer ?? 0) > 0;
     sound.on = !l.done;
-    // Só o medidor muda a cada instante; o resto, quando um canal começa a captar ou no fim.
-    if (l.done || before !== `${sound.mic} ${sound.computer}`) return paintSound();
+    paintTop();
     for (const id of ["mic", "computer"] as const) {
-      const bar = document.querySelector<HTMLElement>(`#soundLine [data-level="${id}"]`);
-      if (bar) bar.style.width = `${loud(l[id] ?? 0)}%`;
+      const bar = document.querySelector<HTMLElement>(`#startBox [data-level="${id}"]`);
+      if (bar) bar.style.width = `${loudness(l[id] ?? 0)}%`;
     }
   });
   document.addEventListener("click", (e) => {
@@ -283,7 +276,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
   let pending: PendingRecordings | null = null;
   const pendingHtml = () => {
     const n = pending?.items.length ?? 0;
-    if (!n || filter !== "all" || search) return "";
+    if (!n || search) return "";
     const job = openDownload();
     const eng = pending!.engine;
     const act = eng
@@ -344,12 +337,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
   // ---------- microfone ----------
   /** O microfone que a gravação vai usar, com o aviso quando ele não serve. */
   let mic: MicrophoneInfo | null = null;
-  const micLineHtml = () =>
-    !mic
-      ? ""
-      : `<div class="opt"><span>Microfone</span><span class="mic-name">${esc(mic.in_use ?? "Nenhum")}</span><button class="link" type="button" data-mic-change>Trocar…</button></div>${
-          mic.warning ? `<p class="warn-line" role="alert">${esc(mic.warning)}</p>` : ""
-        }`;
   const micPrefHtml = () => {
     if (!mic) return `<p class="muted">Não foi possível listar os microfones.</p>`;
     const lost = mic.chosen && !mic.chosen_connected ? mic.chosen : null;
@@ -359,8 +346,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
   };
   /** Redesenha só os trechos do microfone: o que está sendo digitado na tela não se perde. */
   function paintMic() {
-    const line = document.getElementById("micLine");
-    if (line) line.innerHTML = micLineHtml();
+    paintTop();
     const pref = document.getElementById("micPref");
     if (pref) {
       const focused = document.activeElement?.id === "micSel";
@@ -392,179 +378,191 @@ export function setupMeetings(hooks: MeetingsHooks) {
   });
   // Conectar ou tirar um headset aparece sozinho enquanto o microfone está à vista.
   window.setInterval(() => {
-    if (document.hasFocus() && (document.getElementById("micLine") || document.querySelector("dialog[open] #micPref"))) void loadMic();
+    if (!document.hasFocus()) return;
+    const box = document.getElementById("startBox");
+    if (box || document.querySelector("dialog[open] #micPref")) void loadMic();
+    if (box && !whereChosen) void detectWhere();
   }, 3000);
 
   // ---------- modo e cromo ----------
   type Mode = "mail" | "meetings" | "meeting";
   const mode = (): Mode => (!active ? "mail" : screen === "meeting" ? "meeting" : "meetings");
+  const pageTitle = () => (current && titleOf(current.summary)) || "Sem título";
 
-  function setNavCurrent() {
-    document.querySelectorAll<HTMLButtonElement>("[data-meetings]").forEach((b) => {
-      if (active && b.dataset.meetings === (screen === "meeting" ? "all" : filter)) b.setAttribute("aria-current", "true");
-      else b.removeAttribute("aria-current");
-    });
-  }
-
-  /** Troca tudo o que é da seção: barra de ferramentas, cabeçalho da lista, busca e títulos. */
+  /** Troca tudo o que é da seção: barra do topo, busca, painel da direita e títulos. */
   function applyChrome() {
     const m = mode();
-    bodyEl.classList.toggle("mode-mail", m === "mail");
-    bodyEl.classList.toggle("mode-meetings", m === "meetings");
-    bodyEl.classList.toggle("mode-meeting", m === "meeting");
-    viewEl.hidden = m !== "meeting";
-    $("#mailHead").hidden = m !== "mail";
-    document.querySelectorAll<HTMLElement>("#toolbar [data-view]").forEach((el) => {
-      el.hidden = !el.dataset.view!.split(" ").includes(m);
-    });
+    for (const x of ["mail", "meetings", "meeting"]) bodyEl.classList.toggle(`mode-${x}`, m === x);
+    document.querySelectorAll<HTMLElement>("[data-view]").forEach((el) => (el.hidden = !el.dataset.view!.split(" ").includes(m)));
     const q = $<HTMLInputElement>("#q");
-    q.placeholder = m === "mail" ? "Buscar nas contas" : "Buscar nas reuniões";
-    q.setAttribute("aria-label", m === "mail" ? "Buscar e-mails" : "Buscar reuniões");
-    if (m !== "meeting") q.value = m === "mail" ? state.search : search;
-    rowsEl.setAttribute("aria-label", m === "mail" ? "E-mails" : "Reuniões");
-    $("section.list").setAttribute("aria-label", m === "mail" ? "Caixa de entrada" : "Reuniões");
-    $("#secMail").setAttribute("aria-pressed", String(m === "mail"));
-    $("#secMeet").setAttribute("aria-pressed", String(m !== "mail"));
-    document.querySelectorAll<HTMLButtonElement>('[data-action="sort-date"], [data-action="sort-sender"]').forEach((b) => {
-      b.disabled = m !== "mail";
+    q.placeholder = m === "mail" ? "Buscar nos e-mails" : "Buscar nas reuniões";
+    q.setAttribute("aria-label", q.placeholder);
+    if (document.activeElement !== q) q.value = m === "mail" ? state.search : search;
+    document.querySelectorAll<HTMLButtonElement>("[data-meetings]").forEach((b) => {
+      if (m === "meetings" && b.dataset.meetings === (view === "pending" ? "pending" : "all")) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
     });
-    const del = document.querySelector<HTMLButtonElement>('[data-action="meet-delete"]');
-    if (del) del.disabled = !(m === "meeting" && current && current.summary.id !== liveId);
-    if (m !== "mail") {
-      const where = m === "meeting" ? meetingTitle() : filter === "pending" ? "Perguntas pendentes" : "Reuniões";
-      $("#winTitle").textContent = where;
-      $("main.window").setAttribute("aria-label", `Pauta — ${where}`);
-      document.title = `Pauta — ${where}`;
-      $("#stat").textContent = `${allCount} ${plural(allCount, "reunião", "reuniões")}`;
-    } else {
-      $("main.window").setAttribute("aria-label", "Pauta — Entrada");
-      document.title = "Pauta — Entrada";
-    }
-    setNavCurrent();
-    renderSegment();
+    $("#crumbHome").hidden = m !== "meeting";
+    if (m !== "mail") $("#winTitle").textContent = m === "meeting" ? pageTitle() : "Reuniões";
+    document.title = `Pauta — ${$("#winTitle").textContent}`;
+    paintRecents();
+    paintPeek();
+    paintDock();
   }
 
-  const meetingTitle = () =>
-    current ? current.summary.client_name || current.summary.title : draft?.client.trim() || "Nova gravação";
+  function paintRecents() {
+    const open = mode() === "meeting" ? current?.summary.id : "";
+    put(
+      $("#recents"),
+      all
+        .slice(0, 6)
+        .map((m) => `<li><button type="button" data-act="open" data-mid="${esc(m.id)}"${m.id === open ? ' aria-current="true"' : ""}>${icon("i-page")}<span class="label">${esc((m.id === open && titleOf(current!.summary)) || titleOf(m) || m.client_name || "Sem título")}</span></button></li>`)
+        .join(""),
+    );
+    $("#recentsHead").hidden = !all.length;
+  }
 
   async function enter(f: "all" | "pending") {
+    await leavePage();
     active = true;
     screen = "list";
-    draft = null;
+    view = f;
     state.view = "meetings";
-    filter = f;
     hooks.onEnter();
     applyChrome();
+    renderList();
     await refresh();
   }
 
   function leave() {
     if (!active) return;
+    void leavePage();
     active = false;
     state.view = "mail";
     applyChrome();
   }
 
+  /** Antes de sair da página: guarda o que falta e para o teste de som. */
+  async function leavePage() {
+    dropSound();
+    const saving = flushPage();
+    current = null;
+    editor = null;
+    await saving;
+  }
+
   // ---------- lista ----------
   async function refresh() {
     try {
-      list = await mapi.listMeetings(search, filter === "pending");
+      list = await mapi.listMeetings(search, false);
     } catch (e) {
       list = [];
       showErr(e);
     }
-    await updateCounts(filter === "all" && !search ? list : undefined);
-    if (active && screen === "list") renderList();
-    if (active) applyChrome();
+    await updateCounts(search ? undefined : list);
+    if (mode() === "meetings") renderList();
     if (active) void loadPending();
   }
 
   async function updateCounts(known?: MeetingSummary[]) {
-    try {
-      const all = known ?? (await mapi.listMeetings("", false));
-      allCount = all.length;
-      const pend = all.reduce((n, m) => n + m.pending_questions, 0);
-      $("#meetPendCount").textContent = pend ? String(pend) : "";
-      if (active) $("#stat").textContent = `${allCount} ${plural(allCount, "reunião", "reuniões")}`;
-    } catch {
-      /* contagem é só informativa */
-    }
+    all = known ?? (await mapi.listMeetings("", false).catch(() => all));
+    const pend = all.reduce((n, m) => n + m.pending_questions, 0);
+    $("#meetPendCount").textContent = pend ? String(pend) : "";
+    paintRecents();
   }
 
-  /** Um estado só por linha, o mais importante. */
-  function stateOf(m: MeetingSummary) {
-    if (m.id === liveId) {
-      return `<span class="st rec"><span class="live${livePaused ? " paused" : ""}" aria-hidden="true"></span>${liveStateLabel()} <span class="num" data-liveclock>${liveClock()}</span></span>`;
+  const untranscribed = (m: MeetingSummary) => m.recorded && Boolean(m.ended_at) && !m.turns_count && !isLive(m.id);
+  /** Uma situação só, a mais importante. */
+  function situation(m: MeetingSummary, took = ""): string {
+    if (isLive(m.id)) {
+      if (snap.stopping) return tag("gray", "Encerrando");
+      return tag(snap.paused ? "amber" : "red", snap.paused ? "Pausada" : "Gravando");
     }
+    if (!m.recorded) return tag("gray", "Não gravada");
     const j = jobs.find((x) => x.meeting_id === m.id && isTranscribe(x) && jobIsOpen(x));
-    if (j) return `<span class="st">${j.state === "queued" ? "Na fila para transcrever" : `Transcrevendo <span class="num">${pctOf(j)}%</span>`}</span>`;
-    if (m.pending_questions > 0) return `<span class="st warn">${m.pending_questions} ${plural(m.pending_questions, "pergunta")}</span>`;
-    if (m.minutes_approved) return `<span class="st ok">${icon("i-check")}Ata aprovada</span>`;
-    return `<span class="st"></span>`;
+    if (j) return tag("blue", j.state === "queued" ? "Na fila para transcrever" : `Transcrevendo <span class="num">&nbsp;${pctOf(j)}%</span>`);
+    if (m.minutes_approved) return tag("green", "Ata aprovada");
+    if (untranscribed(m)) return tag("blue", "Sem transcrição");
+    return tag("gray", `Gravada${took ? `, ${took}` : ""}`);
+  }
+
+  function whenOf(iso: string): string {
+    const k = dayKey(new Date(iso));
+    const today = dayKey(new Date());
+    if (k === today) return `Hoje, ${hhmm(iso)}`;
+    if (k === dayKey(new Date(Date.now() - 86_400_000))) return `Ontem, ${hhmm(iso)}`;
+    const other = new Date(iso).getFullYear() !== new Date().getFullYear();
+    return new Date(iso).toLocaleDateString("pt-BR", { day: "numeric", month: "short", ...(other ? { year: "numeric" } : {}) });
   }
 
   function renderList() {
-    const today = dayKey(new Date());
-    const groups: [string, MeetingSummary[]][] = [
-      ["Hoje", []],
-      ["Próximas", []],
-      ["Anteriores", []],
-    ];
-    for (const m of list) {
-      const k = dayKey(new Date(m.started_at));
-      groups[k === today ? 0 : k > today ? 1 : 2][1].push(m);
-    }
-    // Próximas: a mais perto primeiro.
-    groups[1][1].sort((a, b) => a.started_at.localeCompare(b.started_at));
-    const html = groups
-      .filter(([, l]) => l.length)
-      .map(
-        ([title, l], gi) =>
-          `<div class="group">${title}</div>${l
-            .map(
-              (m) => `<button type="button" class="row meet-row" data-mid="${esc(m.id)}">${mark(m.platform)}
-                <span class="cli">${esc(m.client_name || "Sem cliente")}</span>
-                <span class="subj">${esc(m.title)}</span>
-                ${stateOf(m)}
-                <span class="when num">${gi === 0 ? hhmm(m.started_at) : `${ddmm(m.started_at)} ${hhmm(m.started_at)}`}</span></button>`,
-            )
-            .join("")}`,
-      )
-      .join("");
-    rowsEl.innerHTML =
-      `<div id="pendBar">${pendingHtml()}</div>` +
-      (html ||
-        (search
-          ? `<div class="empty"><strong>Nada para “${esc(search)}”</strong><button class="btn" type="button" id="meetClearSearch">Limpar busca</button></div>`
-          : `<p class="empty-line">${filter === "pending" ? "Nenhuma pergunta pendente." : "Nenhuma reunião. Comece uma em Nova gravação."}</p>`));
-    const clr = document.getElementById("meetClearSearch");
-    if (clr) clr.onclick = () => clearSearch();
-    rowsEl.querySelectorAll<HTMLElement>("[data-mid]").forEach((row) => {
-      row.onclick = () => void openMeeting(row.dataset.mid!);
-    });
+    const row = (m: MeetingSummary) =>
+      `<tr tabindex="0" data-act="open" data-mid="${esc(m.id)}"><td>${esc(titleOf(m) || "Sem título")}</td><td>${esc(m.client_name || "")}</td><td class="muted">${whenOf(m.started_at)}</td><td>${situation(m)}</td><td class="num">${m.pending_questions || ""}</td></tr>`;
+    const shown = view === "pending" ? list.filter((m) => m.pending_questions > 0 || untranscribed(m)) : list;
+    let rows: string;
+    if (view === "client") {
+      const names = [...new Set(shown.map((m) => m.client_name))].sort((a, b) => (a ? (b ? a.localeCompare(b, "pt-BR") : -1) : 1));
+      rows = names
+        .map((c) => `<tr class="g"><td colspan="5">${esc(c || "Sem cliente")}</td></tr>${shown.filter((m) => m.client_name === c).map(row).join("")}`)
+        .join("");
+    } else rows = shown.map(row).join("");
+    const views: [View, string][] = [["all", "Todas"], ["client", "Por cliente"], ["pending", "Com pendência"]];
+    const empty = search
+      ? `<p class="empty-line">Nada para “${esc(search)}”. <button class="link" type="button" data-act="clear-search">Limpar a busca</button></p>`
+      : `<p class="empty-line">${view === "pending" ? "Nada pendente." : "Nenhuma reunião ainda. Comece por Nova reunião."}</p>`;
+    const changed = put(
+      viewEl,
+      `<div class="wide"><div class="head"><h1 class="title">Reuniões</h1><button class="btn primary" type="button" data-act="new">${icon("i-plus")}Nova reunião</button></div>
+        <div id="pendBar"></div>
+        <div class="views" role="tablist">${views.map(([v, t]) => `<button type="button" role="tab" data-act="view" data-v="${v}" aria-selected="${view === v}">${t}</button>`).join("")}</div>
+        ${rows ? `<table class="meets"><thead><tr><th>Assunto</th><th>Cliente</th><th>Quando</th><th>Situação</th><th>Perguntas</th></tr></thead><tbody>${rows}</tbody></table>` : empty}</div>`,
+    );
+    if (changed) paintPending();
   }
 
   /** Teclado (j/k, setas): anda o foco pelas linhas da lista. */
   function move(delta: number) {
     if (mode() !== "meetings") return;
-    const rows = [...rowsEl.querySelectorAll<HTMLButtonElement>("[data-mid]")];
+    const rows = [...viewEl.querySelectorAll<HTMLElement>("tr[data-mid]")];
     if (!rows.length) return;
-    const i = rows.indexOf(document.activeElement as HTMLButtonElement);
+    const i = rows.indexOf(document.activeElement as HTMLElement);
     const next = i === -1 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, i + delta));
     rows[next].focus();
     rows[next].scrollIntoView({ block: "nearest" });
   }
 
   function clearSearch() {
+    if (!search) return;
     search = "";
-    if (active && screen === "list") {
-      $<HTMLInputElement>("#q").value = "";
-      void refresh();
+    $<HTMLInputElement>("#q").value = "";
+    if (mode() === "meetings") void refresh();
+  }
+
+  // ---------- página: abrir, guardar e sair ----------
+  function showPage(d: MeetingDetail) {
+    active = true;
+    state.view = "meetings";
+    hooks.onEnter();
+    current = d;
+    screen = "meeting";
+    txSearch = "";
+    hit = null;
+    editingMinutes = false;
+    whereChosen = Boolean(d.summary.id);
+    seen = d.questions.length;
+    tab = "perguntas";
+    searching = liveHere() ? searching : [];
+    mountPage();
+    applyChrome();
+    viewEl.scrollTop = 0;
+    if (!d.summary.recorded) {
+      void loadStart();
     }
   }
 
-  // ---------- tela da reunião ----------
-  async function openMeeting(id: string, want?: Step) {
+  async function openMeeting(id: string) {
+    // A página aberta é guardada antes de ser lida de novo.
+    await flushPage();
     let d: MeetingDetail;
     try {
       d = await mapi.getMeeting(id);
@@ -572,190 +570,355 @@ export function setupMeetings(hooks: MeetingsHooks) {
       showErr(e);
       return;
     }
-    if (!active) {
-      active = true;
-      state.view = "meetings";
-      hooks.onEnter();
+    if (current?.summary.id !== id) dropSound();
+    showPage(d);
+  }
+
+  /** Página nova. Só vai para o banco quando há o que guardar, ou ao gravar. */
+  async function openNewMeeting(preset?: MeetingMode) {
+    await leavePage();
+    const now = new Date().toISOString();
+    showPage({
+      summary: {
+        id: "", title: DEFAULT_TITLE, client_name: "", platform: preset === "remota" ? "outra" : "presencial", mode: preset ?? "presencial",
+        started_at: now, ended_at: null, scope: "", cost_usd: 0, client_key: null, expires_at: now, pending_questions: 0, total_questions: 0,
+        turns_count: 0, end_reason: null, minutes_approved: false, recorded: false,
+      },
+      participants: [], consent: null, turns: [], questions: [], minutes: null, related_emails: [], notes: [], gaps: [],
+    });
+    whereChosen = preset === "presencial";
+    $("#title", viewEl).focus();
+    if (!whereChosen) void detectWhere();
+  }
+
+  /** O que a faixa de começar mostra: microfone, transcrição e o aviso aos participantes. */
+  async function loadStart() {
+    notice = await mapi.getLgpdNotice().catch(() => notice);
+    await Promise.all([loadTinfo(), loadMic(), loadReady()]);
+    // Sem esperar: a página já abriu com o que se sabia.
+    if (ready?.engine === "openai" || ready?.no_credits) void checkCredits();
+  }
+
+  async function detectWhere() {
+    const d = current;
+    const p = await mapi.detectCallPlatform().catch(() => null);
+    if (!p || whereChosen || d !== current || !d || d.summary.platform === p) return;
+    setWhere(p);
+  }
+  function setWhere(p: Platform) {
+    const m = current!.summary;
+    m.platform = p;
+    m.mode = p === "presencial" ? "presencial" : "remota";
+    const sel = document.getElementById("where") as HTMLSelectElement | null;
+    if (sel) sel.value = p;
+    dropSound();
+    if (m.id) later("where", async () => void (await mapi.updateMeetingInfo(m.id, null, p)));
+  }
+
+  /** O que ainda não foi guardado, por campo. */
+  const waiting = new Map<string, { timer: number; run: () => Promise<void> }>();
+  function later(key: string, run: () => Promise<void>, ms = 600) {
+    window.clearTimeout(waiting.get(key)?.timer);
+    waiting.set(key, { run, timer: window.setTimeout(() => void runSave(key), ms) });
+  }
+  async function runSave(key: string) {
+    const w = waiting.get(key);
+    if (!w) return;
+    window.clearTimeout(w.timer);
+    waiting.delete(key);
+    try {
+      await w.run();
+    } catch (e) {
+      hooks.toast(`Não foi possível salvar a página: ${errText(e)}`, "error");
     }
-    current = d;
-    draft = null;
-    screen = "meeting";
-    txSearch = "";
-    editingMinutes = false;
-    step = want ?? (d.summary.id === liveId ? "gravar" : d.summary.ended_at ? "revisar" : "preparar");
-    if (step === "gravar" && d.summary.id !== liveId && !d.summary.ended_at) step = "preparar";
-    applyChrome();
-    renderMeeting();
-    viewEl.scrollTop = 0;
+  }
+  async function flushPage() {
+    await Promise.all([...waiting.keys()].map(runSave));
+  }
+
+  const creating = new WeakMap<MeetingDetail, Promise<string>>();
+  /** Garante a página no banco e devolve o id. */
+  function ensureSaved(d: MeetingDetail): Promise<string> {
+    const m = d.summary;
+    if (m.id) return Promise.resolve(m.id);
+    let p = creating.get(d);
+    if (!p) {
+      p = mapi
+        .createMeeting({
+          title: titleOf(m), client_name: m.client_name, platform: m.platform, mode: m.mode, scope: "", client_key: null, participants: [],
+          consent_confirmed: false, consent_notice_text: "",
+        })
+        .then((s) => {
+          m.id = s.id;
+          m.started_at = s.started_at;
+          void updateCounts();
+          return s.id;
+        });
+      p.catch(() => creating.delete(d));
+      creating.set(d, p);
+    }
+    return p;
   }
 
   async function reloadCurrent() {
-    if (!current) return;
-    try {
-      current = await mapi.getMeeting(current.summary.id);
-    } catch {
-      return;
-    }
-    if (mode() === "meeting") renderMeeting();
+    const id = current?.summary.id;
+    if (!id) return;
+    await flushPage();
+    const d = await mapi.getMeeting(id).catch(() => null);
+    if (!d || current?.summary.id !== id) return;
+    current = d;
+    const t = document.getElementById("title");
+    if (t && document.activeElement !== t) t.textContent = titleOf(d.summary);
+    const c = document.getElementById("client") as HTMLInputElement | null;
+    if (c && document.activeElement !== c) c.value = d.summary.client_name;
+    paintPage();
+    applyChrome();
   }
 
   function backToList() {
-    screen = "list";
-    current = null;
-    draft = null;
-    applyChrome();
-    void refresh();
+    void enter(view === "pending" ? "pending" : "all").then(() => viewEl.scrollTo(0, 0));
   }
 
-  /** Até onde a reunião chegou: etapas futuras ficam desabilitadas. */
-  function reached(): number {
-    if (!current) return 0;
-    if (current.summary.id === liveId) return 1;
-    return current.summary.ended_at ? 2 : 0;
+  // ---------- página: desenho ----------
+  const gaps = () => (liveHere() ? snap.gaps : current!.gaps);
+  /** Tempo da gravação em que algo aconteceu; vazio fora dela. */
+  function recTime(iso: string): string {
+    const m = current?.summary;
+    if (!m?.recorded || Date.parse(iso) < Date.parse(m.started_at)) return "";
+    return formatClock(recordedAt(Date.parse(iso), Date.parse(m.started_at), gaps()));
   }
 
-  function renderSegment() {
-    const r = reached();
-    const isLive = Boolean(current && current.summary.id === liveId);
-    seg.querySelectorAll<HTMLButtonElement>("[data-step]").forEach((b, i) => {
-      b.setAttribute("aria-pressed", String(b.dataset.step === step));
-      b.disabled = i > r;
-    });
-    const dot = seg.querySelector<HTMLElement>(".live")!;
-    dot.hidden = !isLive;
-    dot.classList.toggle("paused", livePaused);
-  }
-
-  function renderMeeting() {
-    if (mode() !== "meeting") return;
-    renderSegment();
-    const keep = viewEl.scrollTop;
-    const txEl = document.getElementById("liveTx");
-    const stick = !txEl || txEl.scrollTop + txEl.clientHeight >= txEl.scrollHeight - 8;
-    viewEl.innerHTML = `<div class="meet-in">${head()}${step === "preparar" ? preparar() : step === "gravar" ? gravar() : revisar()}</div>`;
-    viewEl.scrollTop = keep;
-    const tx = document.getElementById("liveTx");
-    if (tx && stick) tx.scrollTop = tx.scrollHeight;
-    bindMeeting();
-  }
-
-  function head() {
-    if (!current) {
-      const d = draft!;
-      return `<div class="mhead"><div class="tx">
-        <h2><input class="title-input" id="newTitle" placeholder="Assunto" aria-label="Assunto" value="${esc(d.title)}" /></h2>
-        <p class="meta"><input class="client-input" id="newClient" placeholder="Cliente" aria-label="Cliente" value="${esc(d.client)}" /></p></div></div>`;
-    }
-    const m = current.summary;
-    const showStamp = step === "revisar" && Boolean(m.ended_at);
-    const press = showStamp && stampFor === m.id;
-    if (press) stampFor = null;
-    const sep = `<span class="dotsep" aria-hidden="true">·</span>`;
-    return `<div class="mhead"><div class="tx">
-        <h2><button type="button" class="title-edit" id="titleEdit" title="Clique para renomear">${esc(m.title)}</button></h2>
-        <p class="meta">${mark(m.platform)}<span>${esc(m.client_name || "Sem cliente")}</span>${sep}<span>${PNAME[m.platform]}</span>${sep}<span class="num">${ddmm(m.started_at)} ${hhmm(m.started_at)}</span></p>
-        ${m.end_reason ? `<p class="end-reason" role="note">Interrompida: ${esc(m.end_reason)}</p>` : ""}
-      </div>${
-        showStamp
-          ? `<div class="stamp${m.end_reason ? " interrupted" : ""}${press ? " press" : ""}" aria-label="${m.end_reason ? "Interrompida" : "Gravada"} às ${hhmm(m.started_at)}">${m.end_reason ? "Interrompida" : "Gravada"}<b class="num">${hhmm(m.started_at)}</b>${new Date(m.started_at).toLocaleDateString("pt-BR")} · ${formatDuration(m.started_at, m.ended_at!)}</div>`
-          : ""
-      }</div>`;
-  }
-
-  // ----- Preparar -----
-  function preparar() {
-    if (!current) {
-      const d = draft!;
-      return `<div class="narrow"><div class="start">
-        <div class="opt"><span>Onde</span><div class="seg" role="group" aria-label="Onde é a reunião">
-          <button type="button" data-where="presencial" aria-pressed="${d.mode === "presencial"}">Na sala</button>
-          <button type="button" data-where="remota" aria-pressed="${d.mode === "remota"}">Chamada neste PC</button></div>
-          <span class="muted">${d.mode === "presencial" ? "Só o microfone grava." : d.detected ? `${PNAME[d.detected]} detectado.` : "Microfone e som do computador em canais separados."}</span></div>
-        <div class="mic-line" id="micLine">${micLineHtml()}</div>
-        <div class="sound-line" id="soundLine">${soundHtml()}</div>
-        <div class="ready-line" id="readyLine">${readyHtml()}</div>
-        <p class="notice-line">Avise os participantes que a reunião será gravada (LGPD). ${esc(d.notice)}</p>
-        <div><button class="btn primary" type="button" id="startRec"${d.busy ? " disabled" : ""}>${icon("i-mic")}Gravar</button></div>
-      </div></div>`;
-    }
-    const m = current.summary;
-    const people = current.participants.map((p) => p.name).filter(Boolean);
-    const mails = current.related_emails;
-    return `<div class="narrow">
-      <div class="sec"><h3>Escopo</h3><p>${esc(m.scope || "Sem escopo registrado.")}</p>${people.length ? `<p class="muted with">Com ${esc(people.join(", "))}.</p>` : ""}</div>
+  function mountPage() {
+    const d = current!;
+    const m = d.summary;
+    const prop = (ic: string, name: string, value: string) => `<dt>${icon(ic)}${name}</dt><dd>${value}</dd>`;
+    const people = d.participants.map((p) => p.name).filter(Boolean).join(", ");
+    painted.delete(viewEl);
+    viewEl.innerHTML = `<article class="sheet">
+      <h1 class="title" id="title" contenteditable="plaintext-only" spellcheck="false" data-ph="Sem título" role="textbox" aria-label="Assunto da reunião"></h1>
+      <dl class="props">
+        ${prop("i-user", "Cliente", `<input id="client" placeholder="Vazio" aria-label="Cliente" autocomplete="off" />`)}
+        ${prop("i-cam", "Onde", `<select id="where" aria-label="Onde é a reunião">${WHERE.map(([p, t]) => `<option value="${p}">${t}</option>`).join("")}</select>`)}
+        ${prop("i-cal", "Quando", `<span id="when"></span>`)}
+        ${people ? prop("i-user", "Participantes", `<span>${esc(people)}</span>`) : ""}
+        ${m.scope ? prop("i-page", "Escopo", `<span>${esc(m.scope)}</span>`) : ""}
+        ${prop("i-clock", "Situação", `<span id="situation"></span>`)}
+      </dl>
+      <div id="ctxSec" class="ctx" hidden></div>
+      <hr class="rule" />
+      <section id="topSec"></section>
+      <div id="notes" class="notes" aria-label="Anotações"></div>
       ${
-        mails.length
-          ? `<div class="sec"><h3>E-mails do cliente <span class="count">${mails.length}</span></h3><ul class="lines">${mails
-              .map((e) => `<li><button type="button" class="line-btn" data-jump-mail="${esc(e.id)}"><span>${esc(e.subject)}<small>${esc(e.from_name || e.from_email)}</small></span><span class="num">${ddmm(e.date_iso)}</span></button></li>`)
-              .join("")}</ul></div>`
+        d.related_emails.length
+          ? `<section class="mails"><h2 class="sect">E-mails do cliente</h2><ul class="lines">${d.related_emails
+              .map((e) => `<li><button type="button" class="line-btn" data-act="mail" data-id="${esc(e.id)}"><span>${esc(e.subject)}<small>${esc(e.from_name || e.from_email)}</small></span><span class="num">${ddmm(e.date_iso)}</span></button></li>`)
+              .join("")}</ul></section>`
+          : ""
+      }</article>`;
+
+    const title = $("#title", viewEl);
+    title.textContent = titleOf(m);
+    title.oninput = () => {
+      if (!title.textContent) title.replaceChildren();
+      const text = (title.textContent ?? "").replace(/\s+/g, " ").trim();
+      current!.summary.title = text || DEFAULT_TITLE;
+      $("#winTitle").textContent = pageTitle();
+      document.title = `Pauta — ${pageTitle()}`;
+      paintRecents();
+      later("title", async () => {
+        await mapi.updateMeetingInfo(await ensureSaved(d), text || DEFAULT_TITLE, null);
+        await updateCounts();
+      });
+    };
+    title.onkeydown = (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      editor?.focusEnd();
+    };
+    const client = $<HTMLInputElement>("#client", viewEl);
+    client.value = m.client_name;
+    client.oninput = () => {
+      current!.summary.client_name = client.value.trim();
+      later("client", async () => {
+        await mapi.setMeetingClient(await ensureSaved(d), client.value.trim(), null);
+        await updateCounts();
+      });
+    };
+    const where = $<HTMLSelectElement>("#where", viewEl);
+    where.value = m.platform;
+    where.disabled = m.recorded;
+    where.onchange = () => {
+      whereChosen = true;
+      setWhere(where.value as Platform);
+    };
+
+    editor = createNotes($("#notes", viewEl), {
+      now: () => (liveHere() && !snap.paused && !snap.stopping ? new Date().toISOString() : null),
+      clock: (iso) => recTime(iso),
+      onJump: jump,
+      onChange: () => saveNotesLater(),
+      saveQuestion: async (b) => {
+        const q = await mapi.saveNotedQuestion(await ensureSaved(d), b.question_id, b.text, b.at ?? new Date().toISOString()).catch((e) => (showErr(e), null));
+        if (!q) return null;
+        b.question_id = q.id;
+        if (current?.summary.id !== d.summary.id) return q.id;
+        const old = current.questions.findIndex((x) => x.id === q.id);
+        if (old >= 0) current.questions[old] = q;
+        else current.questions.push(q);
+        paintPeek();
+        void updateCounts();
+        return q.id;
+      },
+    });
+    editor.set(d.notes);
+    const ed = editor;
+    const saveNotesLater = () => later("notes", async () => mapi.saveNotes(await ensureSaved(d), ed.get()));
+    paintPage();
+    if (m.recorded) void renderSuggestions(m.id);
+  }
+
+  function paintPage() {
+    if (mode() !== "meeting" || !current) return;
+    const m = current.summary;
+    const took = m.recorded && m.ended_at ? formatClock(recordedAt(Date.parse(m.ended_at), Date.parse(m.started_at), current.gaps)) : "";
+    put($("#when", viewEl), m.recorded || m.id ? longDate(m.started_at) : "Agora");
+    put($("#situation", viewEl), situation(m, took));
+    $<HTMLSelectElement>("#where", viewEl).disabled = m.recorded;
+    paintTop();
+    paintPeek();
+    paintDock();
+  }
+
+  // ----- topo: começar a gravar, ou a ata -----
+  function paintTop() {
+    const el = document.getElementById("topSec");
+    if (!el || !current) return;
+    const m = current.summary;
+    put(el, liveHere() ? "" : m.recorded ? ataHtml() : startHtml());
+    const mt = el.querySelector<HTMLTextAreaElement>("#minutesText");
+    if (mt && !mt.dataset.on) {
+      mt.dataset.on = "1";
+      mt.value = minutesDraft.get(m.id) ?? current.minutes?.draft ?? defaultMinutes(current);
+      mt.oninput = () => {
+        minutesDraft.set(m.id, mt.value);
+        const n = document.getElementById("minutesNote");
+        if (n) n.textContent = "Alterações não salvas.";
+        scheduleAutosave(m.id);
+      };
+    }
+  }
+
+  function startHtml(): string {
+    const remote = current!.summary.platform !== "presencial";
+    const check = (ok: boolean, text: string) => `<span class="${ok ? "ok" : "bad"}">${icon(ok ? "i-check" : "i-warn")}${text}</span>`;
+    const fix = (text: string, act = "") => `<div class="fix"><span>${text}</span>${act}</div>`;
+    const live = ready?.engine === "parakeet" ? "Transcrição neste PC" : ready?.engine === "openai" ? "Transcrição pela OpenAI" : "Sem transcrição ao vivo";
+    const job = openDownload();
+    const dl = ready?.download;
+    const busy = isLive();
+    return `<div class="start" id="startBox"><div class="row"><button class="btn primary" type="button" data-act="rec"${starting || busy ? " disabled" : ""}>${icon("i-mic")}${starting ? "Começando…" : "Gravar"}</button>
+        <div class="checks">${mic ? check(!mic.warning && Boolean(mic.in_use), esc(mic.in_use ?? "Nenhum microfone")) : ""}${remote ? check(true, "Som do computador") : ""}${ready ? check(ready.outcome === "live", live) : ""}
+          <button class="link" type="button" data-sound="${sound?.on ? "stop" : "start"}">${sound?.on ? "Parar o teste" : "Testar o som"}</button></div></div>
+      ${soundHtml()}
+      ${busy ? fix("Há outra gravação em andamento. Encerre-a para gravar esta.") : ""}
+      ${mic?.warning ? fix(esc(mic.warning), `<button class="btn" type="button" data-mic-change>Trocar o microfone</button>`) : ""}
+      ${
+        ready?.message
+          ? fix(esc(ready.message), job ? downloadingHtml(job) : dl ? `<button class="btn" type="button" data-ready="download">Baixar o ${esc(dl.name)}, ${dl.approx_mb} MB</button>` : "")
           : ""
       }
-    </div>`;
+      ${
+        ready?.answers_off
+          ? `<p>${esc(ready.answers_off)}${ready.no_credits ? ` <button class="link" type="button" data-ready="credits"${checkingCredits ? " disabled" : ""}>${checkingCredits ? "Conferindo…" : "Conferir os créditos de novo"}</button>` : ""}</p>`
+          : ""
+      }
+      <p>Avise os participantes que a reunião será gravada (LGPD). ${esc(notice)}</p></div>`;
   }
 
-  // ----- Gravar -----
-  function liveStateText() {
-    if (liveStopping) return "Encerrando…";
-    if (livePaused) return "Pausada";
-    return liveRecordOnly ? "Só gravando" : "Transcrevendo ao vivo";
+  /** Texto da ata: "# " vira título, "- " vira lista. Nada além disso é interpretado. */
+  function minutesHtml(text: string): string {
+    let html = "";
+    let items: string[] = [];
+    const close = () => {
+      if (items.length) html += `<ul>${items.join("")}</ul>`;
+      items = [];
+    };
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      if (/^[-*•]\s+/.test(line)) {
+        items.push(`<li>${esc(line.replace(/^[-*•]\s+/, ""))}</li>`);
+        continue;
+      }
+      close();
+      if (/^#+\s/.test(line)) html += `<h4>${esc(line.replace(/^#+\s+/, ""))}</h4>`;
+      else if (line) html += `<p>${esc(line)}</p>`;
+    }
+    close();
+    return html;
   }
 
-  function liveButtons(small = false) {
-    const off = liveStopping ? " disabled" : "";
-    const armed = Date.now() < armedUntil;
-    const sm = small ? " sm" : "";
-    return `<button class="btn${sm}" type="button" data-live-pause${off}>${icon(livePaused ? "i-play" : "i-pause")}${livePaused ? "Retomar" : "Pausar"}</button>
-      <button class="btn danger${sm}${armed ? " armed" : ""}" type="button" data-live-stop${off}>${icon("i-stop")}${armed ? "Confirmar" : "Encerrar"}</button>`;
+  function ataHtml(): string {
+    const d = current!;
+    const m = d.summary;
+    const job = openJobFor(m.id);
+    const broke = m.end_reason ? `<div class="fix" role="note"><span>Interrompida: ${esc(m.end_reason)}</span></div>` : "";
+    const box = (head: string, body: string) => `${broke}<div class="ata"><header>${head}</header>${body}</div>`;
+    if (job && !d.turns.length) return box("<b>Transcrevendo a gravação</b>", `<p class="muted">Suas anotações já estão salvas. Pode fechar a página.</p>${progressHtml(job)}`);
+    const again = job ? progressHtml(job) : "";
+    if (editingMinutes)
+      return box(
+        `<b>Ata</b><span class="muted" id="minutesNote">Salva sozinha enquanto você escreve.</span><button class="btn" type="button" data-act="ata-done">Concluir</button>`,
+        `<textarea class="minutes-edit" id="minutesText" aria-label="Rascunho da ata"></textarea>`,
+      );
+    const text = minutesDraft.get(m.id) ?? d.minutes?.draft;
+    if (text) {
+      const ok = Boolean(d.minutes?.approved) && !minutesDraft.has(m.id);
+      return box(
+        `<b>Ata</b>${ok ? tag("green", "Aprovada") : tag("amber", "Rascunho")}<button class="btn" type="button" data-act="ata-edit">Editar</button>${
+          ok ? "" : `<button class="btn primary" type="button" data-act="ata-ok"${d.turns.length ? "" : " disabled"}>Aprovar</button>`
+        }`,
+        `${again}<div class="ata-text">${minutesHtml(text)}</div>${d.turns.length || ok ? "" : `<p class="muted">Sem falas transcritas, a ata não pode ser aprovada.</p>`}`,
+      );
+    }
+    if (!d.turns.length)
+      return box(
+        `<b>Sem transcrição</b><button class="btn primary" type="button" data-act="retx">Transcrever a gravação</button>`,
+        `<p class="muted">O áudio está guardado neste computador. Com a conversa transcrita, dá para pedir a ata.</p>`,
+      );
+    if (asked.has(m.id))
+      return box(`<b>Ata</b><button class="btn" type="button" data-act="ata-ask">Copiar de novo</button>`, `${again}<p class="muted">Pedido copiado. Cole no Claude; o rascunho aparece aqui sozinho.</p>`);
+    return box(
+      `<b>Ata</b><button class="btn" type="button" data-act="ata-edit">Escrever</button><button class="btn primary" type="button" data-act="ata-ask">Copiar o pedido para o Claude</button>`,
+      `${again}<p class="muted">O Claude lê a conversa e as suas anotações e devolve o rascunho aqui. Você aprova.</p>`,
+    );
   }
 
-  function gravar() {
+  /** O pedido que o usuário cola no Claude. Ele lê e escreve pelo MCP do Pauta. */
+  async function askMinutes() {
     const m = current!.summary;
-    if (m.id !== liveId) return `<p class="empty-line">Gravação encerrada.</p>`;
-    const turns = current!.turns;
-    const qs = current!.questions.slice().reverse();
-    return `<div class="recbar"><span class="live${livePaused ? " paused" : ""}" aria-hidden="true"></span><span class="clock num" role="timer" data-liveclock>${liveClock()}</span>
-        <span class="st">${liveStateText()}</span>${liveButtons()}</div>
-      <div class="cols">
-        <div class="sec"><h3>Transcrição</h3><div class="tx scroll" id="liveTx">${
-          liveRecordOnly
-            ? `<p class="empty-line">Só o áudio é gravado. ${localReady() ? "O motor local transcreve ao encerrar." : "Depois, transcreva a gravação pela lista de reuniões."}</p>`
-            : turns.length || livePartial
-              ? turns.map((t) => turnHtml(t)).join("") + (livePartial ? `<div class="turn partial"><span class="tm"></span><span class="who"></span><span>${esc(livePartial)}</span></div>` : "")
-              : `<p class="empty-line">Aguardando a primeira fala…</p>`
-        }</div></div>
-        <div class="sec"><h3>Perguntas do cliente <span class="count">${qs.length || ""}</span></h3>${
-          qs.length
-            ? qs.map((q) => qaHtml(q, q.answer ? `<button class="link" type="button" data-copy="${esc(q.id)}">Copiar com citação</button>` : "")).join("")
-            : `<p class="empty-line">${liveRecordOnly ? "Sem detecção sem a transcrição ao vivo." : "Aparecem aqui quando o cliente perguntar."}</p>`
-        }</div>
-      </div>`;
+    const text = `Use as ferramentas do Pauta. Leia a reunião com ler_transcricao (reuniao_id: ${m.id}) e escreva a ata dela em português, com os assuntos tratados, o que foi combinado, os próximos passos com o responsável e as perguntas em aberto. Use "# " nos títulos e "- " nas listas. Use só o que está na conversa e nas minhas anotações; o que não estiver claro, aponte como dúvida. Salve o texto com salvar_rascunho_ata.`;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      return hooks.toast("Não foi possível copiar o pedido.", "error");
+    }
+    asked.set(m.id, current!.minutes?.updated_at ?? "");
+    paintTop();
   }
+  // O Claude grava o rascunho por fora do app: a página confere enquanto espera.
+  window.setInterval(async () => {
+    const id = current?.summary.id;
+    if (!id || mode() !== "meeting" || !asked.has(id)) return;
+    const d = await mapi.getMeeting(id).catch(() => null);
+    if (!d?.minutes || d.minutes.updated_at === asked.get(id)) return;
+    asked.delete(id);
+    hooks.toast("O rascunho da ata chegou.");
+    await reloadCurrent();
+  }, 4000);
+  window.addEventListener("focus", () => {
+    if (mode() === "meeting" && current?.summary.recorded && !liveHere() && !editingMinutes) void reloadCurrent();
+  });
 
-  /** Tempo da fala desde o início da reunião (mm:ss, ou h:mm:ss); sem reunião, a hora. */
-  function since(iso: string) {
-    if (!current) return hhmm(iso);
-    const s = Math.max(0, Math.round((Date.parse(iso) - Date.parse(current.summary.started_at)) / 1000));
-    const two = (n: number) => String(n).padStart(2, "0");
-    const h = Math.floor(s / 3600);
-    return h ? `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;
-  }
-
-  function turnHtml(t: MeetingTurn, hl: (s: string) => string = esc) {
-    const other = t.origin === "outros";
-    return `<div class="turn${other ? " other" : ""}"><span class="tm" title="${hhmm(t.at_iso)}">${since(t.at_iso)}</span><span class="who">${other ? "Cliente" : "Eu"}</span><span>${hl(t.text)}</span></div>`;
-  }
-
-  function qaHtml(q: MeetingQuestion, acts: string) {
-    return `<div class="qa"><p class="qq"><span class="tm" title="${hhmm(q.at_iso)}">${since(q.at_iso)}</span>${esc(q.excerpt)}</p>${
-      q.answer
-        ? `<p class="ans">${esc(q.answer)}</p>${q.sources
-            .map((s) => `<div class="cite"><span class="ref">${esc(s.title)} · ${esc(s.locator)} · ${esc(hostOf(s.source_url))}</span><q>${esc(s.excerpt)}</q></div>`)
-            .join("")}`
-        : `<p class="ans muted">Sem resposta com fonte: nenhuma norma conferida sustenta esta pergunta.</p>`
-    }<div class="foot">${q.answer ? `<span class="seal">Não revisado</span>` : "<span></span>"}<span class="acts">${acts}</span></div></div>`;
-  }
-
-  // ----- Revisar -----
   function openJobFor(id: string) {
     return jobs.find((j) => j.meeting_id === id && isTranscribe(j) && jobIsOpen(j)) ?? null;
   }
@@ -763,65 +926,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
   function lastEngineFor(id: string) {
     const done = jobs.filter((j) => j.meeting_id === id && j.kind === "transcribe_recording" && j.state === "done" && j.arg);
     return done.length ? engineName(done[done.length - 1].arg) : "";
-  }
-
-  function revisar() {
-    const d = current!;
-    const m = d.summary;
-    const job = openJobFor(m.id);
-    const eng = lastEngineFor(m.id);
-    const pend = d.questions.filter((q) => q.state === "pendente");
-    const unsaved = minutesDraft.get(m.id);
-    const text = unsaved ?? d.minutes?.draft ?? defaultMinutes(d);
-    const approved = Boolean(d.minutes?.approved) && unsaved === undefined;
-    const noTurns = d.turns.length === 0;
-    return `<div class="cols">
-      <div class="sec">
-        <h3>Transcrição <span class="count">${d.turns.length} ${plural(d.turns.length, "fala")}${eng ? ` · ${esc(eng)}` : ""}</span><span class="grow"></span>
-          <button class="link" type="button" id="reTx"${job ? " disabled" : ""}>Transcrever de novo</button></h3>
-        <div id="txProg">${progressHtml(job)}</div>
-        ${d.turns.length > 6 ? `<label class="search tx-search">${icon("i-search")}<input type="search" id="txQ" placeholder="Buscar na transcrição" aria-label="Buscar na transcrição" value="${esc(txSearch)}" /></label>` : ""}
-        <div class="tx-list" id="txList">${turnsHtml()}</div>
-      </div>
-      <div>
-        <div class="sec" id="ctxSec" hidden></div>
-        <div class="sec"><h3>Perguntas pendentes <span class="count">${pend.length || ""}</span></h3>${
-          pend.length
-            ? pend
-                .map((q) =>
-                  qaHtml(q, `<button class="link" type="button" data-qdone="${esc(q.id)}">Marcar respondida</button><button class="link" type="button" data-qmail="${esc(q.id)}">Responder por e-mail</button>`),
-                )
-                .join("")
-            : `<p class="empty-line">Nenhuma.</p>`
-        }</div>
-        <div class="sec ata"><h3>Ata<span class="grow"></span>${editingMinutes ? "" : `<button class="link" type="button" id="ataEdit">Editar</button>`}</h3>
-          ${
-            editingMinutes
-              ? `<textarea class="minutes-edit" id="minutesText" aria-label="Rascunho da ata">${esc(text)}</textarea>
-                 <div class="minutes-foot"><span class="grow muted" id="minutesNote">${unsaved !== undefined ? "Alterações não salvas." : "Salva sozinha enquanto você escreve."}</span>
-                 <button class="link" type="button" id="minutesDone">Concluir</button></div>`
-              : `<p class="ata-text">${esc(text)}</p>`
-          }
-          ${noTurns && !approved ? `<p class="muted note">Sem falas transcritas, a ata não pode ser aprovada.</p>` : ""}
-          <div class="ata-foot">${
-            approved
-              ? `<span class="ok-line">${icon("i-check")}Ata aprovada</span>`
-              : `<button class="btn primary" type="button" id="ataApprove"${noTurns ? " disabled" : ""}>Aprovar ata</button>`
-          }</div>
-        </div>
-      </div>
-    </div>`;
-  }
-
-  function turnsHtml() {
-    const d = current!;
-    const job = openJobFor(d.summary.id);
-    const q = txSearch.trim().toLowerCase();
-    const shown = q ? d.turns.filter((t) => t.text.toLowerCase().includes(q)) : d.turns;
-    const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : null;
-    const hl = (s: string) => (re ? esc(s).replace(re, (x) => `<mark>${x}</mark>`) : esc(s));
-    if (shown.length) return shown.map((t) => turnHtml(t, re ? hl : esc)).join("");
-    return `<p class="empty-line">${job ? "As falas aparecem quando a transcrição terminar." : d.turns.length ? "Nada encontrado." : "Sem transcrição."}</p>`;
   }
 
   /** "Parakeet: 14 de 35 falas · faltam ~18 s", com Cancelar e um medidor de 3 px. */
@@ -835,7 +939,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       const rest = remaining(job);
       line = `${esc(eng)}: <span class="num">${job.done} de ${job.total}</span> ${plural(job.total, "fala")}${rest ? ` · faltam ~<span class="num">${rest}</span>` : ""}`;
     }
-    return `<div class="progress" aria-live="polite"><div class="ln"><span>${line}</span><span class="grow"></span><button class="link" type="button" data-cancel-job="${esc(job.id)}">Cancelar</button></div>
+    return `<div class="progress" aria-live="polite"><div class="ln"><span>${line}</span><span class="grow"></span><button class="link" type="button" data-act="cancel-job" data-id="${esc(job.id)}">Cancelar</button></div>
       <div class="meter"><i style="width:${pctOf(job)}%"></i></div></div>`;
   }
 
@@ -847,147 +951,183 @@ export function setupMeetings(hooks: MeetingsHooks) {
     return s < 90 ? `${s} s` : `${Math.round(s / 60)} min`;
   }
 
-  function bindMeeting() {
-    viewEl.querySelectorAll<HTMLButtonElement>("[data-live-pause]").forEach((b) => (b.onclick = () => void toggleLivePause()));
-    viewEl.querySelectorAll<HTMLButtonElement>("[data-live-stop]").forEach((b) => (b.onclick = () => pressEnd()));
-    viewEl.querySelectorAll<HTMLButtonElement>("[data-cancel-job]").forEach(bindCancel);
-    viewEl.querySelectorAll<HTMLButtonElement>("[data-jump-mail]").forEach((b) => {
-      b.onclick = () => {
-        returnTo = { meetingId: current!.summary.id, title: current!.summary.title, mailId: b.dataset.jumpMail! };
-        hooks.openMail(b.dataset.jumpMail!);
-      };
-    });
-    viewEl.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
-      b.onclick = async () => {
-        const q = current?.questions.find((x) => x.id === b.dataset.copy);
-        if (!q) return;
-        await navigator.clipboard.writeText(citationText(q)).catch(() => {});
-        b.textContent = "Copiado";
-      };
-    });
-
-    if (!current) return bindDraft();
-    const m = current.summary;
-    $("#titleEdit", viewEl).onclick = () => editTitle(m.id, m.title);
-    if (step !== "revisar") return;
-    const reTx = viewEl.querySelector<HTMLButtonElement>("#reTx");
-    if (reTx) reTx.onclick = () => void askRetranscribe();
-    const txQ = viewEl.querySelector<HTMLInputElement>("#txQ");
-    if (txQ)
-      txQ.oninput = () => {
-        txSearch = txQ.value;
-        $("#txList", viewEl).innerHTML = turnsHtml();
-      };
-    viewEl.querySelectorAll<HTMLButtonElement>("[data-qdone]").forEach((b) => {
-      b.onclick = async () => {
-        await mapi.setQuestionState(b.dataset.qdone!, "respondida").catch(showErr);
-        await reloadCurrent();
-        void updateCounts();
-      };
-    });
-    viewEl.querySelectorAll<HTMLButtonElement>("[data-qmail]").forEach((b) => {
-      b.onclick = () => {
-        const d = current!;
-        const q = d.questions.find((x) => x.id === b.dataset.qmail)!;
-        // A pergunta só muda de estado depois que o e-mail for enviado; cancelar não a tira das pendentes.
-        hooks.openDraft(questionDraft(d, q), async () => {
-          await mapi.setQuestionState(q.id, "virou_email").catch((e) => showErr(e));
-          await reloadCurrent();
-          void updateCounts();
-        });
-      };
-    });
-    const edit = viewEl.querySelector<HTMLButtonElement>("#ataEdit");
-    if (edit)
-      edit.onclick = () => {
-        editingMinutes = true;
-        renderMeeting();
-        viewEl.querySelector<HTMLTextAreaElement>("#minutesText")?.focus();
-      };
-    const done = viewEl.querySelector<HTMLButtonElement>("#minutesDone");
-    if (done)
-      done.onclick = async () => {
-        await flushOne(m.id);
-        editingMinutes = false;
-        await reloadCurrent();
-      };
-    const mt = viewEl.querySelector<HTMLTextAreaElement>("#minutesText");
-    if (mt)
-      mt.oninput = () => {
-        minutesDraft.set(m.id, mt.value);
-        const n = document.getElementById("minutesNote");
-        if (n) n.textContent = "Alterações não salvas.";
-        scheduleAutosave(m.id);
-      };
-    const ap = viewEl.querySelector<HTMLButtonElement>("#ataApprove");
-    if (ap)
-      ap.onclick = async () => {
-        const d = current!;
-        const text = minutesDraft.get(m.id) ?? d.minutes?.draft ?? defaultMinutes(d);
-        ap.disabled = true;
-        try {
-          await mapi.saveMinutes(m.id, text, true);
-          minutesDraft.delete(m.id);
-          editingMinutes = false;
-          hooks.toast("Ata aprovada.");
-          await reloadCurrent();
-        } catch (e) {
-          ap.disabled = false;
-          showErr(e);
-        }
-      };
-    void renderSuggestions(m.id);
+  // ----- painel da direita: perguntas e conversa -----
+  function paintPeek() {
+    const d = mode() === "meeting" ? current : null;
+    const has = Boolean(d && (d.summary.recorded || d.questions.length));
+    peekEl.hidden = !has || !peekOpen;
+    const btn = $("#peekBtn");
+    btn.hidden = !has;
+    btn.setAttribute("aria-expanded", String(has && peekOpen));
+    $("#moreBtn").hidden = !d?.summary.id;
+    if (!has) return;
+    const n = d!.questions.length;
+    if (peekOpen && tab === "perguntas") seen = n;
+    btn.classList.toggle("new", !peekOpen && n > seen);
+    const p = $("#tabPerguntas");
+    put(p, `Perguntas <span class="n${n > seen ? " new" : ""}">${n}</span>`);
+    p.setAttribute("aria-selected", String(tab === "perguntas"));
+    $("#tabConversa").setAttribute("aria-selected", String(tab === "conversa"));
+    if (!peekOpen) return;
+    const stick = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 60;
+    put(streamEl, tab === "perguntas" ? questionsHtml() : convoHtml());
+    if (tab === "conversa" && liveHere() && stick && !hit) streamEl.scrollTop = streamEl.scrollHeight;
   }
 
-  function bindDraft() {
-    const d = draft!;
-    const t = $<HTMLInputElement>("#newTitle", viewEl);
-    const c = $<HTMLInputElement>("#newClient", viewEl);
-    t.oninput = () => (d.title = t.value);
-    c.oninput = () => {
-      d.client = c.value;
-      $("#winTitle").textContent = meetingTitle();
-    };
-    viewEl.querySelectorAll<HTMLButtonElement>("[data-where]").forEach((b) => {
-      b.onclick = () => {
-        if (d.mode !== b.dataset.where) dropSound();
-        d.mode = b.dataset.where as MeetingMode;
-        renderMeeting();
-      };
-    });
-    $("#startRec", viewEl).onclick = () => void startFromDraft();
+  const timeBtn = (iso: string) => {
+    const t = recTime(iso);
+    return t ? `<button class="num" type="button" data-act="jump" data-at="${esc(iso)}" title="Ver a conversa neste momento">${t}</button>` : "";
+  };
+
+  function questionsHtml(): string {
+    const d = current!;
+    const live = liveHere();
+    const mine = new Set(editor?.get().map((b) => b.question_id));
+    const seeking = live
+      ? searching.map((s) => `<div class="q"><div class="who">${timeBtn(s.at_iso)}Cliente</div><h3>${esc(s.excerpt)}</h3><p class="muted">Procurando na base de normas…</p></div>`).reverse().join("")
+      : "";
+    if (!d.questions.length && !seeking)
+      return `<p class="empty-line">${
+        live && !snap.record_only
+          ? "As perguntas do cliente aparecem aqui, com a resposta e a fonte."
+          : live
+            ? "Sem transcrição ao vivo, o Pauta não ouve as perguntas. Tecle / na página e escolha Pergunta do cliente."
+            : "Nenhuma pergunta do cliente."
+      }</p>`;
+    return seeking + d.questions.slice().reverse().map((q) => questionHtml(q, mine.has(q.id), live)).join("");
   }
 
-  function bindCancel(b: HTMLButtonElement) {
-    b.onclick = () => {
-      b.disabled = true;
-      void mapi.cancelJob(b.dataset.cancelJob!).catch((e) => hooks.toast(`Não foi possível cancelar: ${errText(e)}`, "error"));
-    };
+  function questionHtml(q: MeetingQuestion, manual: boolean, live: boolean): string {
+    const act = (name: string, label: string) => `<button class="btn" type="button" data-act="${name}" data-id="${esc(q.id)}">${label}</button>`;
+    const x = deep.get(q.id);
+    const body = q.answer
+      ? `<p>${esc(plain(q.answer))}</p>${q.sources
+          .map((s) => `<div class="cite"><b>${esc(s.title)}, ${esc(s.locator)}</b><q>${esc(s.excerpt)}</q><small>${esc(hostOf(s.source_url))}</small></div>`)
+          .join("")}${x?.open ? deepHtml(x) : ""}`
+      : `<p class="muted">${manual ? "Guardada nas pendentes para responder depois." : "Sem resposta com fonte. Guardada nas pendentes."}</p>`;
+    const state = q.state === "respondida" ? tag("green", "Respondida") : q.state === "virou_email" ? tag("green", "Respondida por e-mail") : "";
+    return `<div class="q"><div class="who">${timeBtn(q.at_iso)}${manual ? "Anotada por você" : "Cliente"}${q.answer ? tag("amber", "Não revisado") : ""}${state}</div><h3>${esc(q.excerpt)}</h3>${body}
+      <div class="act">${
+        q.answer
+          ? act("q-page", "Levar para a página") + act("q-copy", "Copiar") + act("q-deep", x?.loading ? "Aprofundando…" : x?.open ? "Recolher" : "Aprofundar")
+          : act("q-todo", "Virar tarefa")
+      }${!live && q.state === "pendente" ? act("q-done", "Marcar respondida") + act("q-mail", "Responder por e-mail") : ""}</div></div>`;
   }
 
-  function editTitle(id: string, now: string) {
-    const h = $("#titleEdit", viewEl).parentElement!;
-    h.innerHTML = `<input class="title-input" id="titleIn" value="${esc(now)}" aria-label="Título da reunião" />`;
-    const inp = $<HTMLInputElement>("#titleIn", viewEl);
-    inp.focus();
-    inp.select();
-    let done = false;
-    const finish = async (save: boolean) => {
-      if (done) return;
-      done = true;
-      const t = inp.value.trim();
-      if (save && t && t !== now) await mapi.updateMeetingInfo(id, t, null).catch(showErr);
-      await reloadCurrent();
-    };
-    inp.onkeydown = (e) => {
-      if (e.key === "Enter") void finish(true);
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        void finish(false);
-      }
-    };
-    inp.onblur = () => void finish(true);
+  function deepHtml(x: { error?: string; data?: Deepening }): string {
+    if (x.error) return `<p class="warn-line">${esc(x.error)}</p>`;
+    if (!x.data) return "";
+    const d = x.data;
+    const part = (title: string, html: string) => (html ? `<h4>${title}</h4>${html}` : "");
+    return `<div class="deep">${part("Por quê", d.why.map((w) => `<p>${esc(w)}</p>`).join(""))}${part(
+      "Quem faz o quê",
+      d.who.map((a) => `<p><b>${esc(a.agent)}</b>: ${esc(a.action)}</p>`).join("") + d.gaps.map((g) => `<p class="muted">Sem fonte na base: ${esc(g)}</p>`).join(""),
+    )}${part("Fontes", d.sources.map((s) => `<p class="muted">${esc(s.title)}, ${esc(s.locator)}</p>`).join(""))}</div>`;
   }
+
+  async function deepen(q: MeetingQuestion) {
+    const x = deep.get(q.id);
+    if (x?.loading) return;
+    if (x?.data) {
+      x.open = !x.open;
+      return paintPeek();
+    }
+    deep.set(q.id, { open: false, loading: true });
+    paintPeek();
+    try {
+      deep.set(q.id, { open: true, data: await mapi.deepenQuestion(current!.summary.id, q.id) });
+    } catch (e) {
+      deep.set(q.id, { open: true, error: errText(e) });
+    }
+    paintPeek();
+  }
+
+  function turnHtml(t: MeetingTurn, hl: (s: string) => string = esc) {
+    const other = t.origin === "outros";
+    return `<div class="turn${other ? "" : " eu"}${t.id === hit ? " hit" : ""}"><span class="num" title="${hhmm(t.at_iso)}">${recTime(t.at_iso)}</span><div><b>${other ? "Cliente" : "Eu"}</b><p>${hl(t.text)}</p></div></div>`;
+  }
+
+  function convoHtml(): string {
+    const d = current!;
+    const live = liveHere();
+    const job = openJobFor(d.summary.id);
+    if (live) {
+      const part = livePartial ? `<div class="turn partial${livePartial.origin === "outros" ? "" : " eu"}"><span class="num"></span><div><b>${livePartial.origin === "outros" ? "Cliente" : "Eu"}</b><p>${esc(livePartial.text)}</p></div></div>` : "";
+      if (d.turns.length || part) return d.turns.map((t) => turnHtml(t)).join("") + part;
+      return `<p class="empty-line">${snap.record_only ? "A conversa aparece aqui depois da chamada." : "Ouvindo…"}</p>`;
+    }
+    if (!d.turns.length) return `<p class="empty-line">${job ? "A conversa aparece quando a transcrição terminar." : "Sem transcrição."}</p>`;
+    const eng = lastEngineFor(d.summary.id);
+    return `<label class="search tx-search">${icon("i-search")}<input type="search" id="txQ" placeholder="Buscar na conversa" aria-label="Buscar na conversa" autocomplete="off" /></label>
+      <div id="txList">${turnsHtml()}</div>${eng ? `<p class="muted by">Transcrita com ${esc(eng)}.</p>` : ""}`;
+  }
+
+  function turnsHtml() {
+    const d = current!;
+    const q = txSearch.trim().toLowerCase();
+    const shown = q ? d.turns.filter((t) => t.text.toLowerCase().includes(q)) : d.turns;
+    const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : null;
+    const hl = (s: string) => (re ? esc(s).replace(re, (x) => `<mark>${x}</mark>`) : esc(s));
+    return shown.map((t) => turnHtml(t, hl)).join("") || `<p class="empty-line">Nada encontrado.</p>`;
+  }
+  streamEl.addEventListener("input", (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.id !== "txQ") return;
+    txSearch = t.value;
+    $("#txList").innerHTML = turnsHtml();
+  });
+
+  function setTab(t: "perguntas" | "conversa") {
+    tab = t;
+    txSearch = "";
+    painted.delete(streamEl);
+    paintPeek();
+    streamEl.scrollTop = t === "conversa" && liveHere() ? streamEl.scrollHeight : 0;
+  }
+
+  /** Clique na hora de uma anotação ou pergunta: a conversa naquele momento. */
+  function jump(iso: string) {
+    const turns = current?.turns ?? [];
+    if (!turns.length) return hooks.toast("Ainda não há conversa transcrita para mostrar.");
+    const at = Date.parse(iso) + 1000;
+    hit = (turns.filter((t) => Date.parse(t.at_iso) <= at).at(-1) ?? turns[0]).id;
+    peekOpen = true;
+    setTab("conversa");
+    streamEl.querySelector(".turn.hit")?.scrollIntoView({ block: "center" });
+    window.setTimeout(() => {
+      hit = null;
+      streamEl.querySelector(".turn.hit")?.classList.remove("hit");
+      painted.delete(streamEl);
+    }, 2600);
+  }
+
+  // ----- barra da gravação -----
+  function paintDock() {
+    const on = mode() === "meeting" && liveHere();
+    const off = snap.stopping ? " disabled" : "";
+    put(
+      dockEl,
+      !on
+        ? ""
+        : `${micSilent && !snap.paused && !snap.stopping ? `<div class="dock-warn" role="alert">${icon("i-warn")}${SILENT_MIC}<button class="btn" type="button" data-mic-change>Trocar o microfone</button></div>` : ""}
+          <div class="dock${snap.paused ? " paused" : ""}" role="toolbar" aria-label="Gravação"><span class="live" aria-hidden="true"></span><span class="num clock" role="timer" data-liveclock>${liveClock()}</span><span class="sep"></span>
+            <span class="lev${micSilent ? " off" : ""}" title="Seu microfone">${icon("i-mic")}<i data-lev="mic"></i></span>${
+              current!.summary.platform === "presencial" ? "" : `<span class="lev" title="Som do computador">${icon("i-pc")}<i data-lev="computer"></i></span>`
+            }<span class="sep"></span>
+            <button class="btn" type="button" data-act="pause"${off}>${icon(snap.paused ? "i-play" : "i-pause")}${snap.paused ? "Retomar" : "Pausar"}</button>
+            <button class="btn danger" type="button" data-act="stop"${off}>${icon("i-stop")}${snap.stopping ? "Encerrando…" : "Encerrar"}</button>
+            <button class="btn icon" type="button" data-act="mini" title="Janelinha sobre a chamada" aria-label="Janelinha sobre a chamada">${icon("i-open")}</button></div>`,
+    );
+  }
+  void mapi.onLiveLevel((l) => {
+    if (l.mic_silent !== micSilent) {
+      micSilent = l.mic_silent;
+      paintDock();
+    }
+    for (const k of ["mic", "computer"] as const) {
+      dockEl.querySelector<HTMLElement>(`[data-lev="${k}"]`)?.style.setProperty("--v", `${loudness(l[k] ?? 0)}%`);
+    }
+  });
 
   /** Contexto que chega sozinho: cada sugestão vem com o motivo e um Confirmar. */
   async function renderSuggestions(id: string) {
@@ -1001,7 +1141,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       items.push(`<li><span>Participante: ${esc(p.name)} &lt;${esc(p.email)}&gt;<small>${esc(p.evidence)}</small></span><button class="link" type="button" data-ctx="p${i}">Confirmar</button></li>`),
     );
     box.hidden = !items.length;
-    box.innerHTML = items.length ? `<h3>O Pauta reconheceu</h3><ul class="lines">${items.join("")}</ul>` : "";
+    box.innerHTML = items.length ? `<h2 class="muted">O Pauta reconheceu</h2><ul class="lines">${items.join("")}</ul>` : "";
     box.querySelectorAll<HTMLButtonElement>("[data-ctx]").forEach((b) => {
       b.onclick = async () => {
         b.disabled = true;
@@ -1017,6 +1157,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
           showErr(e);
         }
         await reloadCurrent();
+        void updateCounts();
+        void renderSuggestions(id);
       };
     });
   }
@@ -1043,7 +1185,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       if (n && current?.summary.id === mid && !minutesDraft.has(mid)) n.textContent = "Rascunho salvo.";
     } catch {
       const n = document.getElementById("minutesNote");
-      if (n && current?.summary.id === mid) n.textContent = "Não foi possível salvar sozinho. Tente Concluir.";
+      if (n && current?.summary.id === mid) n.textContent = "Não foi possível salvar sozinha. Tente Concluir.";
     }
   }
 
@@ -1053,20 +1195,21 @@ export function setupMeetings(hooks: MeetingsHooks) {
     await autosave(mid);
   }
 
-  /** Grava as atas pendentes (chamado antes de fechar o app). */
+  /** Guarda o que falta da página e das atas (chamado antes de fechar o app). */
   async function flush() {
     for (const [mid, t] of autosaveTimers) window.clearTimeout(t), autosaveTimers.delete(mid);
-    await Promise.all([...minutesDraft.keys()].map((mid) => autosave(mid)));
+    await Promise.all([flushPage(), ...[...minutesDraft.keys()].map((mid) => autosave(mid))]);
   }
 
-  /** Reuniões › Excluir esta reunião (ou Delete na tela da reunião). Apaga de vez: pede confirmação. */
+  /** Apaga de vez: pede confirmação. */
   async function deleteCurrent() {
     if (mode() !== "meeting" || !current) return;
     const m = current.summary;
-    if (m.id === liveId) return hooks.toast("Encerre a gravação antes de excluir a reunião.");
+    if (!m.id) return backToList();
+    if (isLive(m.id)) return hooks.toast("Encerre a gravação antes de excluir a reunião.");
     const ok = await openNoticeDialog({
       title: "Excluir reunião",
-      lead: `“${m.title}” sai deste computador com falas, perguntas e ata. Não há Lixeira para reuniões: não pode ser desfeito.`,
+      lead: `“${titleOf(m) || "Sem título"}” sai deste computador com a gravação, a conversa, as anotações, as perguntas e a ata. Não há Lixeira para reuniões: não pode ser desfeito.`,
       details: [],
       safeLabel: "Cancelar",
       actionLabel: "Excluir",
@@ -1074,6 +1217,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     });
     if (!ok) return;
     try {
+      for (const k of [...waiting.keys()]) window.clearTimeout(waiting.get(k)!.timer), waiting.delete(k);
       await mapi.deleteMeeting(m.id);
       minutesDraft.delete(m.id);
       hooks.toast("Reunião excluída deste computador.");
@@ -1083,175 +1227,78 @@ export function setupMeetings(hooks: MeetingsHooks) {
     }
   }
 
-  // ---------- ao vivo ----------
-  function liveElapsedMs() {
-    const now = pausedAt || Date.now();
-    return now - liveStart - pausedMs;
+  // ---------- gravação ----------
+  async function startRec() {
+    const d = current;
+    if (!d || starting || isLive()) return;
+    starting = true;
+    dropSound();
+    try {
+      const id = await ensureSaved(d);
+      await flushPage();
+      // O aviso fica à vista, abaixo do botão: clicar em Gravar é a confirmação de que os
+      // participantes foram avisados (decisão do usuário: só o texto, sem caixa de marcar).
+      await mapi.startLive(id, notice);
+      starting = false;
+      await reloadCurrent();
+      editor?.focusEnd();
+    } catch (e) {
+      starting = false;
+      paintTop();
+      hooks.alert("A gravação não começou", errText(e));
+    }
   }
 
-  function resetLiveClock() {
-    liveStart = Date.now();
-    pausedMs = 0;
-    pausedAt = 0;
-    liveStopping = false;
+  async function resume(id: string) {
+    // O clique pode chegar antes de a gravação acabar de encerrar.
+    if (isLive(id)) {
+      if (snap.stopping) resumeId = id;
+      return;
+    }
+    if (isLive()) return hooks.toast("Há outra gravação em andamento. Encerre-a antes de continuar esta.");
+    await mapi.startLive(id).catch((e) => hooks.alert("A gravação não continuou", errText(e)));
   }
 
-  function liveStateLabel() {
-    return liveStopping ? "Encerrando…" : livePaused ? "Pausada" : "Gravando";
+  async function stopRec() {
+    const id = snap.meeting_id;
+    if (!id || snap.stopping) return;
+    hooks.toast("Gravação encerrada.", "info", { label: "Continuar gravando", run: () => void resume(id) });
+    await mapi.stopLive().catch(showErr);
   }
 
-  function liveClock() {
-    const s = Math.max(0, Math.floor(liveElapsedMs() / 1000));
-    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
-    const ss = String(s % 60).padStart(2, "0");
-    return s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
-  }
-
-  /** "Gravando 12:04" no topo da lateral: só existe enquanto há reunião ao vivo. */
-  function renderLiveNav() {
+  /** "Gravando 12:04" no topo da lateral: só existe enquanto há gravação. */
+  function paintLiveNav() {
     const nav = $("#liveNav");
-    nav.hidden = !liveId;
-    nav.classList.toggle("paused", livePaused);
-    if (!liveId) return;
-    $("#liveNavLabel").textContent = liveStateLabel();
+    nav.hidden = !isLive();
+    nav.classList.toggle("paused", snap.paused);
+    $("#liveNavLabel").textContent = snap.stopping ? "Encerrando…" : snap.paused ? "Pausada" : "Gravando";
     $("#liveNavClock").textContent = liveClock();
   }
 
-  function rerenderLive() {
-    renderLiveNav();
+  // Estado do backend: vale para o que foi feito aqui, na janelinha e na bandeja.
+  function syncLive(s: LiveSnapshot) {
+    const before = snap.meeting_id;
+    snap = s;
+    snapAt = Date.now();
+    if (s.meeting_id !== before) {
+      livePartial = null;
+      searching = [];
+      micSilent = false;
+    }
+    paintLiveNav();
     if (mode() === "meetings") renderList();
-    if (mode() === "meeting" && current?.summary.id === liveId) renderMeeting();
-    else if (mode() === "meeting") renderSegment();
-  }
-
-  async function toggleLivePause() {
-    if (!liveId || liveStopping) return;
-    const want = !livePaused;
-    // A tela muda na hora; o comando só troca uma flag e volta em seguida.
-    applyPause(want);
-    rerenderLive();
-    const s = await mapi.pauseLive(want).catch((e) => (showErr(e), null));
-    if (!s || s.paused !== want) {
-      applyPause(!want);
-      rerenderLive();
-    }
-  }
-
-  function applyPause(paused: boolean) {
-    if (paused && !pausedAt) pausedAt = Date.now();
-    if (!paused && pausedAt) {
-      pausedMs += Date.now() - pausedAt;
-      pausedAt = 0;
-    }
-    livePaused = paused;
-  }
-
-  /** Padrão armado do app: o 1º clique arma por 3 s ("Confirmar" em vermelho), o 2º encerra. */
-  function pressEnd() {
-    if (!liveId || liveStopping) return;
-    if (Date.now() < armedUntil) {
-      armedUntil = 0;
-      void stopLiveMeeting();
+    if (before && !s.meeting_id) {
+      if (current?.summary.id === before) void reloadCurrent();
+      void refresh();
+      const again = resumeId === before;
+      resumeId = null;
+      if (again) void resume(before);
       return;
     }
-    armedUntil = Date.now() + 3000;
-    rerenderLive();
-    window.setTimeout(() => {
-      if (armedUntil && Date.now() >= armedUntil) {
-        armedUntil = 0;
-        rerenderLive();
-      }
-    }, 3050);
-  }
-
-  async function stopLiveMeeting() {
-    if (!liveId || liveStopping) return;
-    liveStopping = true;
-    if (!pausedAt) pausedAt = Date.now();
-    rerenderLive();
-    await mapi.stopLive().catch((e) => {
-      liveStopping = false;
-      showErr(e);
-      rerenderLive();
-    });
-  }
-
-  // ---------- Nova gravação ----------
-  /**
-   * Abre o Preparar de uma reunião nova: Cliente e Assunto no topo, onde é a conversa,
-   * o aviso LGPD. Só "Gravar" cria a reunião e começa a gravar.
-   */
-  async function openNewMeeting(preset?: MeetingMode) {
-    if (liveId) {
-      hooks.toast("Já há uma gravação em andamento. Encerre-a antes de começar outra.");
-      await openMeeting(liveId, "gravar");
-      return;
-    }
-    dropSound();
-    const [notice, detected] = await Promise.all([
-      mapi.getLgpdNotice().catch(() => ""),
-      mapi.detectCallPlatform().catch(() => null),
-      loadTinfo(),
-      loadMic(),
-      loadReady(),
-    ]);
-    if (!active) {
-      active = true;
-      state.view = "meetings";
-      hooks.onEnter();
-    }
-    current = null;
-    draft = {
-      client: "", title: "", mode: preset ?? (detected ? "remota" : "presencial"),
-      notice, detected, busy: false,
-    };
-    screen = "meeting";
-    step = "preparar";
-    applyChrome();
-    renderMeeting();
-    viewEl.querySelector<HTMLInputElement>("#newClient")?.focus();
-    // Sem esperar: a tela já abriu com o que se sabia.
-    if (ready?.outcome === "live" || ready?.no_credits) void checkCredits();
-  }
-
-  async function startFromDraft() {
-    const d = draft;
-    if (!d || d.busy) return;
-    d.busy = true;
-    $<HTMLButtonElement>("#startRec", viewEl).disabled = true;
-    const input: CreateMeetingInput = {
-      title: d.title.trim(),
-      client_name: d.client.trim(),
-      platform: d.mode === "presencial" ? "presencial" : (d.detected ?? "outra"),
-      mode: d.mode,
-      scope: "",
-      client_key: null,
-      participants: [],
-      // O aviso fica à vista, acima do botão: clicar em Gravar é a confirmação de que os
-      // participantes foram avisados (decisão do usuário: só o texto, sem caixa de marcar).
-      consent_confirmed: true,
-      consent_notice_text: d.notice,
-    };
-    let created: MeetingSummary | null = null;
-    try {
-      created = await mapi.createMeeting(input);
-      const st = await mapi.startLive(created.id);
-      liveId = st.meeting_id;
-      livePaused = false;
-      // O retrato do backend (`record_only`) confirma logo depois.
-      liveRecordOnly = ready ? ready.outcome !== "live" : false;
-      livePartial = "";
-      resetLiveClock();
-      renderLiveNav();
-      await updateCounts();
-      await openMeeting(created.id, "gravar");
-    } catch (e) {
-      // Se a gravação não começou, a reunião vazia não fica na lista.
-      if (created) await mapi.deleteMeeting(created.id).catch(() => {});
-      d.busy = false;
-      if (draft === d) renderMeeting();
-      hooks.alert("A gravação não começou", errText(e));
-    }
+    // Começou por fora da página aberta (janelinha, continuar): relê o que mudou.
+    if (s.meeting_id && s.meeting_id !== before && current?.summary.id === s.meeting_id && !starting) void reloadCurrent();
+    if (s.meeting_id !== before) void updateCounts();
+    paintPage();
   }
 
   // ---------- Transcrever de novo ----------
@@ -1316,7 +1363,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     return m ? m.client_name || m.title : "Reunião";
   };
 
-  /** Barra de status: a fila só quando há trabalho rodando. */
+  /** Pé da lateral: a fila só quando há trabalho rodando. */
   function renderStatusJob() {
     const el = $<HTMLButtonElement>("#statJob");
     const j = jobs.find((x) => x.state === "running");
@@ -1344,37 +1391,26 @@ export function setupMeetings(hooks: MeetingsHooks) {
           .map(
             (j) => `<li><span>${esc(jobWhat(j))}<small>${j.kind === "download_model" ? "Download do motor" : esc(engineName(j.arg))}${j.state === "failed" && j.error ? ` · ${esc(j.error)}` : ""}</small></span>
               <span>${j.state === "running" ? `<span class="meter"><i style="width:${pctOf(j)}%"></i></span>` : `<span class="muted">${stateText(j)}</span>`}</span>
-              <span>${jobIsOpen(j) ? `<button class="link" type="button" data-cancel-job="${esc(j.id)}">Cancelar</button>` : j.meeting_id ? `<button class="link" type="button" data-open-meet="${esc(j.meeting_id)}">Abrir</button>` : ""}</span></li>`,
+              <span>${jobIsOpen(j) ? `<button class="link" type="button" data-act="cancel-job" data-id="${esc(j.id)}">Cancelar</button>` : j.meeting_id ? `<button class="link" type="button" data-open-meet="${esc(j.meeting_id)}">Abrir</button>` : ""}</span></li>`,
           )
           .join("")}</ul>`
       : `<p>Nada na fila.</p>`;
-    d.querySelectorAll<HTMLButtonElement>("[data-cancel-job]").forEach(bindCancel);
     d.querySelectorAll<HTMLButtonElement>("[data-open-meet]").forEach((b) => {
       b.onclick = () => {
         d.close();
-        void openMeeting(b.dataset.openMeet!, "revisar");
+        void openMeeting(b.dataset.openMeet!);
       };
     });
   }
 
-  function onJobChange(all: Job[], changed: Job | null) {
-    jobs = all;
+  function onJobChange(every: Job[], changed: Job | null) {
+    jobs = every;
     renderStatusJob();
     const q = document.getElementById("queueDlg") as HTMLDialogElement | null;
     if (q?.open) renderQueue();
     if (mode() === "meetings") renderList();
-    paintReady();
+    paintPage();
     if (changed?.kind === "download_model" && !jobIsOpen(changed)) void downloadEnded(changed);
-    if (mode() === "meeting" && current && step === "revisar") {
-      const job = openJobFor(current.summary.id);
-      const prog = document.getElementById("txProg");
-      if (prog) {
-        prog.innerHTML = progressHtml(job);
-        prog.querySelectorAll<HTMLButtonElement>("[data-cancel-job]").forEach(bindCancel);
-      }
-      const reTx = document.getElementById("reTx") as HTMLButtonElement | null;
-      if (reTx) reTx.disabled = Boolean(job);
-    }
     if (!changed || !isTranscribe(changed) || jobIsOpen(changed)) return;
     if (changed.kind === "transcribe_recording") {
       if (changed.state === "done") hooks.toast("Transcrição concluída.");
@@ -1388,7 +1424,9 @@ export function setupMeetings(hooks: MeetingsHooks) {
   /** Baixou: avisa quantas gravações esperavam por um motor. O diálogo da transcrição, se
    *  aberto, mostra o resultado nele mesmo. */
   async function downloadEnded(j: Job) {
-    await Promise.all([loadTinfo(), loadPending()]);
+    await Promise.all([loadTinfo(), loadPending(), loadReady()]);
+    notice = await mapi.getLgpdNotice().catch(() => notice);
+    paintTop();
     if (document.querySelector("#transcDlg[open]")) return;
     const name = engineName(jobEngine(j));
     if (j.state === "failed") return hooks.toast(`Não foi possível baixar o ${name}: ${j.error ?? ""}`, "error");
@@ -1398,28 +1436,32 @@ export function setupMeetings(hooks: MeetingsHooks) {
   }
 
   function onLive(u: LiveUpdate) {
-    const here = current && current.summary.id === liveId ? current : null;
+    const here = liveHere() ? current : null;
     switch (u.kind) {
       case "partial":
-        livePartial = u.text;
+        livePartial = { origin: u.origin, text: u.text };
         break;
       case "turn":
-        livePartial = "";
+        if (livePartial?.origin === u.turn.origin) livePartial = null;
         if (here && !here.turns.some((t) => t.id === u.turn.id)) here.turns.push(u.turn);
         break;
+      case "searching":
+        searching.push({ excerpt: u.excerpt, at_iso: u.at_iso });
+        break;
       case "question":
+        searching = searching.filter((s) => s.at_iso !== u.question.at_iso);
         if (here && !here.questions.some((q) => q.id === u.question.id)) here.questions.push(u.question);
         void updateCounts();
         break;
       case "cost":
         if (u.warn && !budgetWarned) {
           budgetWarned = true;
-          hooks.toast("O gasto da OpenAI está perto do teto do mês. Veja em Reuniões › OpenAI e custos.");
+          hooks.toast("O gasto da OpenAI está perto do teto do mês. Veja em Mais › OpenAI e custos.");
         }
         return;
       case "backfilled":
-        hooks.toast(u.turns ? `Falas do canal Eu transcritas: ${u.turns}.` : "O canal Eu não tinha falas reconhecíveis.");
-        if (current) void reloadCurrent();
+        hooks.toast(u.turns ? `Suas falas transcritas: ${u.turns}.` : "Nenhuma fala sua reconhecível na gravação.");
+        void reloadCurrent();
         return;
       case "reconnected":
         hideErrorToast();
@@ -1432,27 +1474,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
       case "no_voice":
         hooks.toast(u.message, "error");
         return;
-      case "ended": {
-        const ended = liveId;
-        liveId = null;
-        livePaused = false;
-        liveStopping = false;
-        liveRecordOnly = false;
-        livePartial = "";
-        armedUntil = 0;
-        renderLiveNav();
-        hooks.toast("Reunião encerrada.");
-        if (current && current.summary.id === ended) {
-          stampFor = ended;
-          step = "revisar";
-          editingMinutes = false;
-          void reloadCurrent();
-        }
-        void refresh();
+      case "ended":
+        // O fim vale quando o estado ao vivo fica vazio (syncLive).
         return;
-      }
     }
-    if (mode() === "meeting" && here && step === "gravar") renderMeeting();
+    paintPeek();
   }
 
   // ---------- diálogos ----------
@@ -1650,7 +1676,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       if (!s) return;
       const pct = Math.min(100, Math.round(s.budget.fraction * 100));
       d.querySelector(".dbody")!.innerHTML = `
-        <p>Usada só nas reuniões: transcrição ao vivo e respostas com fonte. A chave fica cifrada neste computador.</p>
+        <p>Usada só nas reuniões: respostas com fonte e, sem o Parakeet, a transcrição ao vivo. A chave fica cifrada neste computador.</p>
         <div class="budget-grid">
           <span>Chave</span><span>${s.has_key ? `<span class="num">${esc(s.masked_key ?? "")}</span> <button class="btn sm" type="button" id="keyDel">Remover</button>` : `<input id="keyIn" type="password" placeholder="sk-…" autocomplete="off" />`}</span>
           <span>Gasto em ${esc(s.budget.month)}</span><span class="num">${usd(s.budget.spent_usd)} de ${usd(s.budget.limit_usd)} (${pct}%)</span>
@@ -1658,7 +1684,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
           <span>Teto mensal (US$)</span><input id="limIn" type="number" min="1" step="1" value="${s.budget.limit_usd}" />
         </div>
         <details class="adv"${s.settings.answer_url ? " open" : ""}><summary>Avançado: modelos e endereço das respostas</summary>
-          <p class="muted">A transcrição é sempre pela OpenAI. As respostas podem sair por um endereço compatível, como o 9Router, com chave própria. Vazio, usam a OpenAI.</p>
+          <p class="muted">As respostas podem sair por um endereço compatível, como o 9Router, com chave própria. Vazio, usam a OpenAI.</p>
           <div class="budget-grid">
             <span>Modelo de transcrição</span><input id="mTr" value="${esc(s.settings.transcribe_model)}" spellcheck="false" />
             <span>Endereço das respostas</span><input id="aUrl" value="${esc(s.settings.answer_url)}" placeholder="OpenAI" spellcheck="false" />
@@ -1666,8 +1692,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
             <span>Modelo de respostas</span><input id="mAns" value="${esc(s.settings.answer_model)}" spellcheck="false" />
           </div>
         </details>
-        <p class="muted">As demais preferências ficam em <button class="link" type="button" id="toPrefs">Arquivo › Preferências…</button></p>
-        ${s.budget.blocked ? `<p class="err-line">Teto atingido: transcrição e respostas pausadas. <button class="btn sm" type="button" id="unlock">Liberar este mês</button></p>` : ""}
+        <p class="muted">As demais preferências ficam em <button class="link" type="button" id="toPrefs">Preferências</button></p>
+        ${s.budget.blocked ? `<p class="err-line">Teto atingido: as respostas e a transcrição pela OpenAI estão pausadas. <button class="btn sm" type="button" id="unlock">Liberar este mês</button></p>` : ""}
         ${msg ? `<p class="err-line">${esc(msg)}</p>` : ""}`;
       d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="oaSave">Salvar</button>`;
       d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
@@ -1680,7 +1706,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
         del.onclick = async () => {
           const ok = await openNoticeDialog({
             title: "Remover chave da OpenAI",
-            lead: "A chave sai deste computador. Transcrição ao vivo e respostas param até você informar outra.",
+            lead: "A chave sai deste computador. As respostas às perguntas param até você informar outra.",
             details: [],
             safeLabel: "Cancelar",
             actionLabel: "Remover",
@@ -1740,7 +1766,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (!d.open) d.showModal();
   }
 
-  /** Preferências › Transcrição: o motor ao vivo (OpenAI) e o motor local, numa lista só. */
+  /** Preferências › Transcrição: microfone, quem transcreve ao vivo e o motor local. */
   async function openTranscription() {
     const d = dialog("transcDlg", "Transcrição");
     const sideOf = (e: EngineInfo) => {
@@ -1764,7 +1790,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     });
     d.addEventListener("close", () => offJobs(), { once: true });
     const render = async (msg = "") => {
-      const [t, s] = await Promise.all([loadTinfo(), mapi.getOpenAiStatus().catch(() => null), loadMic()]);
+      const [t] = await Promise.all([loadTinfo(), loadMic(), loadReady()]);
       if (!t) return showErr("Não foi possível ler as preferências de transcrição.");
       const st = t.settings;
       // Entre os locais, o primeiro desta versão é o recomendado, com ou sem chave da OpenAI.
@@ -1775,11 +1801,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
         <p class="dsub">Microfone</p>
         <div class="mic-line" id="micPref">${micPrefHtml()}</div>
         <p class="dsub">Ao vivo</p>
-        <p class="muted">OpenAI, ${s?.has_key ? "conectada" : "sem chave"}. <button class="link" type="button" id="toOpenAi">OpenAI e custos…</button></p>
+        <p class="muted">${ready?.engine === "parakeet" ? "Parakeet, neste computador: sem custo, e o áudio não sai daqui." : ready?.engine === "openai" ? "OpenAI, paga por minuto. Baixe o Parakeet para transcrever de graça neste computador." : "Nenhum motor pronto: as reuniões só são gravadas. Baixe o Parakeet para transcrever ao vivo."} <button class="link" type="button" id="toOpenAi">OpenAI e custos…</button></p>
         <p class="dsub">Motor local</p>
         ${engineChoices(locals, "loc", st.local_engine, sideOf)}
-        <p class="dnote">Usado em “Transcrever de novo” e nas reuniões gravadas sem a OpenAI. A velocidade é medida neste computador a cada transcrição.</p>
-        <label class="check"><input type="checkbox" id="onlyOthers"${st.live_only_others ? " checked" : ""} /><span>Ao vivo, só a outra parte<small>O canal Eu fica na gravação e é transcrito ao encerrar. Metade do áudio vai à OpenAI.</small></span></label>
+        <p class="dnote">O Parakeet acompanha a conversa ao vivo; o Whisper só transcreve depois. A velocidade é medida neste computador a cada transcrição.</p>
+        <label class="check"><input type="checkbox" id="onlyOthers"${st.live_only_others ? " checked" : ""} /><span>Ao vivo, só a outra parte<small>Só muda algo com a OpenAI ao vivo: as suas falas ficam na gravação e são transcritas ao encerrar, e metade do áudio é cobrada.</small></span></label>
         ${msg ? `<p class="err-line">${esc(msg)}</p>` : ""}`;
       d.querySelector(".dfoot")!.innerHTML = `<button class="btn primary" type="button" data-x>Fechar</button>`;
       d.querySelector<HTMLButtonElement>("[data-x]")!.onclick = () => d.close();
@@ -1821,47 +1847,142 @@ export function setupMeetings(hooks: MeetingsHooks) {
   }
 
   // ---------- ligações ----------
+  const questionOf = (b: HTMLElement) => current?.questions.find((q) => q.id === b.dataset.id);
+  const noteAt = () => (liveHere() && !snap.paused ? new Date().toISOString() : null);
+  function toPage(kind: "text" | "todo", text: string, said: string) {
+    editor!.append(note(kind, text, noteAt()));
+    const d = current!;
+    const ed = editor!;
+    later("notes", async () => mapi.saveNotes(await ensureSaved(d), ed.get()), 0);
+    hooks.toast(said);
+  }
+  const ACTIONS: Record<string, (b: HTMLElement) => unknown> = {
+    open: (b) => openMeeting(b.dataset.mid!),
+    new: () => openNewMeeting(),
+    view: (b) => {
+      view = b.dataset.v as View;
+      applyChrome();
+      renderList();
+    },
+    "clear-search": () => clearSearch(),
+    rec: () => startRec(),
+    pause: () => mapi.pauseLive(!snap.paused).catch(showErr),
+    stop: () => stopRec(),
+    mini: () => mapi.openPanel().catch(showErr),
+    jump: (b) => jump(b.dataset.at!),
+    mail: (b) => {
+      const m = current!.summary;
+      returnTo = { meetingId: m.id, title: titleOf(m) || "Sem título", mailId: b.dataset.id! };
+      hooks.openMail(b.dataset.id!);
+    },
+    "cancel-job": (b) => mapi.cancelJob(b.dataset.id!).catch((e) => hooks.toast(`Não foi possível cancelar: ${errText(e)}`, "error")),
+    retx: () => askRetranscribe(),
+    "ata-ask": () => askMinutes(),
+    "ata-edit": () => {
+      editingMinutes = true;
+      paintTop();
+      document.getElementById("minutesText")?.focus();
+    },
+    "ata-done": async () => {
+      await flushOne(current!.summary.id);
+      editingMinutes = false;
+      await reloadCurrent();
+    },
+    "ata-ok": async (b) => {
+      const d = current!;
+      const id = d.summary.id;
+      (b as HTMLButtonElement).disabled = true;
+      try {
+        await mapi.saveMinutes(id, minutesDraft.get(id) ?? d.minutes!.draft, true);
+        minutesDraft.delete(id);
+        hooks.toast("Ata aprovada.");
+        await reloadCurrent();
+        void updateCounts();
+      } catch (e) {
+        (b as HTMLButtonElement).disabled = false;
+        showErr(e);
+      }
+    },
+    "q-copy": async (b) => {
+      const ok = await navigator.clipboard.writeText(citationText(questionOf(b)!)).then(() => true, () => false);
+      hooks.toast(ok ? "Copiado com a citação." : "Não foi possível copiar.");
+    },
+    "q-page": (b) => {
+      const q = questionOf(b)!;
+      const s = q.sources[0];
+      toPage("text", `${q.excerpt} ${plain(q.answer ?? "")}${s ? ` (${s.title}, ${s.locator}; não revisado)` : ""}`, "Está na página, junto das anotações.");
+    },
+    "q-todo": (b) => toPage("todo", `Responder: ${questionOf(b)!.excerpt}`, "Virou tarefa na página."),
+    "q-deep": (b) => deepen(questionOf(b)!),
+    "q-done": async (b) => {
+      await mapi.setQuestionState(b.dataset.id!, "respondida").catch(showErr);
+      await reloadCurrent();
+      void updateCounts();
+    },
+    "q-mail": (b) => {
+      const q = questionOf(b)!;
+      // A pergunta só muda de estado depois que o e-mail for enviado; cancelar não a tira das pendentes.
+      hooks.openDraft(questionDraft(current!, q), async () => {
+        await mapi.setQuestionState(q.id, "virou_email").catch(showErr);
+        await reloadCurrent();
+        void updateCounts();
+      });
+    },
+  };
+  document.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest?.<HTMLElement>("[data-act]");
+    if (b && !(b as HTMLButtonElement).disabled) void ACTIONS[b.dataset.act!]?.(b);
+  });
+  viewEl.addEventListener("keydown", (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>("tr[data-mid]");
+    if (row && e.key === "Enter") void openMeeting(row.dataset.mid!);
+  });
   document.querySelectorAll<HTMLButtonElement>("[data-meetings]").forEach((b) => {
     b.onclick = () => void enter(b.dataset.meetings as "all" | "pending");
   });
   $("#liveNavBtn").onclick = () => {
-    if (liveId) void openMeeting(liveId, "gravar");
+    if (snap.meeting_id) void openMeeting(snap.meeting_id);
   };
-  $("#meetBack").onclick = () => backToList();
-  seg.querySelectorAll<HTMLButtonElement>("[data-step]").forEach((b) => {
-    b.onclick = () => {
-      if (b.disabled) return;
-      step = b.dataset.step as Step;
-      txSearch = "";
-      renderMeeting();
-      viewEl.scrollTop = 0;
-    };
-  });
+  $("#crumbHome").onclick = () => backToList();
+  $("#peekBtn").onclick = () => {
+    peekOpen = !peekOpen;
+    paintPeek();
+  };
+  $("#tabPerguntas").onclick = () => setTab("perguntas");
+  $("#tabConversa").onclick = () => setTab("conversa");
+  $("#moreBtn").onclick = () => {
+    const m = current!.summary;
+    const here = liveHere();
+    openMenu($("#moreBtn"), [
+      ...(m.recorded && !here
+        ? [
+            { label: "Continuar gravando", disabled: isLive(), run: () => void resume(m.id) },
+            { label: "Transcrever de novo…", disabled: Boolean(openJobFor(m.id)), run: () => void askRetranscribe() },
+            null,
+          ]
+        : []),
+      { label: "Excluir esta reunião…", danger: true, disabled: here, run: () => void deleteCurrent() },
+    ]);
+  };
   $("#statJob").onclick = () => openQueue();
   $("#demoNote").hidden = !isDemo;
   window.setInterval(() => {
-    if (!liveId) return;
+    if (!isLive()) return;
     const text = liveClock();
     document.querySelectorAll("[data-liveclock]").forEach((el) => (el.textContent = text));
   }, 1000);
 
   void mapi.onLive(onLive);
-
-  // Estado ao vivo do backend: pausa e encerramento feitos na bandeja ou no painel
-  // aparecem aqui também. O fim continua tratado pelo "ended" de onLive.
-  const syncLive = (s: LiveSnapshot) => {
-    if (!s.meeting_id) return;
-    liveId = s.meeting_id;
-    livePaused = s.paused;
-    liveStopping = s.stopping;
-    liveRecordOnly = Boolean(s.record_only);
-    liveStart = s.started_at;
-    pausedMs = s.paused_ms;
-    pausedAt = s.paused || s.stopping ? Date.now() : 0;
-    rerenderLive();
-  };
   void mapi.onLiveState(syncLive);
   void mapi.getLiveState().then(syncLive);
+  // Anotação feita na janelinha: entra na página aberta, que a guarda junto com o resto.
+  void mapi.onNoteAdded(({ meeting_id, block }) => {
+    if (current?.summary.id !== meeting_id || !editor) return;
+    editor.append(block);
+    const d = current;
+    const ed = editor;
+    later("notes", async () => mapi.saveNotes(await ensureSaved(d), ed.get()), 0);
+  });
   void onJobs(onJobChange);
   void loadTinfo();
   void updateCounts();
@@ -1875,11 +1996,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
     if (back && inner()) {
       const crumb = document.createElement("button");
       crumb.type = "button";
-      crumb.className = "btn crumb";
-      crumb.innerHTML = `${icon("i-chev")}Voltar à reunião “${esc(back.title)}”`;
+      crumb.className = "btn back-to";
+      crumb.innerHTML = `${icon("i-back")}Voltar à reunião “${esc(back.title)}”`;
       crumb.onclick = () => {
         returnTo = null;
-        void openMeeting(back.meetingId, "preparar");
+        void openMeeting(back.meetingId);
       };
       inner()!.prepend(crumb);
     }
@@ -1891,7 +2012,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     box.innerHTML = `<h4>Reuniões com este cliente</h4><ul class="lines">${meets
       .map(
         (m) =>
-          `<li><button type="button" class="line-btn" data-jump-meet="${esc(m.id)}"><span>${esc(m.title)}<small>${esc(PNAME[m.platform])}</small></span><span class="num">${ddmm(m.started_at)}</span></button></li>`,
+          `<li><button type="button" class="line-btn" data-jump-meet="${esc(m.id)}"><span>${esc(titleOf(m) || "Sem título")}<small>${esc(PNAME[m.platform])}</small></span><span class="num">${ddmm(m.started_at)}</span></button></li>`,
       )
       .join("")}</ul>`;
     box.querySelectorAll<HTMLButtonElement>("[data-jump-meet]").forEach((b) => {
@@ -1900,6 +2021,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     host.appendChild(box);
   }
 
+
   return {
     isActive: () => active,
     isMeetingOpen: () => mode() === "meeting",
@@ -1907,16 +2029,16 @@ export function setupMeetings(hooks: MeetingsHooks) {
     flush,
     enter,
     leave,
-    backToList,
     setSearch: (q: string) => {
       search = q;
-      if (active && screen === "list") void refresh();
+      if (mode() === "meeting") void enter("all");
+      else if (mode() === "meetings") void refresh();
     },
     clearSearch,
     move,
     deleteCurrent: () => void deleteCurrent(),
     openNewMeeting: (m?: MeetingMode) => void openNewMeeting(m),
-    /** "Revisar" no painel da bandeja: abre a reunião que acabou de ser gravada. */
+    /** "Abrir a página", na janelinha. */
     openMeeting: (id: string) => void openMeeting(id),
     openQueue,
     openNorms: () => void openNorms(),
@@ -1938,7 +2060,7 @@ function defaultMinutes(d: MeetingDetail): string {
   const m = d.summary;
   const people = d.participants.map((p) => p.name).join(", ");
   const qs = d.questions.map((q) => `- ${q.excerpt}${q.answer ? `\n  Resposta sugerida: ${q.answer}` : "\n  Pendente de resposta."}`).join("\n");
-  return `Reunião: ${m.title}\nCliente: ${m.client_name}\nData: ${new Date(m.started_at).toLocaleString("pt-BR")}\nParticipantes: ${people}\n\nEscopo:\n${m.scope}\n\nPerguntas do cliente:\n${qs || "- Nenhuma."}\n\nPendências:\n- `;
+  return `Reunião: ${titleOf(m) || "Sem título"}\nCliente: ${m.client_name}\nData: ${new Date(m.started_at).toLocaleString("pt-BR")}\nParticipantes: ${people}\n\nPerguntas do cliente:\n${qs || "- Nenhuma."}\n\nPendências:\n- `;
 }
 
 function questionDraft(d: MeetingDetail, q: MeetingQuestion): Draft {
