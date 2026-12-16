@@ -10,11 +10,12 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::assistant::openai_answer;
 use crate::commands::AppState;
 use crate::error::{PautaError, PautaResult};
-use crate::live_state::{LiveClock, LiveSnapshot};
+use crate::live_state::{LiveClock, LiveSnapshot, MicWatch};
 use crate::jobs::{Job, JobCtx, JobKind, JobQueue, JobRunner};
 use crate::live::{run_live, AnswerFuture, Answerer, LiveConfig, LiveControl};
 use crate::meetings::{
-    CreateMeetingInput, MeetingDetail, MeetingMinutes, MeetingMode, MeetingSummary, QuestionState,
+    notes::NoteBlock, CreateMeetingInput, MeetingDetail, MeetingMinutes, MeetingMode, MeetingPlatform, MeetingQuestion,
+    MeetingSummary, QuestionState, TurnOrigin,
 };
 use crate::norms::importers::{extract_norm_file, parse_seed_json_file, MAX_FILE_BYTES};
 use crate::norms::training::{NewTrainingItem, TrainingEvaluation, TrainingItem};
@@ -22,7 +23,8 @@ use crate::norms::{NormChunkInput, NormDetail, NormSearchHit, NormState, NormSum
 use crate::openai::budget::{BudgetStatus, Pricing};
 use crate::openai::realtime::ChannelConfig;
 use crate::openai::{self, OpenAiClient, OpenAiSettings};
-use crate::transcription::local::LocalAsrEngine;
+use crate::audio::capture::CaptureHandle;
+use crate::transcription::local::{LazyLocalEngine, LocalAsrEngine};
 use crate::transcription::models::{self, ModelStatus};
 use crate::audio::microphone::{self, MicrophoneInfo};
 use crate::audio::sound_test::SoundTest;
@@ -33,6 +35,10 @@ use crate::transcription::{self, EngineInfo, EngineKind, LocalEngine, OpenAiReal
 pub const LIVE_EVENT: &str = "pauta://meeting-live";
 /// Retrato do estado ao vivo, para a janela principal, o painel e a bandeja.
 pub const LIVE_STATE_EVENT: &str = "pauta://live-state";
+/// Níveis de som durante a gravação, para os medidores da página e da janelinha.
+pub const LIVE_LEVEL_EVENT: &str = "pauta://live-level";
+/// Uma anotação entrou por fora da página (pela janelinha).
+pub const NOTE_ADDED_EVENT: &str = "pauta://note-added";
 
 /// Reunião ao vivo em andamento (no máximo uma por vez).
 #[derive(Default)]
@@ -40,6 +46,8 @@ pub struct LiveState {
     current: Mutex<Option<(String, Arc<LiveControl>)>>,
     /// Relógio, cliente e "encerrando" da reunião em `current`.
     info: Mutex<Option<LiveInfo>>,
+    /// Captura em andamento, para trocar o microfone sem parar a gravação.
+    capture: Mutex<Option<Arc<CaptureHandle>>>,
 }
 
 struct LiveInfo {
@@ -72,6 +80,7 @@ impl LiveState {
                 started_at: i.clock.started_at_ms,
                 paused_ms: i.clock.paused_ms(now),
                 record_only: i.record_only,
+                gaps: i.clock.gaps().to_vec(),
             },
             None => LiveSnapshot { meeting_id: Some(id), started_at: now, ..Default::default() },
         }
@@ -96,7 +105,7 @@ impl LiveState {
         c.stopped.store(true, Ordering::SeqCst);
         if let Some(i) = self.info.lock().unwrap().as_mut() {
             i.stopping = true;
-            i.clock.set_paused(true, now_ms());
+            i.clock.stop(now_ms());
         }
         true
     }
@@ -106,6 +115,10 @@ impl LiveState {
 pub fn emit_live_state(app: &AppHandle) {
     let Some(live) = app.try_state::<LiveState>() else { return };
     let snap = live.snapshot();
+    // As pausas ficam com a reunião: é por elas que a hora de cada fala vira o tempo gravado.
+    if let (Some(id), Some(state)) = (&snap.meeting_id, app.try_state::<AppState>()) {
+        let _ = state.db.set_meeting_gaps(id, &snap.gaps);
+    }
     let _ = app.emit(LIVE_STATE_EVENT, &snap);
     crate::tray::on_live_state(app, &snap);
 }
@@ -134,16 +147,19 @@ pub async fn deepen_question(
     .await
 }
 
-/// Aviso de gravação conforme o motor ao vivo: com chave da OpenAI, a reunião normal é
-/// transcrita por ela (o áudio sai do PC); sem chave, só grava e a transcrição é local.
+/// Aviso de gravação conforme o que vai acontecer: pela OpenAI, o áudio sai do computador;
+/// pelo motor local, só o texto das perguntas sai, e só se houver quem as responda.
 #[tauri::command]
-pub fn get_lgpd_notice() -> PautaResult<String> {
-    let engine = if openai::load_api_key().is_ok() {
-        EngineKind::Openai
-    } else {
-        EngineKind::Local
-    };
-    Ok(crate::meetings::lgpd_notice_text(engine).to_string())
+pub fn get_lgpd_notice(state: State<'_, AppState>) -> PautaResult<String> {
+    let live = recording_facts(&state.db)?.live;
+    if live == Some("openai") {
+        return Ok(crate::meetings::lgpd_notice_text(EngineKind::Openai).to_string());
+    }
+    let mut text = crate::meetings::lgpd_notice_text(EngineKind::Local).to_string();
+    if live.is_some() && openai::answer_client(&state.db.get_openai_settings()?).is_ok() {
+        text.push_str(crate::meetings::LGPD_NOTICE_ANSWERS);
+    }
+    Ok(text)
 }
 
 #[tauri::command]
@@ -165,14 +181,43 @@ pub fn list_meetings_for_email(state: State<'_, AppState>, email: String) -> Pau
     state.db.list_meetings_for_email(&email)
 }
 
+/// Cria a página da reunião. O aviso aos participantes pode vir depois, ao gravar.
 #[tauri::command]
 pub fn create_meeting(state: State<'_, AppState>, input: CreateMeetingInput) -> PautaResult<MeetingSummary> {
-    if !input.consent_confirmed {
-        return Err(PautaError::Config(
-            "Confirme que os participantes foram avisados da transcrição antes de criar a reunião.".into(),
-        ));
-    }
     state.db.create_meeting(&input)
+}
+
+// ---------- Anotações ----------
+
+#[tauri::command]
+pub fn save_notes(state: State<'_, AppState>, meeting_id: String, blocks: Vec<NoteBlock>) -> PautaResult<()> {
+    state.db.save_notes(&meeting_id, &blocks)
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct NoteAdded {
+    meeting_id: String,
+    block: NoteBlock,
+}
+
+/// Acrescenta uma anotação (janelinha). A página aberta recebe o bloco pelo evento.
+#[tauri::command]
+pub fn add_note(app: AppHandle, state: State<'_, AppState>, meeting_id: String, block: NoteBlock) -> PautaResult<()> {
+    state.db.append_note(&meeting_id, &block)?;
+    let _ = app.emit(NOTE_ADDED_EVENT, &NoteAdded { meeting_id, block });
+    Ok(())
+}
+
+/// Pergunta do cliente anotada à mão: entra nas perguntas da reunião (ou corrige o texto).
+#[tauri::command]
+pub fn save_noted_question(
+    state: State<'_, AppState>,
+    meeting_id: String,
+    question_id: Option<String>,
+    text: String,
+    at_iso: String,
+) -> PautaResult<MeetingQuestion> {
+    state.db.save_noted_question(&meeting_id, question_id.as_deref(), &text, &at_iso)
 }
 
 #[tauri::command]
@@ -187,16 +232,21 @@ pub fn delete_meeting(
             return Err(PautaError::Config("Encerre a reunião ao vivo antes de excluí-la.".into()));
         }
     }
-    // Trabalhos desta reunião ainda abertos são cancelados, em vez de falharem por
-    // "reunião não encontrada" depois.
-    for j in jobs.list()? {
-        if j.meeting_id.as_deref() == Some(meeting_id.as_str()) && matches!(j.state, crate::jobs::JobState::Queued | crate::jobs::JobState::Running) {
-            let _ = jobs.cancel(&j.id);
-        }
-    }
+    // Senão falhariam depois por "reunião não encontrada".
+    cancel_jobs_of(&jobs, &meeting_id)?;
     state.db.delete_meeting(&meeting_id)?;
     // O áudio gravado sai junto com a reunião.
     crate::audio::recording::delete_recording(&crate::audio::recording::recordings_dir()?, &meeting_id)
+}
+
+/// Cancela os trabalhos abertos de uma reunião.
+fn cancel_jobs_of(jobs: &JobQueue, meeting_id: &str) -> PautaResult<()> {
+    for j in jobs.list()? {
+        if j.meeting_id.as_deref() == Some(meeting_id) && matches!(j.state, crate::jobs::JobState::Queued | crate::jobs::JobState::Running) {
+            let _ = jobs.cancel(&j.id);
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]
@@ -362,7 +412,7 @@ impl AppJobRunner {
 }
 
 /// Monta o motor de transcrição pelo id (`openai`, `parakeet`, `whisper_cpu`), já verificado:
-/// modelo local baixado e carregado, ou chave e modelo da OpenAI aceitos e teto livre. O
+/// modelo local baixado (abre na primeira fala), ou chave e modelo da OpenAI aceitos e teto livre. O
 /// erro é o motivo, em português, para a transcrição ficar desligada.
 async fn build_engine(
     db: &crate::db::Database,
@@ -383,15 +433,10 @@ async fn build_engine(
                 ));
             }
             let dir = models::models_dir().map_err(|e| e.to_string())?;
-            // No runtime de quem chama: na fila, as threads de bloqueio têm prioridade baixa.
-            let engine = tokio::task::spawn_blocking(move || match local {
+            Ok(Arc::new(LazyLocalEngine::new(local, move || match local {
                 LocalEngine::WhisperCpu => LocalAsrEngine::load_whisper(&models::model_path(&dir, ts.local_model)),
                 LocalEngine::Parakeet => LocalAsrEngine::load_parakeet(&models::parakeet_dir(&dir)),
-            })
-            .await
-                .map_err(|e| e.to_string())?
-                .map_err(|e| e.to_string())?;
-            Ok(Arc::new(engine))
+            })))
         }
         None => {
             let key = key.ok_or_else(|| "não há chave da OpenAI neste computador.".to_string())?;
@@ -496,46 +541,90 @@ pub async fn start_live_meeting(
     live: State<'_, LiveState>,
     sound: State<'_, SoundTest>,
     meeting_id: String,
+    notice: Option<String>,
 ) -> PautaResult<LiveStatus> {
     if live.current.lock().unwrap().is_some() {
         return Err(PautaError::Config("Já há uma reunião ao vivo em andamento.".into()));
     }
     sound.stop();
     let detail = state.db.get_meeting_detail(&meeting_id)?;
-    if !detail.consent.as_ref().map(|c| c.confirmed).unwrap_or(false) {
-        return Err(PautaError::Config("A reunião não tem o aviso de transcrição confirmado.".into()));
-    }
+    // `notice`: o aviso aos participantes, mostrado ao lado do botão Gravar. Ele fica com a
+    // reunião; sem aviso, não há gravação.
+    let notice = match (detail.consent.as_ref().filter(|c| c.confirmed), notice) {
+        (Some(c), _) => c.notice_text.clone(),
+        (None, Some(n)) if !n.trim().is_empty() => n,
+        _ => return Err(PautaError::Config("A reunião não tem o aviso de gravação aos participantes.".into())),
+    };
+    // Reunião já encerrada: "Continuar gravando", na mesma página e nas mesmas trilhas.
+    let ended = detail.summary.ended_at.clone();
+    let mode = match (&ended, detail.summary.platform) {
+        (Some(_), _) => detail.summary.mode,
+        (None, MeetingPlatform::Presencial) => MeetingMode::Presencial,
+        (None, _) => MeetingMode::Remota,
+    };
     let settings = state.db.get_openai_settings()?;
-    // A gravação local sempre acontece. O ao vivo é sempre a OpenAI, se a chave, o modelo
-    // e o teto permitirem; senão a reunião só grava, o motivo aparece na hora e o motor
-    // local transcreve a gravação no fim.
+    // A gravação local sempre acontece. Ao vivo, o motor de `live_engine`; sem nenhum, a
+    // reunião só grava e o motor local transcreve a gravação no fim.
+    let live_id = recording_facts(&state.db)?.live;
     let key = openai::load_api_key().ok();
     // As respostas podem ter endereço e chave próprios (ex.: 9Router).
     let client = openai::answer_client(&settings).map(Arc::new).map_err(|e| e.to_string());
     let sent = Arc::new(AtomicU64::new(0));
-    let engine = build_engine(&state.db, &settings, key.as_deref(), sent.clone(), "openai").await;
-    let live_on = engine.is_ok();
+    let engine = match live_id {
+        Some(id) => build_engine(&state.db, &settings, key.as_deref(), sent.clone(), id).await.map(Some),
+        None => Ok(None),
+    };
+    let live_on = matches!(engine, Ok(Some(_)));
     let recording_dir = crate::audio::recording::meeting_dir(&crate::audio::recording::recordings_dir()?, &meeting_id);
 
-    let (director_audio, others_audio, capture) = start_meeting_capture(detail.summary.mode, state.db.get_microphone()?.map(|m| m.id))?;
+    let (director_audio, others_audio, capture) = start_meeting_capture(mode, state.db.get_microphone()?.map(|m| m.id))?;
+
+    // Só depois de a captura abrir: se ela falhar, a página continua "não gravada".
+    let started_at = match &ended {
+        Some(_) => {
+            // A transcrição da primeira parte seria refeita no fim, com a gravação inteira.
+            cancel_jobs_of(&app.state::<Arc<JobQueue>>(), &meeting_id)?;
+            state.db.reopen_meeting(&meeting_id)?;
+            parse_time(&detail.summary.started_at)?
+        }
+        None => {
+            let now = chrono::Utc::now();
+            state.db.begin_recording(&meeting_id, mode, &notice, now)?;
+            now
+        }
+    };
+    let clock = match &ended {
+        Some(e) => LiveClock::resume(
+            started_at.timestamp_millis(),
+            detail.gaps.clone(),
+            parse_time(e)?.timestamp_millis(),
+            now_ms(),
+        ),
+        None => LiveClock::new(started_at.timestamp_millis()),
+    };
 
     let control = Arc::new(LiveControl::default());
     *live.current.lock().unwrap() = Some((meeting_id.clone(), control.clone()));
     *live.info.lock().unwrap() = Some(LiveInfo {
         client: detail.summary.client_name.clone(),
         record_only: !live_on,
-        clock: LiveClock::new(now_ms()),
+        clock,
         stopping: false,
     });
+    *live.capture.lock().unwrap() = Some(capture.clone());
     emit_live_state(&app);
+    watch_levels(app.clone(), capture.clone(), control.clone(), mode);
 
-    let live_only_others = state.db.get_transcription_settings()?.live_only_others;
+    // A economia só faz sentido com o motor pago.
+    let live_only_others = live_id == Some("openai") && state.db.get_transcription_settings()?.live_only_others;
     // Economia: só a outra parte ao vivo; o canal Eu é transcrito da gravação no fim,
     // por um trabalho da fila.
     let director_at_end = live_only_others && live_on;
+    let live_engine = engine.as_ref().ok().cloned().flatten();
     let mut cfg = match engine {
-        Ok(e) if live_only_others => LiveConfig::with_engines(None, Some(e)),
-        Ok(e) => LiveConfig::with_engines(Some(e.clone()), Some(e)),
+        Ok(None) => LiveConfig::with_engines(None, None),
+        Ok(Some(e)) if live_only_others => LiveConfig::with_engines(None, Some(e)),
+        Ok(Some(e)) => LiveConfig::with_engines(Some(e.clone()), Some(e)),
         Err(reason) => {
             let mut c = LiveConfig::with_engines(None, None);
             c.transcription_off_reason = Some(reason);
@@ -545,6 +634,8 @@ pub async fn start_live_meeting(
     // A gravação local cifrada acontece sempre.
     cfg.sent_bytes = sent;
     cfg.recording_dir = Some(recording_dir);
+    cfg.origin = Some(started_at);
+    let own_answers = settings.has_own_answer_url();
     let db = Arc::clone(&state.db);
     let db_for_answer = Arc::clone(&db);
     let answerer: Answerer = Arc::new(move |input: String| {
@@ -552,7 +643,14 @@ pub async fn start_live_meeting(
         let client = client.clone();
         Box::pin(async move {
             match client {
-                Ok(c) => openai_answer(&db, &c, input).await,
+                Ok(c) => {
+                    let r = openai_answer(&db, &c, input).await;
+                    // Com a transcrição local, é aqui que se descobre que os créditos acabaram.
+                    if !own_answers {
+                        let _ = db.note_openai_result(r.as_ref().err().map(|e| e.to_string()).as_deref());
+                    }
+                    r
+                }
                 Err(reason) => Err(PautaError::Config(reason)),
             }
         }) as AnswerFuture
@@ -561,7 +659,7 @@ pub async fn start_live_meeting(
     let app_events = app.clone();
     let mid = meeting_id.clone();
     tauri::async_runtime::spawn(async move {
-        let result = run_live(db.clone(), mid.clone(), cfg, director_audio, others_audio, control, answerer, move |u| {
+        let result = run_live(db.clone(), mid.clone(), cfg, director_audio, others_audio, control.clone(), answerer, move |u| {
             match &u {
                 crate::live::LiveUpdate::Error { message } => log::warn!("reunião ao vivo: {message}"),
                 crate::live::LiveUpdate::Reconnected { origin } => log::info!("transcrição reconectada ({origin:?})"),
@@ -571,10 +669,16 @@ pub async fn start_live_meeting(
             let _ = app_events.emit(LIVE_EVENT, &u);
         })
         .await;
-        drop(capture);
+        capture.stop();
+        if let Some((id, audio, took)) = live_engine.as_ref().and_then(|e| e.measured().map(|(a, t)| (e.label(), a, t))) {
+            log::info!("{id} ao vivo: {audio:.0} s de voz em {took:.0} s");
+            let _ = db.save_engine_speed(id, audio, took);
+        }
         // Sucesso: `run_live` já gravou o fim (e o motivo, se a transcrição caiu).
         // O ao vivo funcionou até o fim se ligou e a reunião terminou sem motivo de queda.
+        // Trecho perdido no caminho: a gravação tem tudo, e é ela que vale.
         let live_ok = live_on
+            && !control.missed.load(Ordering::SeqCst)
             && result.is_ok()
             && db.get_meeting_detail(&mid).map(|d| d.summary.end_reason.is_none()).unwrap_or(false);
         if let Some(jobs) = app.try_state::<Arc<JobQueue>>() {
@@ -596,8 +700,13 @@ pub async fn start_live_meeting(
             let _ = app.emit(LIVE_EVENT, &crate::live::LiveUpdate::Ended);
         }
         if let Some(state) = app.try_state::<LiveState>() {
+            // Do clique em Encerrar até aqui nada foi gravado.
+            if let Some(mut i) = state.info.lock().unwrap().take() {
+                i.clock.set_paused(false, now_ms());
+                let _ = db.set_meeting_gaps(&mid, i.clock.gaps());
+            }
             *state.current.lock().unwrap() = None;
-            *state.info.lock().unwrap() = None;
+            *state.capture.lock().unwrap() = None;
         }
         emit_live_state(&app);
     });
@@ -621,17 +730,16 @@ pub fn stop_live_meeting(app: AppHandle, live: State<'_, LiveState>) -> PautaRes
 }
 
 /// Liga a captura WASAPI (módulo `audio`) ao motor ao vivo: devolve um receptor de
-/// PCM16 24 kHz por canal e o guarda que encerra a captura ao sair de escopo.
+/// PCM16 24 kHz por canal e o controle da captura.
 /// Na reunião presencial só existe o microfone, que capta o cliente: o áudio dele vai
 /// para o canal Outros, senão nenhuma pergunta do cliente seria detectada.
-type CaptureGuard = Box<dyn Send>;
 fn start_meeting_capture(
     mode: MeetingMode,
     mic_device_id: Option<String>,
 ) -> PautaResult<(
     tokio::sync::mpsc::Receiver<Vec<u8>>,
     tokio::sync::mpsc::Receiver<Vec<u8>>,
-    CaptureGuard,
+    Arc<CaptureHandle>,
 )> {
     let (tx, rx) = tokio::sync::mpsc::channel(256);
     let handle = crate::audio::capture::start_capture(
@@ -643,7 +751,55 @@ fn start_meeting_capture(
         MeetingMode::Presencial => (others, director),
         MeetingMode::Remota => (director, others),
     };
-    Ok((director, others, Box::new(handle)))
+    Ok((director, others, Arc::new(handle)))
+}
+
+fn parse_time(iso: &str) -> PautaResult<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(iso)
+        .map(|t| t.with_timezone(&chrono::Utc))
+        .map_err(|e| PautaError::Internal(format!("horário inválido: {e}")))
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LiveLevel {
+    mic: f64,
+    /// `None` na reunião presencial.
+    computer: Option<f64>,
+    /// O microfone não captou nada desde que esta gravação começou, ou grava o computador.
+    mic_silent: bool,
+}
+
+/// Publica os níveis de som enquanto a captura estiver aberta.
+fn watch_levels(app: AppHandle, capture: Arc<CaptureHandle>, control: Arc<LiveControl>, mode: MeetingMode) {
+    const EVERY_MS: u64 = 120;
+    let run = move || {
+        let wrong_mic = |id: Option<String>| {
+            crate::audio::capture::input_in_use(id.as_deref()).map_or(true, |n| microphone::records_computer_audio(&n))
+        };
+        let mut mic_id = capture.microphone();
+        let (mut watch, mut wrong) = (MicWatch::default(), wrong_mic(mic_id.clone()));
+        while !capture.is_stopped() && !control.stopped.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(EVERY_MS));
+            if capture.microphone() != mic_id {
+                mic_id = capture.microphone();
+                (watch, wrong) = (MicWatch::default(), wrong_mic(mic_id.clone()));
+            }
+            let paused = control.paused.load(Ordering::SeqCst);
+            let level = |o| if paused { 0.0 } else { capture.latest_level(o) };
+            let mic = level(TurnOrigin::Diretor);
+            let _ = app.emit(
+                LIVE_LEVEL_EVENT,
+                &LiveLevel {
+                    mic,
+                    computer: (mode == MeetingMode::Remota).then(|| level(TurnOrigin::Outros)),
+                    mic_silent: !paused && (watch.tick(mic, EVERY_MS) || wrong),
+                },
+            );
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().name("pauta-niveis".into()).spawn(run) {
+        log::warn!("medidores de som indisponíveis: {e}");
+    }
 }
 
 // ---------- Microfone ----------
@@ -655,8 +811,17 @@ pub async fn get_microphone_info(state: State<'_, AppState>) -> PautaResult<Micr
 }
 
 #[tauri::command]
-pub async fn choose_microphone(state: State<'_, AppState>, device_id: Option<String>) -> PautaResult<MicrophoneInfo> {
-    microphone::choose_microphone(&state.db, device_id.as_deref())
+pub async fn choose_microphone(
+    state: State<'_, AppState>,
+    live: State<'_, LiveState>,
+    device_id: Option<String>,
+) -> PautaResult<MicrophoneInfo> {
+    let info = microphone::choose_microphone(&state.db, device_id.as_deref())?;
+    // Com uma gravação correndo, ela passa a usar o novo em instantes.
+    if let Some(c) = live.capture.lock().unwrap().as_ref() {
+        c.set_microphone(info.chosen.as_ref().map(|m| m.id.clone()));
+    }
+    Ok(info)
 }
 
 // ---------- Antes de gravar ----------
@@ -692,10 +857,20 @@ fn recording_facts(db: &crate::db::Database) -> PautaResult<Facts> {
     let local = ts.engine_to_use();
     // Nenhum baixado: oferece o melhor desta versão.
     let best = LocalEngine::default();
+    let has_key = openai::load_api_key().is_ok();
+    let budget_block = db.ensure_budget_allows().err().map(|e| e.to_string());
+    let no_credits = db.no_credits_since()?.is_some();
+    let parakeet = LocalEngine::Parakeet;
     Ok(Facts {
-        has_key: openai::load_api_key().is_ok(),
-        budget_block: db.ensure_budget_allows().err().map(|e| e.to_string()),
-        no_credits: db.no_credits_since()?.is_some(),
+        live: transcription::live_engine(
+            ts.is_ready(parakeet),
+            db.engine_speeds()?.get(parakeet.id()).copied(),
+            has_key && budget_block.is_none() && !no_credits,
+        ),
+        own_answers: openai::answer_client(&db.get_openai_settings()?).is_ok() && db.get_openai_settings()?.has_own_answer_url(),
+        has_key,
+        budget_block,
+        no_credits,
         ready: ts.is_ready(local).then_some(local),
         to_download: transcription::local::compiled(best).then(|| (best, ts.approx_mb(best))),
     })

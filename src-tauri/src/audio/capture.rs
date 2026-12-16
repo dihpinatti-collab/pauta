@@ -60,15 +60,18 @@ struct CaptureControl {
     stopped: AtomicBool,
     director_level_bits: AtomicU32,
     others_level_bits: AtomicU32,
+    /// Microfone pedido (`None` = padrão do Windows). Pode mudar com a captura correndo.
+    mic_id: Mutex<Option<String>>,
 }
 
 impl CaptureControl {
-    fn new() -> Self {
+    fn new(mic_id: Option<String>) -> Self {
         Self {
             paused: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             director_level_bits: AtomicU32::new(0.0f32.to_bits()),
             others_level_bits: AtomicU32::new(0.0f32.to_bits()),
+            mic_id: Mutex::new(mic_id),
         }
     }
 
@@ -124,6 +127,16 @@ impl CaptureHandle {
 
     pub fn is_stopped(&self) -> bool {
         self.control.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Troca o microfone sem parar a captura: ela reabre no novo em até 2,5 s.
+    pub fn set_microphone(&self, id: Option<String>) {
+        *self.control.mic_id.lock().unwrap() = id;
+    }
+
+    /// O microfone pedido agora.
+    pub fn microphone(&self) -> Option<String> {
+        self.control.mic_id.lock().unwrap().clone()
     }
 
     /// Nível RMS mais recente do canal (0.0 a 1.0) para o medidor da gaveta ao vivo.
@@ -347,19 +360,18 @@ mod platform {
             let _ = open_device(TurnOrigin::Outros, config.output_device_id.as_deref())?;
         }
 
-        let control = Arc::new(CaptureControl::new());
+        let control = Arc::new(CaptureControl::new(config.mic_device_id.clone()));
         let mut workers = Vec::new();
         let started_at = Instant::now();
 
         {
             let ctrl = control.clone();
             let tx_mic = tx.clone();
-            let dev_id = config.mic_device_id.clone();
             let gate_cfg = config.gate.clone();
             let handle = std::thread::Builder::new()
                 .name("pauta-audio-mic".into())
                 .spawn(move || {
-                    capture_loop(TurnOrigin::Diretor, dev_id, gate_cfg, started_at, ctrl, tx_mic);
+                    capture_loop(TurnOrigin::Diretor, None, gate_cfg, started_at, ctrl, tx_mic);
                 })
                 .map_err(|e| {
                     PautaError::Internal(format!("Falha ao criar thread de captura do microfone: {e}"))
@@ -401,10 +413,15 @@ mod platform {
         // Último erro registrado: a mesma falha repetida no backoff entra no log uma vez só.
         let mut last_err = String::new();
 
+        // O microfone pode ser trocado no meio: a escolha é relida a cada abertura.
+        let wanted = || match origin {
+            TurnOrigin::Diretor => control.mic_id.lock().unwrap().clone(),
+            TurnOrigin::Outros => device_id.clone(),
+        };
         while !control.stopped.load(Ordering::SeqCst) && !tx.is_closed() {
             match run_single_session(
                 origin,
-                device_id.as_deref(),
+                &wanted,
                 &gate_cfg,
                 started_at,
                 &control,
@@ -433,13 +450,13 @@ mod platform {
 
     fn run_single_session(
         origin: TurnOrigin,
-        device_id: Option<&str>,
+        wanted: &dyn Fn() -> Option<String>,
         gate_cfg: &VoiceGateConfig,
         started_at: Instant,
         control: &CaptureControl,
         tx: &mpsc::Sender<AudioChunk>,
     ) -> PautaResult<()> {
-        let device = open_device(origin, device_id)?;
+        let device = open_device(origin, wanted().as_deref())?;
         log::info!(
             "captura de áudio ({}) aberta em: {}",
             channel_label(origin),
@@ -590,10 +607,10 @@ mod platform {
                 }
             }
 
-            // A cada 2,5 s: o padrão do Windows mudou, ou o microfone escolhido voltou?
+            // A cada 2,5 s: o padrão do Windows mudou, o microfone escolhido voltou ou foi trocado?
             if last_device_check.elapsed() >= Duration::from_millis(2_500) {
                 last_device_check = Instant::now();
-                if let Ok(current) = open_device(origin, device_id) {
+                if let Ok(current) = open_device(origin, wanted().as_deref()) {
                     if current.get_id().ok() != active_id {
                         let _ = audio_client.stop_stream();
                         return Err(PautaError::Internal(
@@ -660,7 +677,7 @@ mod tests {
 
     #[test]
     fn capture_handle_controls_pause_resume_and_stop() {
-        let ctrl = Arc::new(CaptureControl::new());
+        let ctrl = Arc::new(CaptureControl::new(None));
         let handle = CaptureHandle::new(ctrl, Vec::new());
 
         assert!(!handle.is_paused());

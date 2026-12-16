@@ -78,7 +78,7 @@ pub fn tools_list() -> Value {
         },
         {
             "name": "ler_transcricao",
-            "description": format!("Lê a transcrição (falas), perguntas e participantes de uma reunião. Só leitura. {DATA_RULE}"),
+            "description": format!("Lê as anotações do usuário, a transcrição (falas), as perguntas e os participantes de uma reunião. Só leitura. {DATA_RULE}"),
             "inputSchema": meeting_id_schema(),
             "annotations": {"readOnlyHint": true}
         },
@@ -221,13 +221,22 @@ impl McpServer {
         let id = arg_str(args, "reuniao_id")?;
         let d = self.visible_meeting(id)?;
         let mut body = format!(
-            "Reunião: {}\nCliente: {}\nInício: {}\nEscopo: {}\nParticipantes: {}\n\nFalas:\n",
+            "Reunião: {}\nCliente: {}\nInício: {}\nEscopo: {}\nParticipantes: {}\n",
             d.summary.title,
             d.summary.client_name,
             d.summary.started_at,
             d.summary.scope,
             d.participants.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
         );
+        let notes: Vec<_> = d.notes.iter().filter(|n| !n.text.trim().is_empty()).collect();
+        if !notes.is_empty() {
+            body.push_str("\nAnotações do usuário durante a reunião:\n");
+            for n in notes {
+                let at = n.at.as_deref().map(|a| format!("[{a}] ")).unwrap_or_default();
+                body.push_str(&format!("{at}{}\n", n.line()));
+            }
+        }
+        body.push_str("\nFalas:\n");
         for t in &d.turns {
             body.push_str(&format!("[{}] {}: {}\n", t.at_iso, t.origin.as_str(), t.text));
         }

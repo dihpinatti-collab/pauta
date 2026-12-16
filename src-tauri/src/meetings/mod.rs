@@ -1,6 +1,7 @@
 pub mod context;
 pub mod links;
 pub mod minutes;
+pub mod notes;
 pub mod signals;
 
 use chrono::{DateTime, Duration, Utc};
@@ -23,6 +24,10 @@ pub const LGPD_NOTICE_OPENAI: &str = "Esta reunião será gravada e transcrita. 
 
 /// Texto padrão (motor local). Use `lgpd_notice_text` para o motor em uso.
 pub const LGPD_NOTICE_TEXT: &str = LGPD_NOTICE_LOCAL;
+
+/// Acrescentado ao aviso local quando as respostas às perguntas usam um serviço de fora: o
+/// áudio não sai, mas o texto da pergunta sai.
+pub const LGPD_NOTICE_ANSWERS: &str = " O texto das perguntas pode ser enviado a um serviço de inteligência artificial para buscar a resposta.";
 
 /// O aviso muda com o motor: só fala em envio à OpenAI quando ela é usada.
 pub fn lgpd_notice_text(engine: crate::transcription::EngineKind) -> &'static str {
@@ -225,6 +230,9 @@ pub struct MeetingSummary {
     /// A ata foi aprovada (a lista mostra "Ata aprovada").
     #[serde(default)]
     pub minutes_approved: bool,
+    /// Já foi gravada (há o aviso confirmado). `false` = página criada antes da reunião.
+    #[serde(default)]
+    pub recorded: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -236,6 +244,9 @@ pub struct MeetingDetail {
     pub questions: Vec<MeetingQuestion>,
     pub minutes: Option<MeetingMinutes>,
     pub related_emails: Vec<MessageSummary>,
+    pub notes: Vec<notes::NoteBlock>,
+    /// Intervalos sem gravação, em ms desde 1970: pausas e o tempo até continuar.
+    pub gaps: Vec<(i64, i64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -268,6 +279,22 @@ pub(crate) const PUBLIC_EMAIL_DOMAINS: &[&str] = &[
     "protonmail.com",
 ];
 
+fn insert_consent(
+    conn: &rusqlite::Connection,
+    meeting_id: &str,
+    at: &str,
+    participants: &str,
+    mode: MeetingMode,
+    notice: &str,
+) -> PautaResult<()> {
+    conn.execute(
+        "INSERT INTO meeting_consents (id, meeting_id, recorded_at, participants, mode, notice_text, confirmed)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)",
+        params![Uuid::new_v4().to_string(), meeting_id, at, participants, mode.as_str(), notice],
+    )?;
+    Ok(())
+}
+
 /// Deriva a chave de cliente (`client_key`) a partir do campo explícito ou dos e-mails dos participantes:
 /// - se domínio corporativo (fora de provedores públicos), usa o domínio;
 /// - caso contrário, usa o endereço de e-mail completo.
@@ -298,19 +325,15 @@ pub fn derive_client_key(
 }
 
 impl Database {
-    /// Cria reunião exigindo consentimento LGPD explícito (sem número de protocolo).
+    /// Cria a página da reunião. Com o aviso LGPD confirmado, já nasce pronta para gravar;
+    /// sem ele, só guarda o que se escreve antes (`begin_recording` registra o aviso).
     pub fn create_meeting_at(
         &self,
         input: &CreateMeetingInput,
         now: DateTime<Utc>,
     ) -> PautaResult<MeetingSummary> {
-        if !input.consent_confirmed {
-            return Err(PautaError::Config(
-                "Consentimento LGPD obrigatório antes de iniciar a gravação da reunião.".into(),
-            ));
-        }
         let notice = input.consent_notice_text.trim();
-        if notice.is_empty() {
+        if input.consent_confirmed && notice.is_empty() {
             return Err(PautaError::Config(
                 "Texto do aviso de consentimento LGPD não pode estar vazio.".into(),
             ));
@@ -377,20 +400,9 @@ impl Database {
             )?;
         }
 
-        let consent_id = Uuid::new_v4().to_string();
-        tx.execute(
-            "INSERT INTO meeting_consents (
-                id, meeting_id, recorded_at, participants, mode, notice_text, confirmed
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)",
-            params![
-                consent_id,
-                id,
-                started_at,
-                participants_label,
-                input.mode.as_str(),
-                notice,
-            ],
-        )?;
+        if input.consent_confirmed {
+            insert_consent(&tx, &id, &started_at, &participants_label, input.mode, notice)?;
+        }
 
         tx.commit()?;
 
@@ -404,6 +416,7 @@ impl Database {
             ended_at: None,
             end_reason: None,
             minutes_approved: false,
+            recorded: input.consent_confirmed,
             scope: input.scope.trim().to_string(),
             cost_usd: 0.0,
             client_key,
@@ -412,6 +425,46 @@ impl Database {
             total_questions: 0,
             turns_count: 0,
         })
+    }
+
+    /// A gravação começa agora: registra o aviso aos participantes, se ainda não há, e passa
+    /// a contar daqui (início e retenção).
+    pub fn begin_recording(&self, meeting_id: &str, mode: MeetingMode, notice: &str, now: DateTime<Utc>) -> PautaResult<()> {
+        let notice = notice.trim();
+        if notice.is_empty() {
+            return Err(PautaError::Config("Texto do aviso de consentimento LGPD não pode estar vazio.".into()));
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let done: bool =
+            tx.query_row("SELECT COUNT(*) > 0 FROM meeting_consents WHERE meeting_id = ?1", params![meeting_id], |r| r.get(0))?;
+        let label: Option<String> = tx
+            .query_row("SELECT client_name FROM meetings WHERE id = ?1", params![meeting_id], |r| r.get(0))
+            .optional()?;
+        let label = label.ok_or_else(|| PautaError::NotFound("Reunião não encontrada.".into()))?;
+        let at = now.to_rfc3339();
+        tx.execute(
+            "UPDATE meetings SET started_at = ?1, expires_at = ?2, mode = ?3 WHERE id = ?4",
+            params![at, (now + Duration::days(DEFAULT_RETENTION_DAYS)).to_rfc3339(), mode.as_str(), meeting_id],
+        )?;
+        if !done {
+            insert_consent(&tx, meeting_id, &at, &label, mode, notice)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// "Continuar gravando": a reunião encerrada volta a estar aberta.
+    pub fn reopen_meeting(&self, meeting_id: &str) -> PautaResult<()> {
+        self.lock()?
+            .execute("UPDATE meetings SET ended_at = NULL, end_reason = NULL WHERE id = ?1", params![meeting_id])?;
+        Ok(())
+    }
+
+    pub fn set_meeting_gaps(&self, meeting_id: &str, gaps: &[(i64, i64)]) -> PautaResult<()> {
+        let json = serde_json::to_string(gaps).map_err(|e| PautaError::Internal(e.to_string()))?;
+        self.lock()?.execute("UPDATE meetings SET gaps_json = ?1 WHERE id = ?2", params![json, meeting_id])?;
+        Ok(())
     }
 
     pub fn create_meeting(&self, input: &CreateMeetingInput) -> PautaResult<MeetingSummary> {
@@ -558,6 +611,15 @@ impl Database {
         Ok(conn.execute("DELETE FROM meeting_turns WHERE meeting_id = ?1", params![meeting_id])?)
     }
 
+    /// Apaga as falas de um canal (o canal Eu transcrito de novo a partir da gravação).
+    pub fn delete_channel_turns(&self, meeting_id: &str, origin: TurnOrigin) -> PautaResult<()> {
+        self.lock()?.execute(
+            "DELETE FROM meeting_turns WHERE meeting_id = ?1 AND origin = ?2",
+            params![meeting_id, origin.as_str()],
+        )?;
+        Ok(())
+    }
+
     /// Guarda uma fala da retranscrição em andamento, fora da lista visível.
     pub fn append_staged_turn(&self, meeting_id: &str, origin: TurnOrigin, at_iso: &str, text: &str) -> PautaResult<()> {
         let encrypted = protect_string(text)?;
@@ -640,7 +702,8 @@ impl Database {
                         (SELECT MAX(t.at_iso) FROM meeting_turns t WHERE t.meeting_id = meetings.id),
                         started_at),
                     end_reason = COALESCE(end_reason, 'O Pauta foi fechado durante a gravação.')
-              WHERE ended_at IS NULL",
+              WHERE ended_at IS NULL
+                AND EXISTS (SELECT 1 FROM meeting_consents c WHERE c.meeting_id = meetings.id)",
             [],
         )?;
         Ok(n)
@@ -695,7 +758,8 @@ impl Database {
                 (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id) AS total_q,
                 (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id) AS turns_c,
                 m.end_reason,
-                (SELECT COALESCE(MAX(mm.approved), 0) FROM meeting_minutes mm WHERE mm.meeting_id = m.id)
+                (SELECT COALESCE(MAX(mm.approved), 0) FROM meeting_minutes mm WHERE mm.meeting_id = m.id),
+                EXISTS (SELECT 1 FROM meeting_consents c WHERE c.meeting_id = m.id)
              FROM meetings m
              WHERE (?1 IS NULL
                 OR LOWER(m.title) LIKE ?1
@@ -724,6 +788,7 @@ impl Database {
                 turns_count: r.get(13)?,
                 end_reason: r.get(14)?,
                 minutes_approved: r.get::<_, i64>(15)? != 0,
+                recorded: r.get::<_, i64>(16)? != 0,
             })
         })?;
 
@@ -782,7 +847,7 @@ impl Database {
     pub fn get_meeting_detail(&self, meeting_id: &str) -> PautaResult<MeetingDetail> {
         let conn = self.lock()?;
 
-        let summary = conn
+        let (summary, gaps_json) = conn
             .query_row(
                 "SELECT
                     m.id, m.title, m.client_name, m.platform, m.mode,
@@ -791,14 +856,16 @@ impl Database {
                     (SELECT COUNT(*) FROM meeting_questions q WHERE q.meeting_id = m.id),
                     (SELECT COUNT(*) FROM meeting_turns t WHERE t.meeting_id = m.id),
                     m.end_reason,
-                    (SELECT COALESCE(MAX(mm.approved), 0) FROM meeting_minutes mm WHERE mm.meeting_id = m.id)
+                    (SELECT COALESCE(MAX(mm.approved), 0) FROM meeting_minutes mm WHERE mm.meeting_id = m.id),
+                    EXISTS (SELECT 1 FROM meeting_consents c WHERE c.meeting_id = m.id),
+                    m.gaps_json
                  FROM meetings m
                  WHERE m.id = ?1",
                 params![meeting_id],
                 |r| {
                     let plat: String = r.get(3)?;
                     let mode: String = r.get(4)?;
-                    Ok(MeetingSummary {
+                    let summary = MeetingSummary {
                         id: r.get(0)?,
                         title: r.get(1)?,
                         client_name: r.get(2)?,
@@ -815,7 +882,9 @@ impl Database {
                         turns_count: r.get(13)?,
                         end_reason: r.get(14)?,
                         minutes_approved: r.get::<_, i64>(15)? != 0,
-                    })
+                        recorded: r.get::<_, i64>(16)? != 0,
+                    };
+                    Ok((summary, r.get::<_, String>(17)?))
                 },
             )
             .optional()?
@@ -937,6 +1006,8 @@ impl Database {
             None => None,
         };
 
+        let notes = notes::read(&conn, meeting_id)?;
+
         // Busca e-mails relacionados ao cliente (por client_key ou e-mails dos participantes).
         let mut match_patterns: Vec<String> = Vec::new();
         if let Some(ref ck) = summary.client_key {
@@ -1021,6 +1092,8 @@ impl Database {
             questions,
             minutes,
             related_emails,
+            notes,
+            gaps: serde_json::from_str(&gaps_json).unwrap_or_default(),
         })
     }
 
@@ -1033,6 +1106,7 @@ impl Database {
         tx.execute("DELETE FROM meeting_turns WHERE meeting_id = ?1", params![meeting_id])?;
         tx.execute("DELETE FROM meeting_questions WHERE meeting_id = ?1", params![meeting_id])?;
         tx.execute("DELETE FROM meeting_minutes WHERE meeting_id = ?1", params![meeting_id])?;
+        tx.execute("DELETE FROM meeting_notes WHERE meeting_id = ?1", params![meeting_id])?;
         tx.execute("DELETE FROM meetings WHERE id = ?1", params![meeting_id])?;
         tx.commit()?;
         Ok(())
@@ -1061,6 +1135,7 @@ impl Database {
             tx.execute("DELETE FROM meeting_turns WHERE meeting_id = ?1", params![mid])?;
             tx.execute("DELETE FROM meeting_questions WHERE meeting_id = ?1", params![mid])?;
             tx.execute("DELETE FROM meeting_minutes WHERE meeting_id = ?1", params![mid])?;
+            tx.execute("DELETE FROM meeting_notes WHERE meeting_id = ?1", params![mid])?;
             tx.execute("DELETE FROM meetings WHERE id = ?1", params![mid])?;
         }
 
@@ -1096,10 +1171,34 @@ mod tests {
     }
 
     #[test]
-    fn enforces_mandatory_lgpd_consent() {
+    fn a_page_written_before_the_meeting_has_no_consent_until_it_is_recorded() {
         let db = Database::open_in_memory().unwrap();
-        let err = db.create_meeting(&sample_input(false)).unwrap_err();
-        assert!(err.to_string().contains("Consentimento LGPD"));
+        let page = db.create_meeting(&sample_input(false)).unwrap();
+        assert!(!page.recorded);
+        assert!(db.get_meeting_detail(&page.id).unwrap().consent.is_none());
+        assert_eq!(db.close_orphan_meetings().unwrap(), 0, "página sem gravação não é reunião interrompida");
+        assert!(db.begin_recording(&page.id, MeetingMode::Presencial, " ", Utc::now()).is_err());
+
+        let start = Utc::now() + Duration::days(3);
+        db.begin_recording(&page.id, MeetingMode::Presencial, LGPD_NOTICE_TEXT, start).unwrap();
+        db.begin_recording(&page.id, MeetingMode::Presencial, "outro", start).unwrap();
+        let d = db.get_meeting_detail(&page.id).unwrap();
+        assert!(d.summary.recorded && d.consent.unwrap().notice_text == LGPD_NOTICE_TEXT);
+        assert_eq!((d.summary.started_at.as_str(), d.summary.mode), (start.to_rfc3339().as_str(), MeetingMode::Presencial));
+        assert_eq!(d.summary.expires_at, (start + Duration::days(DEFAULT_RETENTION_DAYS)).to_rfc3339());
+        assert_eq!(db.close_orphan_meetings().unwrap(), 1);
+
+        // Continuar gravando: volta a ficar aberta, com os intervalos guardados.
+        db.reopen_meeting(&page.id).unwrap();
+        db.set_meeting_gaps(&page.id, &[(1_000, 4_000)]).unwrap();
+        let d = db.get_meeting_detail(&page.id).unwrap();
+        assert!(d.summary.ended_at.is_none() && d.summary.end_reason.is_none());
+        assert_eq!(d.gaps, vec![(1_000, 4_000)]);
+    }
+
+    #[test]
+    fn recorded_meeting_keeps_the_lgpd_consent() {
+        let db = Database::open_in_memory().unwrap();
 
         let created = db.create_meeting(&sample_input(true)).unwrap();
         let detail = db.get_meeting_detail(&created.id).unwrap();

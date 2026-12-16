@@ -11,12 +11,23 @@ use serde::Serialize;
 pub struct LiveClock {
     pub started_at_ms: i64,
     paused_since: Option<i64>,
-    paused_acc_ms: i64,
+    /// Intervalos sem gravação já fechados: pausas e o tempo entre encerrar e continuar.
+    gaps: Vec<(i64, i64)>,
 }
 
 impl LiveClock {
     pub fn new(now_ms: i64) -> Self {
-        Self { started_at_ms: now_ms, paused_since: None, paused_acc_ms: 0 }
+        Self { started_at_ms: now_ms, paused_since: None, gaps: Vec::new() }
+    }
+
+    /// "Continuar gravando": o relógio segue de onde parou, sem contar o tempo desde `ended_ms`.
+    pub fn resume(started_at_ms: i64, mut gaps: Vec<(i64, i64)>, ended_ms: i64, now_ms: i64) -> Self {
+        gaps.push((ended_ms, now_ms.max(ended_ms)));
+        Self { started_at_ms, paused_since: None, gaps }
+    }
+
+    pub fn gaps(&self) -> &[(i64, i64)] {
+        &self.gaps
     }
 
     pub fn is_paused(&self) -> bool {
@@ -28,16 +39,22 @@ impl LiveClock {
         match (paused, self.paused_since) {
             (true, None) => self.paused_since = Some(now_ms),
             (false, Some(since)) => {
-                self.paused_acc_ms += (now_ms - since).max(0);
+                self.gaps.push((since, now_ms.max(since)));
                 self.paused_since = None;
             }
             _ => {}
         }
     }
 
+    /// Encerramento: fecha a pausa em curso, se houver, e para o relógio.
+    pub fn stop(&mut self, now_ms: i64) {
+        self.set_paused(false, now_ms);
+        self.set_paused(true, now_ms);
+    }
+
     /// Tempo pausado até `now_ms`, contando a pausa em curso.
     pub fn paused_ms(&self, now_ms: i64) -> i64 {
-        self.paused_acc_ms + self.paused_since.map(|s| (now_ms - s).max(0)).unwrap_or(0)
+        self.gaps.iter().map(|(a, b)| b - a).sum::<i64>() + self.paused_since.map(|s| (now_ms - s).max(0)).unwrap_or(0)
     }
 }
 
@@ -56,6 +73,27 @@ pub struct LiveSnapshot {
     pub paused_ms: i64,
     /// Só grava (sem chave ou sem ao vivo): o motor local transcreve ao encerrar.
     pub record_only: bool,
+    /// Intervalos sem gravação já fechados, em ms desde 1970.
+    pub gaps: Vec<(i64, i64)>,
+}
+
+/// Vigia do microfone: quem fala e não é gravado só descobriria no fim da reunião.
+#[derive(Debug, Default)]
+pub struct MicWatch {
+    heard: bool,
+    quiet_ms: u64,
+}
+
+impl MicWatch {
+    /// Tempo gravando sem nenhum som do microfone até avisar.
+    pub const PATIENCE_MS: u64 = 20_000;
+
+    /// `level` de agora, depois de `dt_ms` gravando. Devolve `true` enquanto o aviso vale.
+    pub fn tick(&mut self, level: f64, dt_ms: u64) -> bool {
+        self.heard |= level > 0.0;
+        self.quiet_ms += dt_ms;
+        !self.heard && self.quiet_ms >= Self::PATIENCE_MS
+    }
 }
 
 /// Estados do ícone da bandeja.
@@ -100,6 +138,21 @@ impl TrayMode {
     }
 }
 
+/// Ponto cheio (`px`×`px`, RGBA) para o botão do Pauta na barra de tarefas, com borda suave.
+pub fn dot_rgba(px: u32, color: [u8; 4]) -> Vec<u8> {
+    let c = px as f32 / 2.0;
+    let r = c - 1.0;
+    let mut out = Vec::with_capacity((px * px * 4) as usize);
+    for y in 0..px {
+        for x in 0..px {
+            let d = ((x as f32 + 0.5 - c).powi(2) + (y as f32 + 0.5 - c).powi(2)).sqrt();
+            let a = (r - d + 0.5).clamp(0.0, 1.0);
+            out.extend_from_slice(&[color[0], color[1], color[2], (a * color[3] as f32).round() as u8]);
+        }
+    }
+    out
+}
+
 /// Pinta um ponto no canto inferior direito de um ícone RGBA (`w`×`h`), com um anel
 /// branco em volta para destacar o ponto sobre qualquer fundo.
 pub fn badge_rgba(rgba: &[u8], w: u32, h: u32, color: [u8; 4]) -> Vec<u8> {
@@ -140,6 +193,25 @@ mod tests {
     }
 
     #[test]
+    fn continuar_segue_o_relogio_de_onde_parou() {
+        // 10 s gravados com 2 s de pausa; encerrada em 11 000, continuada em 20 000.
+        let c = LiveClock::resume(1_000, vec![(3_000, 5_000)], 11_000, 20_000);
+        assert_eq!(c.gaps(), &[(3_000, 5_000), (11_000, 20_000)]);
+        let clock = |now: i64| now - c.started_at_ms - c.paused_ms(now);
+        assert_eq!(clock(20_000), 8_000);
+        assert_eq!(clock(25_000), 13_000);
+    }
+
+    #[test]
+    fn vigia_avisa_so_se_o_microfone_nunca_captou() {
+        let mut w = MicWatch::default();
+        assert!(!w.tick(0.0, 19_000));
+        assert!(w.tick(0.0, 1_000), "20 s sem nenhum som");
+        assert!(!w.tick(0.2, 100), "falou: o aviso some");
+        assert!(!w.tick(0.0, 600_000), "ouvir o cliente por muito tempo não é defeito");
+    }
+
+    #[test]
     fn modo_da_bandeja_segue_o_retrato() {
         let mut s = LiveSnapshot::default();
         assert_eq!(TrayMode::of(&s), TrayMode::Parado);
@@ -174,6 +246,10 @@ mod tests {
         assert_eq!(px(c, c), &[200, 30, 30, 255]);
         // Canto superior esquerdo intacto.
         assert_eq!(px(0, 0), &[10, 10, 10, 10]);
+        let dot = dot_rgba(16, [200, 30, 30, 255]);
+        assert_eq!(dot.len(), 16 * 16 * 4);
+        assert_eq!(&dot[(8 * 16 + 8) * 4..(8 * 16 + 8) * 4 + 4], &[200, 30, 30, 255]);
+        assert_eq!(dot[3], 0, "canto transparente");
         // Tamanho errado: devolve a cópia sem pintar.
         assert_eq!(badge_rgba(&src[..8], w, h, [1, 2, 3, 4]), src[..8].to_vec());
     }

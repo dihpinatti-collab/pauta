@@ -8,7 +8,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::{PautaError, PautaResult};
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 6;
+pub const CURRENT_SCHEMA_VERSION: i32 = 7;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -156,6 +156,7 @@ impl Database {
             Self::migrate_to_v4(&mut conn)?;
             Self::migrate_to_v5(&mut conn)?;
             Self::migrate_to_v6(&mut conn)?;
+            Self::migrate_to_v7(&mut conn)?;
             return Ok(());
         }
 
@@ -184,6 +185,9 @@ impl Database {
         if user_version < 6 {
             Self::migrate_to_v6(&mut conn)?;
         }
+        if user_version < 7 {
+            Self::migrate_to_v7(&mut conn)?;
+        }
 
         conn.execute_batch(
             "
@@ -196,6 +200,31 @@ impl Database {
                 ON attachments(message_id);
             ",
         )?;
+        Ok(())
+    }
+
+    /// Migração v6 -> v7: anotações da reunião (`meeting_notes`, um documento cifrado por
+    /// reunião) e os intervalos sem gravação (`meetings.gaps_json`: pausas e o tempo entre
+    /// encerrar e continuar), para o relógio das falas e das anotações.
+    fn migrate_to_v7(conn: &mut Connection) -> PautaResult<()> {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let has: bool = tx.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('meetings') WHERE name = 'gaps_json'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has {
+            tx.execute_batch("ALTER TABLE meetings ADD COLUMN gaps_json TEXT NOT NULL DEFAULT '[]';")?;
+        }
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS meeting_notes (
+                meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+                body_enc BLOB NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            PRAGMA user_version = 7;",
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -779,7 +808,7 @@ mod tests {
         let db = Database::open(&f).unwrap();
         let conn = db.lock().unwrap();
         let ver: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(ver, 6);
+        assert_eq!(ver, CURRENT_SCHEMA_VERSION);
         let has = |t: &str, c: &str| -> bool {
             conn.query_row(&format!("SELECT COUNT(*) > 0 FROM pragma_table_info('{t}') WHERE name = ?1"), [c], |r| r.get(0))
                 .unwrap()
