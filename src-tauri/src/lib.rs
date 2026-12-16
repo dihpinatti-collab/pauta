@@ -191,7 +191,6 @@ pub fn run() {
                     // layouts de encaixe) e fechar no lugar de costume. O app só tem tema claro.
                     .decorations(true)
                     .theme(Some(tauri::Theme::Light))
-                    .transparent(true)
                     .resizable(true)
                     .center()
                     .on_navigation(|url| crate::links::is_allowed_app_origin(url))
@@ -219,25 +218,6 @@ pub fn run() {
                 tray::show_main(&reopen);
             });
             tray::setup(app)?;
-
-            // Aplica Mica/Acrylic nativo do Windows 11 somente na moldura; fallback para --chrome-solid.
-            #[cfg(target_os = "windows")]
-            {
-                let applied = window_vibrancy::apply_mica(&main_window, Some(false))
-                    .or_else(|_| {
-                        window_vibrancy::apply_acrylic(&main_window, Some((236, 241, 245, 200)))
-                    })
-                    .is_ok();
-                let _ = main_window.eval(if applied {
-                    "document.documentElement.classList.add('vibrancy-on');"
-                } else {
-                    "document.documentElement.classList.add('vibrancy-off');"
-                });
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let _ = main_window.eval("document.documentElement.classList.add('vibrancy-off');");
-            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -254,9 +234,10 @@ pub fn run() {
             commands::get_preferences,
             commands::set_mark_read_on_server,
             commands::set_show_minibar,
-            commands::set_card_ttl,
             commands_meetings::get_live_state,
             tray::show_main_window,
+            tray::fit_panel,
+            tray::open_panel,
             tray::open_meeting_in_main,
             tray::open_new_recording,
             tray::quit_app,
@@ -275,6 +256,9 @@ pub fn run() {
             commands_meetings::get_meeting,
             commands_meetings::list_meetings_for_email,
             commands_meetings::create_meeting,
+            commands_meetings::save_notes,
+            commands_meetings::add_note,
+            commands_meetings::save_noted_question,
             commands_meetings::delete_meeting,
             commands_meetings::set_question_state,
             commands_meetings::save_minutes,

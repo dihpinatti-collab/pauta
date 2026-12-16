@@ -174,7 +174,7 @@ impl Default for LocalEngine {
 #[serde(default)]
 pub struct TranscriptionSettings {
     /// Motor local preferido. Preferências antigas tinham `engine` (local ou OpenAI): o
-    /// campo é ignorado na leitura, porque ao vivo agora é sempre a OpenAI.
+    /// campo é ignorado na leitura: quem transcreve ao vivo é decidido por `live_engine`.
     pub local_engine: LocalEngine,
     /// Modelo do whisper (`base`, `small`, `medium`).
     pub local_model: models::WhisperModel,
@@ -223,6 +223,21 @@ fn choose_engine(
     order().find(|e| ready(*e)).or_else(|| order().find(|e| compiled(*e))).unwrap_or(preferred)
 }
 
+/// Segundos gastos por segundo de áudio a partir dos quais o motor local não acompanha uma
+/// conversa com os dois canais falando.
+const MAX_LIVE_RATIO: f64 = 0.45;
+
+/// O motor da transcrição ao vivo: o Parakeet neste computador, que é de graça e não manda o
+/// áudio para fora; sem ele (ou num computador lento demais), a OpenAI; senão, só grava.
+/// O Whisper no processador não acompanha uma conversa e só trabalha depois dela.
+pub fn live_engine(parakeet_ready: bool, speed: Option<f64>, openai_ok: bool) -> Option<&'static str> {
+    if parakeet_ready && speed.unwrap_or(0.0) <= MAX_LIVE_RATIO {
+        Some(LocalEngine::Parakeet.id())
+    } else {
+        openai_ok.then_some("openai")
+    }
+}
+
 /// Um motor como a tela de Preferências e o "Transcrever com..." o veem.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct EngineInfo {
@@ -254,8 +269,8 @@ pub fn engines(
         unavailable_reason: (!has_key).then(|| "Falta a chave da OpenAI em Reuniões › OpenAI e custos.".to_string()),
         downloaded: true,
         approx_mb: 0,
-        // Caminho principal: com chave, é o recomendado; sem chave, o local.
-        recommended: has_key,
+        // O Parakeet é de graça e o áudio não sai do computador; sem ele nesta versão, a OpenAI.
+        recommended: has_key && !local::compiled(LocalEngine::Parakeet),
         speed_hint: Some("Em tempo real, na nuvem.".into()),
     }];
     let best = LocalEngine::default();
@@ -271,7 +286,7 @@ pub fn engines(
             unavailable_reason: (!available).then(|| "Esta versão do Pauta foi compilada sem este motor.".to_string()),
             downloaded: ready(e),
             approx_mb: settings.approx_mb(e),
-            recommended: !has_key && available && e == best,
+            recommended: available && e == best && (!has_key || e == LocalEngine::Parakeet),
             speed_hint: Some(speed(e).map(speed_text).unwrap_or_else(|| {
                 match e {
                     LocalEngine::Parakeet => "O mais rápido e o mais preciso dos locais.",
@@ -448,8 +463,9 @@ mod tests {
         let list = engines(true, &st, |_| false, |_| None);
         let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, vec!["openai", "parakeet", "whisper_cpu"]);
-        assert!(list[0].available && list[0].recommended, "com chave, a OpenAI é o caminho principal");
-        assert!(list[1..].iter().all(|e| !e.recommended && !e.downloaded));
+        let parakeet = local::compiled(LocalEngine::Parakeet);
+        assert_eq!((list[0].available, list[0].recommended, list[1].recommended), (true, !parakeet, parakeet));
+        assert!(!list[2].recommended && list[1..].iter().all(|e| !e.downloaded));
         for e in LocalEngine::ALL {
             let i = list.iter().find(|x| x.id == e.id()).unwrap();
             assert_eq!(i.available, local::compiled(e));
@@ -464,6 +480,15 @@ mod tests {
         assert_eq!(rec, if local::AVAILABLE { vec![LocalEngine::default().id()] } else { vec![] });
         assert_eq!(no_key[1].speed_hint.as_deref(), Some("Neste computador: cerca de 42 s por 10 min de áudio."));
         assert!(speed_text(0.313).contains("3 min"));
+    }
+
+    #[test]
+    fn live_prefers_this_computer_then_openai_then_only_records() {
+        assert_eq!(live_engine(true, None, true), Some("parakeet"));
+        assert_eq!(live_engine(true, Some(0.2), false), Some("parakeet"));
+        assert_eq!(live_engine(true, Some(0.9), true), Some("openai"), "computador lento demais");
+        assert_eq!(live_engine(false, None, true), Some("openai"));
+        assert_eq!(live_engine(false, None, false), None);
     }
 
     #[test]

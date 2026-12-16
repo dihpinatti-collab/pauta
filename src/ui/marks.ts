@@ -58,24 +58,6 @@ export function formatFullDate(dateIso: string): string {
   return `${day}/${mon}/${yr} ${formatTimeHm(dateIso)}`;
 }
 
-export function formatStampDayOnly(dateIso: string): string {
-  const d = new Date(dateIso);
-  if (Number.isNaN(d.getTime())) return "";
-  const months = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${day} ${months[d.getMonth()]} ${d.getFullYear()}`;
-}
-
-export function formatMenuClock(now = new Date()): string {
-  const weekdays = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
-  const months = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
-  const wd = weekdays[now.getDay()];
-  const day = String(now.getDate()).padStart(2, "0");
-  const mon = months[now.getMonth()];
-  const hm = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-  return `${wd} ${day} ${mon} · ${hm}`;
-}
-
 export function formatDayGroupLabel(dateIso: string): string {
   const d = new Date(dateIso);
   if (Number.isNaN(d.getTime())) return "Data desconhecida";

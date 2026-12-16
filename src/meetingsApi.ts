@@ -26,7 +26,22 @@ export interface MeetingSummary {
   end_reason: string | null;
   /** Ata aprovada. Opcional: o backend ainda não manda; sem ele a lista não mostra o estado. */
   minutes_approved: boolean;
+  /** Já foi gravada. `false` = página criada antes da reunião. */
+  recorded: boolean;
 }
+
+export type NoteKind = "text" | "title" | "item" | "todo" | "question";
+/** Um bloco das anotações da página. */
+export interface NoteBlock {
+  kind: NoteKind;
+  text: string;
+  /** Quando foi escrito, se a reunião estava gravando. */
+  at: string | null;
+  done: boolean;
+  /** A pergunta criada a partir deste bloco. */
+  question_id: string | null;
+}
+export const note = (kind: NoteKind, text: string, at: string | null = null): NoteBlock => ({ kind, text, at, done: false, question_id: null });
 
 export interface QuestionSource {
   norm_id: string;
@@ -63,7 +78,15 @@ export interface MeetingDetail {
   questions: MeetingQuestion[];
   minutes: { id: string; draft: string; approved: boolean; updated_at: string } | null;
   related_emails: { id: string; account_id: string; from_name: string; from_email: string; subject: string; date_iso: string }[];
+  notes: NoteBlock[];
+  /** Intervalos sem gravação, em ms desde 1970: pausas e o tempo até continuar. */
+  gaps: [number, number][];
 }
+
+/** Sem título, o backend guarda "Nova gravação"; na tela, ele aparece vazio. */
+export const DEFAULT_TITLE = "Nova gravação";
+export const titleOf = (m: { title: string }) => (m.title.trim() === DEFAULT_TITLE ? "" : m.title.trim());
+export const SILENT_MIC = "Sua voz não está sendo gravada.";
 
 export interface CreateMeetingInput {
   title: string;
@@ -154,7 +177,7 @@ export interface OpenAiStatus {
 }
 
 export type WhisperModel = "base" | "small" | "medium" | "large_v3_turbo";
-/** Motor de transcrição. A OpenAI é o motor ao vivo; os outros rodam neste computador. */
+/** Motor de transcrição. Ao vivo: o Parakeet, se baixado; senão a OpenAI. */
 export type EngineId = "openai" | "parakeet" | "whisper_cpu";
 export type LocalEngineId = Exclude<EngineId, "openai">;
 
@@ -207,10 +230,21 @@ export interface TranscriptionInfo {
 export interface Readiness {
   /** `live` = ao vivo; `after` = o motor local transcreve ao encerrar; `none` = só grava. */
   outcome: "live" | "after" | "none";
+  /** O motor ao vivo, com `outcome` = `live`. */
+  engine: EngineId | null;
   message: string | null;
   /** Motor local a oferecer para baixar. */
   download: { engine: LocalEngineId; name: string; approx_mb: number } | null;
+  /** Por que as perguntas ficarão sem resposta sugerida; nulo = haverá resposta. */
+  answers_off: string | null;
   no_credits: boolean;
+}
+
+/** Som durante a gravação, de 0 a 1. `mic_silent` = o microfone não está gravando a voz. */
+export interface LiveLevel {
+  mic: number;
+  computer: number | null;
+  mic_silent: boolean;
 }
 
 /** Nível do teste de som, de 0 a 1. `computer` nulo = reunião presencial. */
@@ -248,10 +282,20 @@ export interface LiveSnapshot {
   started_at: number;
   /** Tempo pausado até o retrato, contando a pausa em curso. */
   paused_ms: number;
-  /** Só grava (sem chave ou sem ao vivo): o motor local transcreve ao encerrar. Opcional no
-   *  tipo para os retratos montados nas janelas pequenas (shellLive); o backend sempre manda. */
-  record_only?: boolean;
+  /** Só grava: nenhum motor acompanha ao vivo. */
+  record_only: boolean;
+  /** Intervalos sem gravação já fechados, em ms desde 1970. */
+  gaps: [number, number][];
 }
+
+/** Tempo gravado (sem as pausas) no instante `atMs`, para a hora das falas e das anotações. */
+export function recordedAt(atMs: number, startMs: number, gaps: [number, number][]): number {
+  const off = gaps.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, atMs) - a), 0);
+  return Math.max(0, atMs - startMs - off);
+}
+
+/** Largura do medidor, de 0 a 100, em decibéis: fala baixa já aparece e fala alta não estoura. */
+export const loudness = (rms: number) => (rms > 0 ? Math.round(Math.max(6, Math.min(100, ((20 * Math.log10(rms) + 50) / 45) * 100))) : 0);
 
 /** Tempo gravado (sem as pausas) de um retrato recebido em `receivedAt` (ms). */
 export function liveElapsed(s: LiveSnapshot, receivedAt: number, now = Date.now()): number {
@@ -344,7 +388,15 @@ export interface MeetingsApi {
   deepenQuestion(meetingId: string, questionId: string): Promise<Deepening>;
   saveMinutes(meetingId: string, draft: string, approved: boolean): Promise<unknown>;
   getLiveStatus(): Promise<LiveStatus>;
-  startLive(meetingId: string): Promise<LiveStatus>;
+  /** Salva a página inteira. A janelinha só acrescenta, com `addNote`. */
+  saveNotes(meetingId: string, blocks: NoteBlock[]): Promise<void>;
+  addNote(meetingId: string, block: NoteBlock): Promise<void>;
+  onNoteAdded(handler: (e: { meeting_id: string; block: NoteBlock }) => void): Promise<UnlistenFn>;
+  /** Pergunta do cliente anotada à mão. Com `questionId`, só corrige o texto. */
+  saveNotedQuestion(meetingId: string, questionId: string | null, text: string, atIso: string): Promise<MeetingQuestion>;
+  /** Grava a página. `notice`: o aviso aos participantes, que fica com a reunião. Numa
+   *  reunião encerrada, continua a gravação. */
+  startLive(meetingId: string, notice?: string): Promise<LiveStatus>;
   pauseLive(paused: boolean): Promise<LiveStatus>;
   stopLive(): Promise<void>;
   /** Gravação local da reunião (blocos cifrados, uma trilha por canal). */
@@ -375,6 +427,10 @@ export interface MeetingsApi {
   onLive(handler: (u: LiveUpdate) => void): Promise<UnlistenFn>;
   getLiveState(): Promise<LiveSnapshot>;
   onLiveState(handler: (s: LiveSnapshot) => void): Promise<UnlistenFn>;
+  onLiveLevel(handler: (l: LiveLevel) => void): Promise<UnlistenFn>;
+  /** Janelinha: abrir a partir da página, e ajustar a altura ao conteúdo. */
+  openPanel(): Promise<void>;
+  fitPanel(height: number): Promise<void>;
   /** Bandeja e atalhos: abrir a janela principal, nova gravação (só abre o diálogo), sair. */
   showMainWindow(): Promise<void>;
   openNewRecording(mode: MeetingMode | null): Promise<void>;
@@ -386,7 +442,6 @@ export interface MeetingsApi {
   onConfirmQuit(handler: () => void): Promise<UnlistenFn>;
   /** "Fila" no menu da bandeja: abrir a Fila de trabalhos. */
   onOpenDrawer(handler: () => void): Promise<UnlistenFn>;
-  onConfirmStop(handler: () => void): Promise<UnlistenFn>;
   listNorms(): Promise<NormSummary[]>;
   getNorm(normId: string): Promise<NormDetail>;
   saveNorm(input: unknown): Promise<NormDetail>;
@@ -423,7 +478,11 @@ const realApi: MeetingsApi = {
   deepenQuestion: (meetingId, questionId) => invoke("deepen_question", { meetingId, questionId }),
   saveMinutes: (meetingId, draft, approved) => invoke("save_minutes", { meetingId, draft, approved }),
   getLiveStatus: () => invoke("get_live_status"),
-  startLive: (meetingId) => invoke("start_live_meeting", { meetingId }),
+  saveNotes: (meetingId, blocks) => invoke("save_notes", { meetingId, blocks }),
+  addNote: (meetingId, block) => invoke("add_note", { meetingId, block }),
+  onNoteAdded: (handler) => listen<{ meeting_id: string; block: NoteBlock }>("pauta://note-added", (e) => handler(e.payload)),
+  saveNotedQuestion: (meetingId, questionId, text, atIso) => invoke("save_noted_question", { meetingId, questionId, text, atIso }),
+  startLive: (meetingId, notice) => invoke("start_live_meeting", { meetingId, notice: notice ?? null }),
   pauseLive: (paused) => invoke("pause_live_meeting", { paused }),
   stopLive: () => invoke("stop_live_meeting"),
   getRecordingInfo: (meetingId) => invoke("get_recording_info", { meetingId }),
@@ -446,6 +505,9 @@ const realApi: MeetingsApi = {
   onLive: (handler) => listen<LiveUpdate>("pauta://meeting-live", (e) => handler(e.payload)),
   getLiveState: () => invoke("get_live_state"),
   onLiveState: (handler) => listen<LiveSnapshot>("pauta://live-state", (e) => handler(e.payload)),
+  onLiveLevel: (handler) => listen<LiveLevel>("pauta://live-level", (e) => handler(e.payload)),
+  openPanel: () => invoke("open_panel"),
+  fitPanel: (height) => invoke("fit_panel", { height }),
   showMainWindow: () => invoke("show_main_window"),
   openNewRecording: (mode) => invoke("open_new_recording", { mode }),
   openMeetingInMain: (meetingId) => invoke("open_meeting_in_main", { meetingId }),
@@ -454,7 +516,6 @@ const realApi: MeetingsApi = {
   onOpenNewMeeting: (handler) => listen<MeetingMode | null>("pauta://open-new-meeting", (e) => handler(e.payload)),
   onConfirmQuit: (handler) => listen("pauta://confirm-quit", () => handler()),
   onOpenDrawer: (handler) => listen("pauta://open-drawer", () => handler()),
-  onConfirmStop: (handler) => listen("pauta://confirm-stop", () => handler()),
   listNorms: () => invoke("list_norms"),
   getNorm: (normId) => invoke("get_norm", { normId }),
   saveNorm: (input) => invoke("save_norm", { input }),
@@ -495,7 +556,7 @@ function createMock(): MeetingsApi {
         platform: "teams", mode: "remota", started_at: at(0, 14, 0), ended_at: at(0, 14, 42),
         scope: "Revisar a cláusula 7.2 do contrato de fornecimento e créditos de uso e consumo.",
         cost_usd: 0.84, client_key: "clienteexemplo.com.br", expires_at: at(-90, 14, 0),
-        pending_questions: 1, total_questions: 2, turns_count: 8, end_reason: null, minutes_approved: false,
+        pending_questions: 1, total_questions: 2, turns_count: 8, end_reason: null, minutes_approved: false, recorded: true,
       },
       participants: [{ id: "p1", name: "Marina Lopes", email: "marina@clienteexemplo.com.br" }],
       consent: { recorded_at: at(0, 14, 0), participants: "Marina Lopes", mode: "remota", notice_text: notice, confirmed: true },
@@ -519,6 +580,8 @@ function createMock(): MeetingsApi {
       related_emails: [
         { id: "e1", account_id: "gmail", from_name: "Marina Lopes", from_email: "marina@clienteexemplo.com.br", subject: "Contrato — cláusula 7.2", date_iso: at(1, 9, 10) },
       ],
+      notes: [note("title", "Pontos da reunião"), note("item", "Cláusula 7.2: repasse da CBS", at(0, 14, 9)), { ...note("todo", "Enviar a minuta revisada", at(0, 14, 13)), done: true }, note("todo", "Conferir o artigo do estoque de abertura", at(0, 14, 21)), note("text", "")],
+      gaps: [],
     },
     {
       summary: {
@@ -526,18 +589,18 @@ function createMock(): MeetingsApi {
         platform: "presencial", mode: "presencial", started_at: at(1, 16, 0), ended_at: at(1, 16, 50),
         scope: "Simular a retenção na liquidação financeira.", cost_usd: 0.52, client_key: null, expires_at: at(-89, 16, 0),
         pending_questions: 0, total_questions: 0, turns_count: 0,
-        end_reason: "A conta da OpenAI está sem créditos ou atingiu a cota da API. (insufficient_quota)", minutes_approved: false,
+        end_reason: "A conta da OpenAI está sem créditos ou atingiu a cota da API. (insufficient_quota)", minutes_approved: false, recorded: true,
       },
       participants: [{ id: "p2", name: "Paulo Mendes", email: null }],
       consent: { recorded_at: at(1, 16, 0), participants: "Paulo Mendes", mode: "presencial", notice_text: notice, confirmed: true },
-      turns: [], questions: [], minutes: null, related_emails: [],
+      turns: [], questions: [], minutes: null, related_emails: [], notes: [], gaps: [],
     },
     {
       summary: {
         id: "m3", title: "Imposto Seletivo e frota", client_name: "Grupo Gama Logística",
         platform: "meet", mode: "remota", started_at: at(3, 10, 0), ended_at: at(3, 10, 38),
         scope: "Incidência do Imposto Seletivo sobre a renovação da frota.", cost_usd: 0, client_key: null, expires_at: at(-87, 10, 0),
-        pending_questions: 0, total_questions: 0, turns_count: 2, end_reason: null, minutes_approved: true,
+        pending_questions: 0, total_questions: 0, turns_count: 2, end_reason: null, minutes_approved: true, recorded: true,
       },
       participants: [], consent: { recorded_at: at(3, 10, 0), participants: "", mode: "remota", notice_text: notice, confirmed: true },
       turns: [
@@ -545,17 +608,17 @@ function createMock(): MeetingsApi {
         { id: "t32", seq: 2, origin: "diretor", at_iso: at(3, 10, 5), text: "Veículos de carga têm tratamento próprio; vou mandar a referência." },
       ],
       questions: [], minutes: { id: "a3", draft: "Escopo: Imposto Seletivo na frota.\nEncaminhamento: enviar a referência por e-mail.", approved: true, updated_at: at(3, 11, 0) },
-      related_emails: [],
+      related_emails: [], notes: [], gaps: [],
     },
     {
       summary: {
         id: "m4", title: "Regime de transição 2029–2032", client_name: "Épsilon Engenharia",
         platform: "zoom", mode: "remota", started_at: at(5, 9, 30), ended_at: at(5, 10, 25),
         scope: "", cost_usd: 1.1, client_key: null, expires_at: at(-85, 9, 30),
-        pending_questions: 0, total_questions: 0, turns_count: 0, end_reason: null, minutes_approved: true,
+        pending_questions: 0, total_questions: 0, turns_count: 0, end_reason: null, minutes_approved: true, recorded: true,
       },
       participants: [], consent: null, turns: [], questions: [],
-      minutes: { id: "a4", draft: "Assuntos: transição 2029–2032.", approved: true, updated_at: at(5, 11, 0) }, related_emails: [],
+      minutes: { id: "a4", draft: "Assuntos: transição 2029–2032.", approved: true, updated_at: at(5, 11, 0) }, related_emails: [], notes: [], gaps: [],
     },
   ];
   const norms: NormSummary[] = [
@@ -579,13 +642,16 @@ function createMock(): MeetingsApi {
   // Gravação simulada: uma conversa roteirizada para ver o fluxo sem microfone nem OpenAI.
   let liveHandler: ((u: LiveUpdate) => void) | null = null;
   let stateHandler: ((s: LiveSnapshot) => void) | null = null;
-  const idle: LiveSnapshot = { meeting_id: null, paused: false, stopping: false, client: "", started_at: 0, paused_ms: 0, record_only: false };
+  const idle: LiveSnapshot = { meeting_id: null, paused: false, stopping: false, client: "", started_at: 0, paused_ms: 0, record_only: false, gaps: [] };
   let mockState: LiveSnapshot = { ...idle };
   let mockPausedAt = 0;
-  const emitState = () => {
-    const now = Date.now();
-    stateHandler?.({ ...mockState, paused_ms: mockState.paused_ms + (mockPausedAt ? now - mockPausedAt : 0) });
+  const snapshot = (): LiveSnapshot => {
+    const closed = mockState.gaps.reduce((n, [a, b]) => n + b - a, 0);
+    return { ...mockState, gaps: [...mockState.gaps], paused_ms: closed + (mockPausedAt ? Date.now() - mockPausedAt : 0) };
   };
+  const emitState = () => stateHandler?.(snapshot());
+  let levelTimer = 0;
+  let levelHandler: ((l: LiveLevel) => void) | null = null;
   let tSettings: TranscriptionSettings = { local_engine: "parakeet", local_model: "small", live_only_others: false };
   // Demonstração: o padrão do Windows é a Mixagem estéreo, para mostrar o aviso.
   const MIX = "Mixagem estéreo (Realtek Audio)";
@@ -613,19 +679,19 @@ function createMock(): MeetingsApi {
   ];
   // Demonstração: conta sem créditos e nenhum motor local baixado, o pior caso da checagem.
   const mockReady = (): Readiness => {
-    const local = ENGINES.find((e) => e.id !== "openai" && e.downloaded);
-    return local
-      ? { outcome: "after", message: `A conta da OpenAI está sem créditos. A reunião só grava, sem perguntas ao vivo, e o ${local.name.split(" ")[0]} transcreve ao encerrar.`, download: null, no_credits: true }
-      : {
-          outcome: "none",
-          message: "Esta reunião vai ficar sem transcrição. A conta da OpenAI está sem créditos. O motor local ainda não foi baixado. A gravação fica guardada para transcrever depois.",
-          download: { engine: "parakeet", name: "Parakeet", approx_mb: 671 },
-          no_credits: true,
-        };
+    const ready = (id: EngineId) => ENGINES.some((e) => e.id === id && e.downloaded);
+    const base = {
+      engine: null, no_credits: true,
+      answers_off: "Perguntas sem resposta sugerida: a conta da OpenAI está sem créditos. Elas ficam guardadas nas pendentes.",
+      download: { engine: "parakeet" as const, name: "Parakeet", approx_mb: 671 },
+    };
+    if (ready("parakeet")) return { ...base, outcome: "live", engine: "parakeet", message: null, download: null };
+    if (ready("whisper_cpu")) return { ...base, outcome: "after", message: "A conversa não aparece durante a reunião: o Whisper transcreve ao encerrar." };
+    return { ...base, outcome: "none", message: "A reunião só será gravada. Dá para transcrever depois, com o motor deste computador." };
   };
   const mockPending = (): PendingRecordings => {
     const items = details
-      .filter((d) => d.summary.ended_at && !d.summary.turns_count && !jobs.some((j) => j.meeting_id === d.summary.id && jobIsOpen(j)))
+      .filter((d) => d.summary.recorded && d.summary.ended_at && !d.summary.turns_count && !jobs.some((j) => j.meeting_id === d.summary.id && jobIsOpen(j)))
       .map((d) => ({ meeting_id: d.summary.id, client_name: d.summary.client_name, title: d.summary.title, started_at: d.summary.started_at }));
     return { items, engine: ENGINES.find((e) => e.id !== "openai" && e.downloaded)?.id ?? null, billed: false };
   };
@@ -727,7 +793,7 @@ function createMock(): MeetingsApi {
       const said = d.turns.some((t) => /marina/i.test(t.text));
       const known = d.participants.some((p) => p.email === "marina@clienteexemplo.com.br");
       return {
-        title: d.summary.title === "Nova gravação" && d.questions[0] ? "Como fica a cláusula 7.2 na transição do IBS" : null,
+        title: d.summary.title === DEFAULT_TITLE && d.questions[0] ? "Como fica a cláusula 7.2 na transição do IBS" : null,
         client_name: said && !d.summary.client_name ? "Cliente Exemplo Ltda" : null,
         client_key: said && !d.summary.client_name ? "clienteexemplo.com.br" : null,
         client_evidence: said && !d.summary.client_name ? "3 e-mail(s) de @clienteexemplo.com.br na Entrada" : null,
@@ -747,7 +813,7 @@ function createMock(): MeetingsApi {
       find(id).summary.client_key = key;
     },
     getLgpdNotice: async () =>
-      "Esta reunião será gravada e transcrita. O áudio fica gravado cifrado neste computador e também é enviado aos servidores da OpenAI (EUA) para a transcrição ao vivo. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.",
+      "Esta reunião será gravada e transcrita neste computador. O áudio fica gravado cifrado neste computador e não é enviado a nenhum serviço externo. O áudio e a transcrição ficam guardados por 90 dias e podem ser excluídos a qualquer momento.",
     listMeetings: async (search, onlyPending) =>
       details
         .map((d) => ({ ...d.summary }))
@@ -767,15 +833,12 @@ function createMock(): MeetingsApi {
     createMeeting: async (input) => {
       const now = new Date();
       const summary: MeetingSummary = {
-        id: `m${now.getTime()}`, title: input.title || "Nova gravação", client_name: input.client_name, platform: input.platform, mode: input.mode,
+        id: `m${now.getTime()}`, title: input.title || DEFAULT_TITLE, client_name: input.client_name, platform: input.platform, mode: input.mode,
         started_at: now.toISOString(), ended_at: null, scope: input.scope, cost_usd: 0, client_key: null,
         expires_at: new Date(now.getTime() + 90 * 86400000).toISOString(), pending_questions: 0, total_questions: 0, turns_count: 0, end_reason: null,
-        minutes_approved: false,
+        minutes_approved: false, recorded: input.consent_confirmed,
       };
-      details.unshift({
-        summary, participants: [], consent: { recorded_at: now.toISOString(), participants: "", mode: input.mode, notice_text: input.consent_notice_text, confirmed: true },
-        turns: [], questions: [], minutes: null, related_emails: [],
-      });
+      details.unshift({ summary, participants: [], consent: null, turns: [], questions: [], minutes: null, related_emails: [], notes: [], gaps: [] });
       return { ...summary };
     },
     deleteMeeting: async (id) => {
@@ -796,9 +859,43 @@ function createMock(): MeetingsApi {
       d.summary.minutes_approved = approved;
     },
     getLiveStatus: async () => ({ meeting_id: liveId, paused: false }),
-    startLive: async (id) => {
+    saveNotes: async (id, blocks) => {
+      find(id).notes = structuredClone(blocks);
+    },
+    addNote: async (id, block) => {
+      find(id).notes.push({ ...block });
+    },
+    onNoteAdded: async () => () => {},
+    saveNotedQuestion: async (id, qid, text, at_iso) => {
+      const d = find(id);
+      let q = d.questions.find((x) => x.id === qid);
+      if (q) q.excerpt = text;
+      else {
+        q = { id: `q${Date.now()}`, seq: d.questions.length + 1, excerpt: text, at_iso, state: "pendente", answer: null, sources: [] };
+        d.questions.push(q);
+      }
+      d.summary.total_questions = d.questions.length;
+      d.summary.pending_questions = pendingOf(d);
+      return { ...q };
+    },
+    startLive: async (id, notice) => {
+      const m = find(id);
+      const now = Date.now();
+      const again = m.summary.ended_at;
+      if (again) m.gaps.push([Date.parse(again), now]);
+      else m.summary.started_at = new Date(now).toISOString();
+      if (notice) m.consent = { recorded_at: new Date(now).toISOString(), participants: "", mode: m.summary.mode, notice_text: notice, confirmed: true };
+      Object.assign(m.summary, { recorded: true, ended_at: null, end_reason: null });
       liveId = id;
-      liveTimers = script.map(([ms, u]) =>
+      const only = mockReady().outcome !== "live";
+      let n = 0;
+      levelTimer = window.setInterval(() => {
+        n++;
+        const talk = (k: number) => (mockPausedAt ? 0 : 0.02 + 0.08 * Math.abs(Math.sin(n / k)));
+        const broken = micInfo().warning !== null;
+        levelHandler?.({ mic: broken ? 0 : n % 60 < 25 ? talk(3) : 0, computer: n % 60 > 30 ? talk(4) : 0, mic_silent: broken && n > 20 });
+      }, 120);
+      liveTimers = (only || again ? [] : script).map(([ms, u]) =>
         window.setTimeout(() => {
           const ev = typeof u === "function" ? u() : u;
           if (ev.kind === "question") {
@@ -810,7 +907,7 @@ function createMock(): MeetingsApi {
           liveHandler?.(ev);
         }, ms),
       );
-      mockState = { meeting_id: id, paused: false, stopping: false, client: find(id).summary.client_name, started_at: Date.now(), paused_ms: 0, record_only: false };
+      mockState = { ...idle, meeting_id: id, client: m.summary.client_name, started_at: Date.parse(m.summary.started_at), record_only: only, gaps: m.gaps };
       mockPausedAt = 0;
       emitState();
       return { meeting_id: id, paused: false };
@@ -818,22 +915,37 @@ function createMock(): MeetingsApi {
     pauseLive: async (paused) => {
       const now = Date.now();
       if (paused && !mockPausedAt) mockPausedAt = now;
-      if (!paused && mockPausedAt) (mockState.paused_ms += now - mockPausedAt), (mockPausedAt = 0);
+      if (!paused && mockPausedAt) mockState.gaps.push([mockPausedAt, now]), (mockPausedAt = 0);
       mockState.paused = paused;
       emitState();
       return { meeting_id: liveId, paused };
     },
     stopLive: async () => {
       liveTimers.forEach((t) => window.clearTimeout(t));
+      window.clearInterval(levelTimer);
+      mockState.stopping = true;
+      emitState();
+      await sleep(500);
       const id = liveId;
-      if (id) find(id).summary.ended_at = new Date().toISOString();
+      if (id) {
+        const m = find(id);
+        if (mockPausedAt) m.gaps.push([mockPausedAt, Date.now()]);
+        m.summary.ended_at = new Date().toISOString();
+        if (!m.turns.length && ENGINES[1].downloaded) enqueue("transcribe_recording", id, "parakeet");
+      }
       liveId = null;
       liveHandler?.({ kind: "ended" });
       mockState = { ...idle };
       mockPausedAt = 0;
       emitState();
     },
-    getLiveState: async () => ({ ...mockState, paused_ms: mockState.paused_ms + (mockPausedAt ? Date.now() - mockPausedAt : 0) }),
+    getLiveState: async () => snapshot(),
+    onLiveLevel: async (h) => {
+      levelHandler = h;
+      return () => (levelHandler = null);
+    },
+    openPanel: async () => {},
+    fitPanel: async () => {},
     onLiveState: async (h) => {
       stateHandler = h;
       return () => (stateHandler = null);
@@ -856,7 +968,6 @@ function createMock(): MeetingsApi {
     onOpenNewMeeting: async () => () => {},
     onConfirmQuit: async () => () => {},
     onOpenDrawer: async () => () => {},
-    onConfirmStop: async () => () => {},
     getRecordingInfo: async (id) =>
       details.some((d) => d.summary.id === id && d.summary.ended_at) ? { has_recording: true, seconds: 1840 } : { has_recording: false, seconds: 0 },
     transcribeRecording: async (id, engine) => enqueue("transcribe_recording", id, engine ?? tSettings.local_engine),

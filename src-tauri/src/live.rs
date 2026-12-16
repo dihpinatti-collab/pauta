@@ -56,6 +56,9 @@ pub struct LiveControl {
     pub stopped: AtomicBool,
     /// Teto de gasto atingido: o áudio deixa de ir para a API, a reunião continua.
     pub transcribe_blocked: AtomicBool,
+    /// A transcrição ao vivo perdeu algum trecho (computador ocupado ou fim cortado): a
+    /// gravação tem tudo e precisa ser transcrita de novo depois.
+    pub missed: AtomicBool,
 }
 
 pub struct LiveConfig {
@@ -84,6 +87,9 @@ pub struct LiveConfig {
     /// Sem nenhuma voz captada por este tempo (fora da pausa), avisa uma vez: microfone
     /// desligado ou saída de áudio errada deixariam a gravação vazia sem ninguém notar.
     pub silence_warning: Duration,
+    /// Início da reunião, a posição zero das trilhas. `None` = agora. Numa gravação
+    /// continuada, o áudio novo entra na posição certa, depois do que já existe.
+    pub origin: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl LiveConfig {
@@ -117,6 +123,7 @@ impl LiveConfig {
             recovered_after: Duration::from_secs(3),
             stop_grace: Duration::from_secs(3),
             silence_warning: Duration::from_secs(15),
+            origin: None,
         }
     }
 }
@@ -130,7 +137,7 @@ async fn forward(
     mut rx: mpsc::Receiver<Vec<u8>>,
     engine: Option<mpsc::Sender<Vec<u8>>>,
     mut recorder: Option<TrackWriter>,
-    t0: Instant,
+    (t0, base_ms): (Instant, u64),
     control: Arc<LiveControl>,
     events: mpsc::Sender<ChannelEvent>,
     heard: Arc<AtomicU64>,
@@ -146,7 +153,7 @@ async fn forward(
                 }
                 heard.fetch_add(pcm.len() as u64, Ordering::SeqCst);
                 if let Some(w) = recorder.as_mut() {
-                    if let Err(e) = w.push(t0.elapsed().as_millis() as u64, &pcm) {
+                    if let Err(e) = w.push(base_ms + t0.elapsed().as_millis() as u64, &pcm) {
                         recorder = None;
                         let message = format!("A gravação local do canal parou: {e}");
                         let _ = events.send((origin, ChannelSignal::Event(RealtimeEvent::Error { message }))).await;
@@ -156,7 +163,9 @@ async fn forward(
                     continue;
                 }
                 if let Some(tx) = &engine {
-                    let _ = tx.try_send(pcm);
+                    if tx.try_send(pcm).is_err() && !control.missed.swap(true, Ordering::SeqCst) {
+                        log::warn!("transcrição ao vivo atrasada: um trecho ficou só na gravação");
+                    }
                 }
             }
             Ok(None) => break,
@@ -262,7 +271,8 @@ where
     U: Fn(LiveUpdate) + Send + Sync + 'static,
 {
     let on_update = Arc::new(on_update);
-    if [&cfg.director, &cfg.others].iter().any(|e| e.as_ref().map(|e| e.billed()).unwrap_or(false)) {
+    let billed = [&cfg.director, &cfg.others].iter().any(|e| e.as_ref().map(|e| e.billed()).unwrap_or(false));
+    if billed {
         db.ensure_budget_allows()?;
     }
     if let Some(r) = &cfg.transcription_off_reason {
@@ -276,7 +286,9 @@ where
     let (ev_tx, mut ev_rx) = mpsc::channel::<ChannelEvent>(256);
 
     let t0 = Instant::now();
-    let t0_utc = chrono::Utc::now();
+    let now_utc = chrono::Utc::now();
+    let t0_utc = cfg.origin.unwrap_or(now_utc);
+    let base_ms = (now_utc - t0_utc).num_milliseconds().max(0) as u64;
     let mut channel_tasks = Vec::new();
     let mut forward_tasks = Vec::new();
     // Bytes de voz que chegaram dos dois canais (fora da pausa): zero por muito tempo
@@ -309,7 +321,7 @@ where
             )));
             to_engine_tx
         });
-        forward_tasks.push(tokio::spawn(forward(origin, audio, engine_tx, recorder, t0, control.clone(), ev_tx.clone(), heard.clone())));
+        forward_tasks.push(tokio::spawn(forward(origin, audio, engine_tx, recorder, (t0, base_ms), control.clone(), ev_tx.clone(), heard.clone())));
     }
     drop(ev_tx);
 
@@ -357,6 +369,7 @@ where
                         let pending = channel_tasks.iter().filter(|t| !t.is_finished()).count();
                         if pending > 0 {
                             log::info!("encerrar: transcrição ao vivo atrasada cortada; o resto fica na gravação");
+                            control.missed.store(true, Ordering::SeqCst);
                             channel_tasks.iter().for_each(|t| t.abort());
                         }
                         break;
@@ -369,18 +382,22 @@ where
                 Some((origin, ChannelSignal::Event(RealtimeEvent::Partial { text, .. }))) => on_update(LiveUpdate::Partial { origin, text }),
                 Some((_, ChannelSignal::Event(RealtimeEvent::Error { message }))) => {
                     credits_confirmed = false;
-                    let _ = db.note_openai_result(Some(&message));
+                    if billed {
+                        let _ = db.note_openai_result(Some(&message));
+                    }
                     on_update(LiveUpdate::Error { message });
                 }
-                Some((origin, ChannelSignal::Event(RealtimeEvent::Final { text, .. }))) => {
-                    if !credits_confirmed {
+                Some((origin, ChannelSignal::Event(RealtimeEvent::Final { text, began, .. }))) => {
+                    if billed && !credits_confirmed {
                         credits_confirmed = true;
                         let _ = db.note_openai_result(None);
                     }
                     if !echo.accept(origin, &text, Instant::now()) {
                         continue;
                     }
-                    let at = chrono::Utc::now().to_rfc3339();
+                    // A hora é a do começo da fala: é ela que casa com as anotações.
+                    let ago = began.map(|b| b.elapsed().as_millis() as i64).unwrap_or(0);
+                    let at = (chrono::Utc::now() - chrono::Duration::milliseconds(ago)).to_rfc3339();
                     match db.append_meeting_turn(&meeting_id, origin, &at, &text) {
                         Ok(turn) => on_update(LiveUpdate::Turn { turn }),
                         Err(e) => on_update(LiveUpdate::Error { message: e.to_string() }),
@@ -417,7 +434,7 @@ where
                 bill(&db, &mut billed_bytes)?;
                 let s = db.budget_status()?;
                 on_update(LiveUpdate::Cost { month_spent_usd: s.spent_usd, month_limit_usd: s.limit_usd, warn: s.warn });
-                if s.blocked && !control.transcribe_blocked.swap(true, Ordering::SeqCst) {
+                if billed && s.blocked && !control.transcribe_blocked.swap(true, Ordering::SeqCst) {
                     blocked_reason = Some(BLOCKED_MESSAGE.to_string());
                     on_update(LiveUpdate::Error {
                         message: format!("{BLOCKED_MESSAGE} A transcrição ao vivo foi desligada; a reunião continua."),
@@ -442,6 +459,8 @@ where
     on_update(LiveUpdate::Cost { month_spent_usd: s.spent_usd, month_limit_usd: s.limit_usd, warn: s.warn });
     // O fim fica gravado antes de avisar a interface: senão a lista recarrega e ainda
     // mostra a reunião "ao vivo".
+    // Uma fala longa chega depois de uma curta do outro canal que começou mais tarde.
+    db.renumber_turns_by_time(&meeting_id)?;
     let ended_at = chrono::Utc::now().to_rfc3339();
     db.finish_meeting_with_reason(&meeting_id, &ended_at, reason.as_deref())?;
     on_update(LiveUpdate::Ended);
@@ -548,8 +567,13 @@ pub async fn transcribe_recording(
     // com sucesso. Começo do zero descarta a espera de uma tentativa anterior; retomada
     // depois de um reinício continua dela.
     let staged = only.is_none();
-    if i == 0 && staged {
-        db.clear_staged_turns(meeting_id)?;
+    if i == 0 {
+        match only {
+            None => db.clear_staged_turns(meeting_id)?,
+            // Gravação continuada: a trilha inteira é refeita, e as falas deste canal da
+            // primeira parte não podem ficar em dobro.
+            Some(origin) => db.delete_channel_turns(meeting_id, origin)?,
+        }
     }
     ctx.progress(i as u64, total as u64);
     // Motor local: uma fala por vez. OpenAI: até 10 falas seguidas do mesmo canal por
@@ -858,7 +882,7 @@ mod tests {
                 let mut n = 0;
                 while audio.recv().await.is_some() {
                     n += 1;
-                    let _ = events.send(RealtimeEvent::Final { item_id: n.to_string(), text: format!("outros {n}") }).await;
+                    let _ = events.send(RealtimeEvent::Final { item_id: n.to_string(), text: format!("outros {n}"), began: None }).await;
                 }
                 Ok(())
             })
@@ -1047,7 +1071,7 @@ mod tests {
             Box::pin(async move {
                 while audio.recv().await.is_some() {
                     tokio::time::sleep(Duration::from_secs(30)).await;
-                    let _ = events.send(RealtimeEvent::Final { item_id: "x".into(), text: "atrasada".into() }).await;
+                    let _ = events.send(RealtimeEvent::Final { item_id: "x".into(), text: "atrasada".into(), began: None }).await;
                 }
                 Ok(())
             })

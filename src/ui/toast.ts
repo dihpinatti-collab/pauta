@@ -94,7 +94,13 @@ export function initToasts(): void {
   watchDialogs();
 }
 
-export function showToast(text: string, kind: "info" | "error" = "info"): void {
+/** Botão num aviso curto (ex.: "Continuar gravando"). O aviso fica mais tempo na tela. */
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
+export function showToast(text: string, kind: "info" | "error" = "info", action?: ToastAction): void {
   watchDialogs();
   if (kind === "error") {
     const el = ensure("errToast", "error");
@@ -105,10 +111,20 @@ export function showToast(text: string, kind: "info" | "error" = "info"): void {
   }
   const el = ensure("toast", "info");
   el.textContent = text;
+  if (action) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = action.label;
+    b.onclick = () => {
+      hide(el);
+      action.run();
+    };
+    el.append(b);
+  }
   el.hidden = false;
   raise(el);
   if (el._t) window.clearTimeout(el._t);
-  el._t = window.setTimeout(() => hide(el), 2600);
+  el._t = window.setTimeout(() => hide(el), action ? 10_000 : 2600);
 }
 
 export function showErrorToast(text: string): void {

@@ -20,14 +20,12 @@ use crate::commands::AppState;
 use crate::commands_meetings::{emit_live_state, LiveState};
 use crate::error::PautaResult;
 use crate::jobs::{Job, JobKind, JobState};
-use crate::live_state::{badge_rgba, LiveSnapshot, TrayMode};
+use crate::live_state::{badge_rgba, dot_rgba, LiveSnapshot, TrayMode};
 
 /// A janela principal abre o diálogo de nova reunião; carga: "presencial", "remota" ou nulo.
 pub const OPEN_NEW_EVENT: &str = "pauta://open-new-meeting";
 /// A janela principal pede confirmação para sair com gravação em andamento.
 pub const CONFIRM_QUIT_EVENT: &str = "pauta://confirm-quit";
-/// O painel abre já com a confirmação de encerrar (pedido pelo menu da bandeja).
-pub const CONFIRM_STOP_EVENT: &str = "pauta://confirm-stop";
 /// A janela principal abre uma reunião; carga: o id.
 pub const OPEN_MEETING_EVENT: &str = "pauta://open-meeting";
 /// A janela principal abre a gaveta da Reunião, onde a fila aparece.
@@ -35,7 +33,7 @@ pub const OPEN_DRAWER_EVENT: &str = "pauta://open-drawer";
 
 const TRAY_ID: &str = "pauta";
 const PANEL: &str = "painel";
-const PANEL_W: f64 = 340.0;
+const PANEL_W: f64 = 348.0;
 /// Margem entre o painel e as bordas da área de trabalho (acima da barra de tarefas).
 const PANEL_MARGIN: f64 = 12.0;
 
@@ -58,6 +56,8 @@ pub struct ShellState {
     panel_hidden_at: Mutex<Option<Instant>>,
     /// Quando o painel foi mostrado pela última vez (a perda de foco logo em seguida não o fecha).
     panel_shown_at: Mutex<Option<Instant>>,
+    /// Altura que o conteúdo do painel pede; `None` = ainda não informada.
+    panel_h: Mutex<Option<f64>>,
 }
 
 pub fn show_main(app: &AppHandle) {
@@ -67,6 +67,30 @@ pub fn show_main(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+    // Mostrar a janela cria de novo o botão dela na barra de tarefas, sem o ponto.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        taskbar_dot(&app);
+    });
+}
+
+/// Ponto sobre o botão do Pauta na barra de tarefas: vermelho gravando, âmbar em pausa.
+#[cfg(windows)]
+fn taskbar_dot(app: &AppHandle) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+    let (Some(w), Some(st)) = (app.get_webview_window("main"), app.try_state::<ShellState>()) else { return };
+    let mode = st.live.lock().unwrap().0.unwrap_or(TrayMode::Parado);
+    let color = matches!(mode, TrayMode::Gravando | TrayMode::Pausado).then(|| mode.badge_color()).flatten();
+    let px = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64) as u32;
+    if let Err(e) = w.set_overlay_icon(color.map(|c| Image::new_owned(dot_rgba(px, c), px, px))) {
+        log::warn!("ponto na barra de tarefas indisponível: {e}");
+    }
+}
+
+#[cfg(not(windows))]
+fn taskbar_dot(_app: &AppHandle) {
+    let _ = dot_rgba;
 }
 
 /// Confere no próprio Windows se a janela está visível e, se não estiver, a mostra.
@@ -120,9 +144,11 @@ fn on_menu(app: &AppHandle, ev: MenuEvent) {
         "nova" => show_panel(app, true),
         "pausar" => toggle_pause(app),
         "encerrar" => {
-            // A confirmação acontece no painel, ancorado na bandeja.
+            // Um clique só; o painel mostra que encerrou e oferece continuar gravando.
+            if app.state::<LiveState>().request_stop() {
+                emit_live_state(app);
+            }
             show_panel(app, true);
-            let _ = app.emit_to(PANEL, CONFIRM_STOP_EVENT, ());
         }
         "abrir" => show_main(app),
         "fila" => {
@@ -135,14 +161,15 @@ fn on_menu(app: &AppHandle, ev: MenuEvent) {
 }
 
 /// Encaixa o painel no canto da área de trabalho do monitor principal, acima da bandeja,
-/// com a altura da área útil.
+/// com a altura que o conteúdo pede.
 fn place_panel(w: &tauri::WebviewWindow) {
     let Ok(Some(m)) = w.primary_monitor() else { return };
     let scale = m.scale_factor();
     let area = m.work_area();
     let (ax, ay) = (area.position.x as f64 / scale, area.position.y as f64 / scale);
     let (aw, ah) = (area.size.width as f64 / scale, area.size.height as f64 / scale);
-    let h = (ah - 2.0 * PANEL_MARGIN).clamp(320.0, 900.0);
+    let wanted = *w.state::<ShellState>().panel_h.lock().unwrap();
+    let h = wanted.unwrap_or(320.0).clamp(96.0, (ah - 2.0 * PANEL_MARGIN).max(96.0));
     let _ = w.set_size(tauri::LogicalSize::new(PANEL_W, h));
     let _ = w.set_position(tauri::LogicalPosition::new(ax + aw - PANEL_W - PANEL_MARGIN, ay + ah - h - PANEL_MARGIN));
 }
@@ -332,6 +359,24 @@ pub fn on_live_state(app: &AppHandle, s: &LiveSnapshot) {
 
 // ---------- Comandos das janelas novas ----------
 
+/// O painel diz a altura do seu conteúdo; a janela acompanha, presa ao canto de baixo.
+#[tauri::command]
+pub fn fit_panel(app: AppHandle, height: f64) {
+    if !height.is_finite() {
+        return;
+    }
+    *app.state::<ShellState>().panel_h.lock().unwrap() = Some(height.ceil());
+    if let Some(w) = app.get_webview_window(PANEL) {
+        place_panel(&w);
+    }
+}
+
+/// Abre a janelinha a partir da página (botão na barra da gravação).
+#[tauri::command]
+pub fn open_panel(app: AppHandle) {
+    show_panel(&app, true);
+}
+
 #[tauri::command]
 pub fn show_main_window(app: AppHandle) {
     show_main(&app);
@@ -383,6 +428,7 @@ fn job_text(j: &Job) -> String {
 
 /// Ícone e dica: a reunião ao vivo manda; sem ela, a fila aberta mostra "processando".
 fn refresh_icon(app: &AppHandle) {
+    taskbar_dot(app);
     let Some(st) = app.try_state::<ShellState>() else { return };
     let (live_mode, client) = st.live.lock().unwrap().clone();
     let live_mode = live_mode.unwrap_or(TrayMode::Parado);

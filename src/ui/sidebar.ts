@@ -1,13 +1,13 @@
 import type { FolderKind } from "../api";
 import { state } from "../state";
-import { escapeHtml, providerLabel, renderAccountMark } from "./marks";
+import { escapeHtml, formatTimeHm, providerLabel, renderAccountMark } from "./marks";
 
 export function renderSidebar(callbacks: {
   onSelectFolder: (folder: FolderKind) => void;
   onSelectAccount: (accountId: string | null) => void;
   onRemoveAccount: (accountId: string, email: string) => void;
 }): void {
-  // Entrada é a caixa de todas as contas. Contas e pastas só aparecem com a seção E-mail ativa.
+  // "E-mail" abre a caixa de todas as contas. Contas e pastas só aparecem com a seção ativa.
   const inMail = state.view === "mail";
   const sub = document.getElementById("mailSub");
   if (sub) sub.hidden = !inMail;
@@ -55,7 +55,7 @@ export function renderSidebar(callbacks: {
             data-rm-email="${escapeHtml(acc.email)}"
             title="Remover conta do Pauta (não altera o servidor)"
             aria-label="Remover ${escapeHtml(acc.email)}"
-          ><svg class="i" style="width:12px;height:12px"><use href="#i-x"/></svg></button>
+          ><svg class="i"><use href="#i-x"/></svg></button>
         </li>
       `;
     }
@@ -89,10 +89,10 @@ export function renderSidebar(callbacks: {
 
   const archBadge = document.getElementById("archCount");
   if (archBadge) {
-    archBadge.textContent = String(state.counts.archived);
+    archBadge.textContent = state.counts.archived ? String(state.counts.archived) : "";
   }
 
-  // Atualiza título da janela no padrão do mockup: "Entrada — todas as contas"
+  // Onde estou, na barra do topo
   const titleEl = document.getElementById("winTitle");
   if (titleEl && state.view === "mail") {
     if (state.folder === "sent") {
@@ -103,9 +103,27 @@ export function renderSidebar(callbacks: {
       titleEl.textContent = "Lixeira";
     } else if (state.accountFilter) {
       const acc = state.accounts.find((a) => a.id === state.accountFilter);
-      titleEl.textContent = `Entrada — ${acc ? acc.display_name || providerLabel(acc.provider) : "conta"}`;
+      titleEl.textContent = `Entrada, ${acc ? acc.display_name || providerLabel(acc.provider) : "conta"}`;
     } else {
       titleEl.textContent = "Entrada";
     }
+    document.title = `Pauta — ${titleEl.textContent}`;
   }
+}
+
+/** Pé da lateral: situação das contas. Tudo certo é uma linha só; erro diz qual conta e por quê. */
+export function renderSync(): void {
+  const foot = document.getElementById("syncFoot");
+  if (!foot) return;
+  foot.hidden = state.accounts.length === 0;
+  const bad = state.statuses.filter((s) => s.state === "error" || s.state === "offline");
+  const last = state.statuses.map((s) => s.last_sync_iso ?? "").sort().at(-1);
+  const [dot, label] = foot.children;
+  dot.className = `dot${bad.some((s) => s.state === "error") ? " err" : bad.length ? " warn" : ""}`;
+  label.textContent = bad.length
+    ? `${bad[0].label}: ${bad[0].detail || (bad[0].state === "offline" ? "sem conexão" : "falha ao sincronizar")}`
+    : last
+      ? `E-mail sincronizado às ${formatTimeHm(last)}`
+      : "Sincronizando o e-mail…";
+  foot.title = state.statuses.map((s) => `${s.label}: ${s.detail || (s.state === "ok" ? "em dia" : s.state)}`).join("\n");
 }

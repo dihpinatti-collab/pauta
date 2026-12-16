@@ -39,8 +39,8 @@ regime regular, Simples Nacional, ressarcimento, compensação.";
 pub enum RealtimeEvent {
     /// Texto parcial (pode mudar).
     Partial { item_id: String, text: String },
-    /// Fala concluída.
-    Final { item_id: String, text: String },
+    /// Fala concluída. `began`: quando ela começou, se o motor souber (o local sabe).
+    Final { item_id: String, text: String, began: Option<Instant> },
     /// Erro informado pela API (sem dados sensíveis).
     Error { message: String },
 }
@@ -84,7 +84,7 @@ pub fn parse_server_event(raw: &str) -> Option<RealtimeEvent> {
         }),
         "conversation.item.input_audio_transcription.completed" => {
             let text = v["transcript"].as_str().unwrap_or("").trim().to_string();
-            (!text.is_empty()).then_some(RealtimeEvent::Final { item_id, text })
+            (!text.is_empty()).then_some(RealtimeEvent::Final { item_id, text, began: None })
         }
         "conversation.item.input_audio_transcription.failed" | "error" => {
             let msg = v["error"]["message"].as_str().unwrap_or("erro na transcrição");
@@ -95,6 +95,9 @@ pub fn parse_server_event(raw: &str) -> Option<RealtimeEvent> {
     }
 }
 
+/// Marca do erro ao abrir o modelo local: tentar de novo na mesma reunião não resolve.
+pub const LOCAL_MODEL_FAILED: &str = "(local_model)";
+
 /// Falhas que não se resolvem reconectando (chave recusada, sem créditos, modelo
 /// indisponível): a transcrição ao vivo desliga e a gravação segue.
 pub fn is_permanent_failure(message: &str) -> bool {
@@ -104,6 +107,7 @@ pub fn is_permanent_failure(message: &str) -> bool {
         "(invalid_api_key)",
         "(authentication_error)",
         "(model_not_found)",
+        LOCAL_MODEL_FAILED,
     ]
         .iter()
         .any(|c| message.contains(c))
@@ -348,7 +352,7 @@ mod tests {
         let done = r#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":" Tem crédito? "}"#;
         assert_eq!(
             parse_server_event(done),
-            Some(RealtimeEvent::Final { item_id: "i1".into(), text: "Tem crédito?".into() })
+            Some(RealtimeEvent::Final { item_id: "i1".into(), text: "Tem crédito?".into(), began: None })
         );
         let empty = r#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"i2","transcript":""}"#;
         assert_eq!(parse_server_event(empty), None);

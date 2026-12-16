@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use super::{BoxFuture, LocalEngine, TranscriptionEngine};
 use crate::audio::recording::Frame;
 use crate::error::{PautaError, PautaResult};
-use crate::openai::realtime::{RealtimeEvent, BYTES_PER_SECOND};
+use crate::openai::realtime::{RealtimeEvent, BYTES_PER_SECOND, LOCAL_MODEL_FAILED};
 #[cfg(feature = "whisper")]
 use crate::openai::realtime::TAX_VOCABULARY_PROMPT;
 
@@ -215,11 +215,15 @@ impl TranscriptionEngine for LocalAsrEngine {
     ) -> BoxFuture<'a, PautaResult<()>> {
         Box::pin(async move {
             let mut buf: Vec<u8> = Vec::new();
+            let mut began = Instant::now();
             let mut n = 0u64;
             loop {
                 let chunk = tokio::time::timeout(SILENCE, audio.recv()).await;
                 let (flush, done) = match chunk {
                     Ok(Some(pcm)) => {
+                        if buf.is_empty() {
+                            began = Instant::now();
+                        }
                         buf.extend_from_slice(&pcm);
                         (buf.len() >= MAX_UTTERANCE_BYTES, false)
                     }
@@ -230,7 +234,7 @@ impl TranscriptionEngine for LocalAsrEngine {
                     let text = self.transcribe(std::mem::take(&mut buf)).await?;
                     if !text.is_empty() {
                         n += 1;
-                        let _ = events.send(RealtimeEvent::Final { item_id: format!("local-{n}"), text }).await;
+                        let _ = events.send(RealtimeEvent::Final { item_id: format!("local-{n}"), text, began: Some(began) }).await;
                     }
                 }
                 if done {
@@ -248,6 +252,60 @@ impl TranscriptionEngine for LocalAsrEngine {
             }
             Ok(out)
         })
+    }
+}
+
+/// Motor local que só abre o modelo na primeira fala. Abrir leva alguns segundos: assim o
+/// clique em Gravar começa a gravar na hora, e o áudio espera na fila do canal.
+pub struct LazyLocalEngine {
+    engine: LocalEngine,
+    load: std::sync::Arc<dyn Fn() -> PautaResult<LocalAsrEngine> + Send + Sync>,
+    cell: tokio::sync::OnceCell<LocalAsrEngine>,
+}
+
+impl LazyLocalEngine {
+    pub fn new(engine: LocalEngine, load: impl Fn() -> PautaResult<LocalAsrEngine> + Send + Sync + 'static) -> Self {
+        Self { engine, load: std::sync::Arc::new(load), cell: tokio::sync::OnceCell::new() }
+    }
+
+    async fn get(&self) -> PautaResult<&LocalAsrEngine> {
+        self.cell
+            .get_or_try_init(|| async {
+                let load = self.load.clone();
+                tokio::task::spawn_blocking(move || load()).await.map_err(|e| PautaError::Internal(e.to_string()))?
+            })
+            .await
+            .map_err(|e| PautaError::Config(format!("{e} {LOCAL_MODEL_FAILED}")))
+    }
+}
+
+impl TranscriptionEngine for LazyLocalEngine {
+    fn label(&self) -> &'static str {
+        self.engine.id()
+    }
+
+    fn billed(&self) -> bool {
+        false
+    }
+
+    fn prefers_blocks(&self) -> bool {
+        true
+    }
+
+    fn measured(&self) -> Option<(f64, f64)> {
+        self.cell.get().and_then(|e| e.measured())
+    }
+
+    fn run_live<'a>(
+        &'a self,
+        audio: &'a mut mpsc::Receiver<Vec<u8>>,
+        events: mpsc::Sender<RealtimeEvent>,
+    ) -> BoxFuture<'a, PautaResult<()>> {
+        Box::pin(async move { self.get().await?.run_live(audio, events).await })
+    }
+
+    fn transcribe_batch<'a>(&'a self, utterances: &'a [Frame]) -> BoxFuture<'a, PautaResult<Vec<String>>> {
+        Box::pin(async move { self.get().await?.transcribe_batch(utterances).await })
     }
 }
 
@@ -289,6 +347,72 @@ mod tests {
         let (audio, took) = engine.measured().unwrap();
         println!("PARAKEET {audio:.1} s de audio em {took:.1} s: {}", out[0]);
         assert!(out[0].split_whitespace().count() > 5, "{out:?}");
+    }
+
+    /// Ao vivo, no ritmo da fala e com os dois canais falando ao mesmo tempo (o pior caso):
+    /// quanto demora entre o fim da fala e o texto, e quanto do processador isso ocupa.
+    /// Áudio WAV PCM16 mono em PAUTA_LIVE_WAV.
+    #[cfg(feature = "parakeet")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "mede em tempo real; precisa de PAUTA_PARAKEET_DIR e PAUTA_LIVE_WAV"]
+    async fn parakeet_keeps_up_with_two_live_channels() {
+        use crate::audio::gate::{InputFormat, PcmResampler, SampleFormat, VoiceGate, VoiceGateConfig};
+        let dir = std::path::PathBuf::from(std::env::var("PAUTA_PARAKEET_DIR").unwrap());
+        let Ok(path) = std::env::var("PAUTA_LIVE_WAV") else { return };
+        let wav = std::fs::read(path).unwrap();
+        let rate = u32::from_le_bytes(wav[24..28].try_into().unwrap());
+        let data = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let fmt = InputFormat { sample_rate: rate, channels: 1, block_align: 2, sample_format: SampleFormat::I16 };
+        let mut rs = PcmResampler::new(fmt).unwrap();
+        let pcm = rs.convert(&wav[data..]);
+        let half = (pcm.len() / 2) & !1;
+        // O segundo canal começa do meio: os dois falam o tempo todo, coisas diferentes.
+        let other = [&pcm[half..], &pcm[..half]].concat();
+        let engine = std::sync::Arc::new(LocalAsrEngine::load_parakeet(&dir).unwrap());
+        let t0 = Instant::now();
+        let mut tasks = Vec::new();
+        for audio in [pcm, other] {
+            let (tx, mut rx) = mpsc::channel::<Vec<u8>>(256);
+            let (ev_tx, mut ev_rx) = mpsc::channel::<RealtimeEvent>(64);
+            let last_voice = std::sync::Arc::new(Mutex::new(Instant::now()));
+            let (voice, engine) = (last_voice.clone(), engine.clone());
+            tokio::spawn(async move {
+                let mut gate = VoiceGate::new(VoiceGateConfig::default());
+                let start = Instant::now();
+                for (i, c) in audio.chunks(4_800).enumerate() {
+                    let due = Duration::from_millis(i as u64 * 100);
+                    tokio::time::sleep(due.saturating_sub(start.elapsed())).await;
+                    for out in gate.process(c, i as u64 * 100).chunks {
+                        *voice.lock().unwrap() = Instant::now();
+                        if tx.try_send(out).is_err() {
+                            println!("PARAKEET perdeu um trecho: fila cheia");
+                        }
+                    }
+                }
+            });
+            tasks.push(tokio::spawn(async move {
+                let run = tokio::spawn(async move { engine.run_live(&mut rx, ev_tx).await });
+                let mut waits = Vec::new();
+                while let Some(RealtimeEvent::Final { text, .. }) = ev_rx.recv().await {
+                    waits.push((last_voice.lock().unwrap().elapsed().as_secs_f64(), text));
+                }
+                run.await.unwrap().unwrap();
+                waits
+            }));
+        }
+        for (i, t) in tasks.into_iter().enumerate() {
+            let w = t.await.unwrap();
+            let mut s: Vec<f64> = w.iter().map(|x| x.0).collect();
+            s.sort_by(|a, b| a.total_cmp(b));
+            println!("PARAKEET canal {i}: {} falas; texto {:.1} s depois da fala (mediana), {:.1} s no pior; ex.: {}", s.len(), s[s.len() / 2], s[s.len() - 1], w[1].1);
+        }
+        let (audio, took) = engine.measured().unwrap();
+        println!("PARAKEET {:.0} s de conversa, {audio:.0} s de voz nos dois canais, {took:.0} s transcrevendo", t0.elapsed().as_secs_f64());
+        if let Ok(stat) = std::fs::read_to_string("/proc/self/stat") {
+            let f: Vec<&str> = stat.rsplit(')').next().unwrap().split_whitespace().collect();
+            let cpu = (f[11].parse::<f64>().unwrap() + f[12].parse::<f64>().unwrap()) / 100.0;
+            println!("PARAKEET processador: {cpu:.0} s de um núcleo, {:.1} núcleos em média", cpu / t0.elapsed().as_secs_f64());
+        }
     }
 
     #[cfg(not(feature = "whisper"))]
