@@ -17,7 +17,11 @@ import {
   type MeetingQuestion,
   type MeetingSummary,
   type MeetingTurn,
+  type MicrophoneInfo,
+  type PendingRecordings,
   type Platform,
+  type Readiness,
+  type SoundLevel,
   type TrainingItem,
   type TranscriptionInfo,
 } from "../meetingsApi";
@@ -49,7 +53,6 @@ interface NewDraft {
   mode: MeetingMode;
   notice: string;
   detected: Platform | null;
-  hasKey: boolean;
   busy: boolean;
 }
 
@@ -128,6 +131,269 @@ export function setupMeetings(hooks: MeetingsHooks) {
     tinfo = await mapi.getTranscriptionInfo().catch(() => tinfo);
     return tinfo;
   };
+  /** O motor de um trabalho. No download do Whisper o parâmetro é o tamanho do modelo. */
+  const jobEngine = (j: Job) => (j.kind === "download_model" && j.arg !== "parakeet" ? "whisper_cpu" : j.arg);
+  const openDownload = (engine?: string) =>
+    jobs.find((j) => j.kind === "download_model" && jobIsOpen(j) && (!engine || jobEngine(j) === engine)) ?? null;
+  const localReady = () => Boolean(tinfo?.engines.some((e) => e.id !== "openai" && e.downloaded));
+
+  /** Pede o consentimento, escolhe o motor e põe o download na fila. `false` = não baixou. */
+  async function offerDownload(e: { id: LocalEngineId; name: string; approx_mb: number }, then = ""): Promise<boolean> {
+    const ok = await openNoticeDialog({
+      title: "Baixar o motor de transcrição",
+      lead: `O Pauta vai baixar o ${e.name} (cerca de ${e.approx_mb} MB) do Hugging Face, onde o modelo é publicado. Depois disso a transcrição local funciona sem internet.${then}`,
+      details: [],
+      safeLabel: "Agora não",
+      actionLabel: "Baixar",
+    });
+    if (!ok) return false;
+    const st = (await loadTinfo())?.settings;
+    if (st && st.local_engine !== e.id) tinfo = await mapi.setTranscriptionSettings({ ...st, local_engine: e.id });
+    await mapi.downloadLocalModel(e.id);
+    return true;
+  }
+
+  // ---------- checagem antes de gravar ----------
+  /** O que vai acontecer com a transcrição da próxima gravação. */
+  let ready: Readiness | null = null;
+  let checkedCreditsAt = 0;
+  let checkingCredits = false;
+  const downloadingHtml = (job: Job) =>
+    `<span class="muted">Baixando o ${esc(engineName(jobEngine(job)))}: <span class="num">${pctOf(job)}%</span></span>`;
+  const readyHtml = () => {
+    if (!ready?.message) return "";
+    const job = openDownload();
+    const dl = ready.download;
+    const acts = [
+      job
+        ? downloadingHtml(job)
+        : dl
+          ? `<button class="btn" type="button" data-ready="download">Baixar o ${esc(dl.name)} (${dl.approx_mb} MB)</button>`
+          : "",
+      ready.no_credits
+        ? `<button class="link" type="button" data-ready="credits"${checkingCredits ? " disabled" : ""}>${checkingCredits ? "Conferindo…" : "Conferir os créditos de novo"}</button>`
+        : "",
+    ].filter(Boolean);
+    return `<p class="${ready.outcome === "none" ? "warn-line" : "notice-line"}" role="status">${esc(ready.message)}</p>${acts.length ? `<div class="acts">${acts.join("")}</div>` : ""}`;
+  };
+  function paintReady() {
+    const el = document.getElementById("readyLine");
+    if (el) el.innerHTML = readyHtml();
+  }
+  async function loadReady() {
+    ready = await mapi.getReadiness().catch(() => ready);
+    paintReady();
+  }
+  /** A OpenAI só diz que os créditos acabaram quando se usa: confere antes da reunião, no
+   *  máximo a cada 10 min, ou já, quando o usuário pede. */
+  async function checkCredits(now = false) {
+    if (checkingCredits || (!now && Date.now() - checkedCreditsAt < 600_000)) return;
+    checkingCredits = true;
+    checkedCreditsAt = Date.now();
+    paintReady();
+    const before = ready?.no_credits;
+    try {
+      ready = await mapi.checkCredits();
+      if (now) hooks.toast(ready.no_credits ? "A conta da OpenAI continua sem créditos." : "Créditos conferidos.");
+      if (before !== ready.no_credits) void loadPending();
+    } catch (e) {
+      if (now) hooks.toast(`Não foi possível conferir os créditos: ${errText(e)}`, "error");
+    }
+    checkingCredits = false;
+    paintReady();
+  }
+  document.addEventListener("click", (e) => {
+    const what = (e.target as HTMLElement).closest?.<HTMLElement>("[data-ready]")?.dataset.ready;
+    if (what === "credits") void checkCredits(true);
+    if (what === "download" && ready?.download) {
+      const { engine, name, approx_mb } = ready.download;
+      offerDownload({ id: engine, name, approx_mb }).catch((err) => hooks.toast(`Não foi possível baixar: ${errText(err)}`, "error"));
+    }
+  });
+
+  // ---------- teste de som ----------
+  /** Nível de agora e se cada canal já captou algum som neste teste. */
+  let sound: { on: boolean; level: SoundLevel; mic: boolean; computer: boolean } | null = null;
+  /** De 0 a 100, em decibéis: fala baixa já aparece e fala alta não estoura. */
+  const loud = (rms: number) => (rms > 0 ? Math.round(Math.max(6, Math.min(100, ((20 * Math.log10(rms) + 50) / 45) * 100))) : 0);
+  const channelHtml = (id: "mic" | "computer", name: string, silent: string) => {
+    const s = sound!;
+    const state = s[id]
+      ? `<span class="ok-line">${icon("i-check")}Com som</span>`
+      : `<span class="${s.on ? "muted" : "warn-line"}">${s.on ? "Sem som ainda" : silent}</span>`;
+    return `<div class="level"><span>${name}</span><span class="meter"><i data-level="${id}" style="width:${loud(s.level[id] ?? 0)}%"></i></span>${state}</div>`;
+  };
+  const soundHtml = () => {
+    const hint = !sound
+      ? "Confira se a gravação está ouvindo você."
+      : !sound.on
+        ? "Teste encerrado."
+        : sound.level.computer === null
+          ? "Fale algo."
+          : "Fale algo e toque um som no computador.";
+    return `<div class="opt"><span>Som</span><span class="muted">${hint}</span><button class="link" type="button" data-sound="${sound?.on ? "stop" : "start"}">${sound?.on ? "Parar" : sound ? "Testar de novo" : "Testar"}</button></div>${
+      sound
+        ? `<div class="levels" role="status">${channelHtml("mic", "Microfone", "Sem som. Fale mais perto ou troque o microfone.")}${sound.level.computer === null ? "" : channelHtml("computer", "Computador", "Sem som. Confira a saída de áudio do Windows.")}</div>`
+        : ""
+    }`;
+  };
+  function paintSound() {
+    const el = document.getElementById("soundLine");
+    if (el) el.innerHTML = soundHtml();
+  }
+  async function startSound() {
+    const remote = draft?.mode === "remota";
+    sound = { on: true, level: { mic: 0, computer: remote ? 0 : null, done: false }, mic: false, computer: false };
+    paintSound();
+    try {
+      await mapi.startSoundTest(remote ? "remota" : "presencial");
+    } catch (e) {
+      dropSound();
+      hooks.toast(`Não foi possível testar o som: ${errText(e)}`, "error");
+    }
+  }
+  /** Sair da tela, trocar o lugar da reunião ou o microfone encerra o teste. */
+  function dropSound() {
+    if (sound?.on) void mapi.stopSoundTest().catch(() => {});
+    sound = null;
+    paintSound();
+  }
+  void mapi.onSoundLevel((l) => {
+    if (!sound?.on) return;
+    if (!document.getElementById("soundLine")) return dropSound();
+    const before = `${sound.mic} ${sound.computer}`;
+    sound.level = l;
+    sound.mic ||= l.mic > 0;
+    sound.computer ||= (l.computer ?? 0) > 0;
+    sound.on = !l.done;
+    // Só o medidor muda a cada instante; o resto, quando um canal começa a captar ou no fim.
+    if (l.done || before !== `${sound.mic} ${sound.computer}`) return paintSound();
+    for (const id of ["mic", "computer"] as const) {
+      const bar = document.querySelector<HTMLElement>(`#soundLine [data-level="${id}"]`);
+      if (bar) bar.style.width = `${loud(l[id] ?? 0)}%`;
+    }
+  });
+  document.addEventListener("click", (e) => {
+    const what = (e.target as HTMLElement).closest?.<HTMLElement>("[data-sound]")?.dataset.sound;
+    if (what === "start") void startSound();
+    if (what === "stop") void mapi.stopSoundTest().catch(() => {});
+  });
+
+  // ---------- gravações sem transcrição ----------
+  let pending: PendingRecordings | null = null;
+  const pendingHtml = () => {
+    const n = pending?.items.length ?? 0;
+    if (!n || filter !== "all" || search) return "";
+    const job = openDownload();
+    const eng = pending!.engine;
+    const act = eng
+      ? `<button class="btn" type="button" data-pending="run">${n > 1 ? "Transcrever todas" : "Transcrever"} ${eng === "openai" ? "pela OpenAI" : `com o ${esc(engineName(eng).split(" ")[0])}`}</button>`
+      : job
+        ? downloadingHtml(job)
+        : ready?.download
+          ? `<button class="btn" type="button" data-pending="download">Baixar o ${esc(ready.download.name)} e transcrever</button>`
+          : "";
+    return `<div class="pend-bar"><span><b class="num">${n}</b> ${n > 1 ? "gravações ficaram" : "gravação ficou"} sem transcrição.</span><span class="grow"></span>${act}</div>`;
+  };
+  function paintPending() {
+    const el = document.getElementById("pendBar");
+    if (el) el.innerHTML = pendingHtml();
+  }
+  async function loadPending() {
+    const [p, r] = await Promise.all([mapi.getPendingRecordings().catch(() => null), mapi.getReadiness().catch(() => null)]);
+    pending = p;
+    ready = r ?? ready;
+    paintPending();
+    paintReady();
+  }
+  async function runPending(what: string) {
+    if (!pending?.items.length) return;
+    const { items, billed } = pending;
+    const n = items.length;
+    try {
+      if (what === "download") {
+        if (!ready?.download) return;
+        const { engine, name, approx_mb } = ready.download;
+        // A fila roda em ordem: as transcrições esperam o download terminar.
+        if (!(await offerDownload({ id: engine, name, approx_mb }, ` Em seguida ${n > 1 ? `as ${n} gravações são transcritas` : "a gravação é transcrita"}.`))) return;
+        for (const i of items) await mapi.transcribeRecording(i.meeting_id, engine);
+      } else {
+        const ok =
+          !billed ||
+          (await openNoticeDialog({
+            title: "Transcrever pela OpenAI",
+            lead: `O áudio de ${n} ${plural(n, "gravação", "gravações")} vai para a OpenAI, que cobra por minuto. O gasto entra no teto do mês.`,
+            details: [],
+            safeLabel: "Cancelar",
+            actionLabel: "Transcrever",
+          }));
+        if (!ok) return;
+        await mapi.transcribePending();
+      }
+      hooks.toast(`${n} ${plural(n, "gravação", "gravações")} na fila de transcrição.`);
+    } catch (e) {
+      hooks.toast(`Não foi possível pôr as gravações na fila: ${errText(e)}`, "error");
+    }
+    void loadPending();
+  }
+  document.addEventListener("click", (e) => {
+    const what = (e.target as HTMLElement).closest?.<HTMLElement>("[data-pending]")?.dataset.pending;
+    if (what) void runPending(what);
+  });
+
+  // ---------- microfone ----------
+  /** O microfone que a gravação vai usar, com o aviso quando ele não serve. */
+  let mic: MicrophoneInfo | null = null;
+  const micLineHtml = () =>
+    !mic
+      ? ""
+      : `<div class="opt"><span>Microfone</span><span class="mic-name">${esc(mic.in_use ?? "Nenhum")}</span><button class="link" type="button" data-mic-change>Trocar…</button></div>${
+          mic.warning ? `<p class="warn-line" role="alert">${esc(mic.warning)}</p>` : ""
+        }`;
+  const micPrefHtml = () => {
+    if (!mic) return `<p class="muted">Não foi possível listar os microfones.</p>`;
+    const lost = mic.chosen && !mic.chosen_connected ? mic.chosen : null;
+    const opts = mic.devices.map((d) => `<option value="${esc(d.id ?? "")}"${(mic!.chosen?.id ?? null) === d.id ? " selected" : ""}>${esc(d.name)}</option>`);
+    if (lost) opts.push(`<option value="${esc(lost.id)}" selected disabled>${esc(lost.name)} (desconectado)</option>`);
+    return `<select id="micSel" aria-label="Microfone">${opts.join("")}</select>${mic.warning ? `<p class="warn-line" role="alert">${esc(mic.warning)}</p>` : ""}`;
+  };
+  /** Redesenha só os trechos do microfone: o que está sendo digitado na tela não se perde. */
+  function paintMic() {
+    const line = document.getElementById("micLine");
+    if (line) line.innerHTML = micLineHtml();
+    const pref = document.getElementById("micPref");
+    if (pref) {
+      const focused = document.activeElement?.id === "micSel";
+      pref.innerHTML = micPrefHtml();
+      if (focused) document.getElementById("micSel")?.focus();
+    }
+  }
+  async function loadMic() {
+    const next = await mapi.getMicrophoneInfo().catch(() => null);
+    if (JSON.stringify(next) === JSON.stringify(mic)) return;
+    mic = next;
+    paintMic();
+  }
+  document.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest?.("[data-mic-change]")) void openTranscription();
+  });
+  document.addEventListener("change", async (e) => {
+    const sel = e.target as HTMLSelectElement;
+    if (sel.id !== "micSel") return;
+    try {
+      mic = await mapi.chooseMicrophone(sel.value || null);
+      dropSound();
+      hooks.toast("Microfone trocado.");
+    } catch (err) {
+      hooks.toast(errText(err), "error");
+      mic = await mapi.getMicrophoneInfo().catch(() => mic);
+    }
+    paintMic();
+  });
+  // Conectar ou tirar um headset aparece sozinho enquanto o microfone está à vista.
+  window.setInterval(() => {
+    if (document.hasFocus() && (document.getElementById("micLine") || document.querySelector("dialog[open] #micPref"))) void loadMic();
+  }, 3000);
 
   // ---------- modo e cromo ----------
   type Mode = "mail" | "meetings" | "meeting";
@@ -210,6 +476,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     await updateCounts(filter === "all" && !search ? list : undefined);
     if (active && screen === "list") renderList();
     if (active) applyChrome();
+    if (active) void loadPending();
   }
 
   async function updateCounts(known?: MeetingSummary[]) {
@@ -265,10 +532,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
       )
       .join("");
     rowsEl.innerHTML =
-      html ||
-      (search
-        ? `<div class="empty"><strong>Nada para “${esc(search)}”</strong><button class="btn" type="button" id="meetClearSearch">Limpar busca</button></div>`
-        : `<p class="empty-line">${filter === "pending" ? "Nenhuma pergunta pendente." : "Nenhuma reunião. Comece uma em Nova gravação."}</p>`);
+      `<div id="pendBar">${pendingHtml()}</div>` +
+      (html ||
+        (search
+          ? `<div class="empty"><strong>Nada para “${esc(search)}”</strong><button class="btn" type="button" id="meetClearSearch">Limpar busca</button></div>`
+          : `<p class="empty-line">${filter === "pending" ? "Nenhuma pergunta pendente." : "Nenhuma reunião. Comece uma em Nova gravação."}</p>`));
     const clr = document.getElementById("meetClearSearch");
     if (clr) clr.onclick = () => clearSearch();
     rowsEl.querySelectorAll<HTMLElement>("[data-mid]").forEach((row) => {
@@ -398,16 +666,15 @@ export function setupMeetings(hooks: MeetingsHooks) {
   function preparar() {
     if (!current) {
       const d = draft!;
-      const warn = d.hasKey
-        ? ""
-        : "Sem chave da OpenAI: a reunião só grava e o motor local transcreve ao encerrar. Informe a chave em Reuniões › OpenAI e custos.";
       return `<div class="narrow"><div class="start">
         <div class="opt"><span>Onde</span><div class="seg" role="group" aria-label="Onde é a reunião">
           <button type="button" data-where="presencial" aria-pressed="${d.mode === "presencial"}">Na sala</button>
           <button type="button" data-where="remota" aria-pressed="${d.mode === "remota"}">Chamada neste PC</button></div>
           <span class="muted">${d.mode === "presencial" ? "Só o microfone grava." : d.detected ? `${PNAME[d.detected]} detectado.` : "Microfone e som do computador em canais separados."}</span></div>
+        <div class="mic-line" id="micLine">${micLineHtml()}</div>
+        <div class="sound-line" id="soundLine">${soundHtml()}</div>
+        <div class="ready-line" id="readyLine">${readyHtml()}</div>
         <p class="notice-line">Avise os participantes que a reunião será gravada (LGPD). ${esc(d.notice)}</p>
-        ${warn ? `<p class="warn-line">${esc(warn)}</p>` : ""}
         <div><button class="btn primary" type="button" id="startRec"${d.busy ? " disabled" : ""}>${icon("i-mic")}Gravar</button></div>
       </div></div>`;
     }
@@ -451,7 +718,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       <div class="cols">
         <div class="sec"><h3>Transcrição</h3><div class="tx scroll" id="liveTx">${
           liveRecordOnly
-            ? `<p class="empty-line">Só o áudio é gravado. O motor local transcreve ao encerrar.</p>`
+            ? `<p class="empty-line">Só o áudio é gravado. ${localReady() ? "O motor local transcreve ao encerrar." : "Depois, transcreva a gravação pela lista de reuniões."}</p>`
             : turns.length || livePartial
               ? turns.map((t) => turnHtml(t)).join("") + (livePartial ? `<div class="turn partial"><span class="tm"></span><span class="who"></span><span>${esc(livePartial)}</span></div>` : "")
               : `<p class="empty-line">Aguardando a primeira fala…</p>`
@@ -683,6 +950,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
     };
     viewEl.querySelectorAll<HTMLButtonElement>("[data-where]").forEach((b) => {
       b.onclick = () => {
+        if (d.mode !== b.dataset.where) dropSound();
         d.mode = b.dataset.where as MeetingMode;
         renderMeeting();
       };
@@ -919,11 +1187,13 @@ export function setupMeetings(hooks: MeetingsHooks) {
       await openMeeting(liveId, "gravar");
       return;
     }
-    const [notice, status, detected] = await Promise.all([
+    dropSound();
+    const [notice, detected] = await Promise.all([
       mapi.getLgpdNotice().catch(() => ""),
-      mapi.getOpenAiStatus().catch(() => null),
       mapi.detectCallPlatform().catch(() => null),
       loadTinfo(),
+      loadMic(),
+      loadReady(),
     ]);
     if (!active) {
       active = true;
@@ -933,13 +1203,15 @@ export function setupMeetings(hooks: MeetingsHooks) {
     current = null;
     draft = {
       client: "", title: "", mode: preset ?? (detected ? "remota" : "presencial"),
-      notice, detected, hasKey: Boolean(status?.has_key), busy: false,
+      notice, detected, busy: false,
     };
     screen = "meeting";
     step = "preparar";
     applyChrome();
     renderMeeting();
     viewEl.querySelector<HTMLInputElement>("#newClient")?.focus();
+    // Sem esperar: a tela já abriu com o que se sabia.
+    if (ready?.outcome === "live" || ready?.no_credits) void checkCredits();
   }
 
   async function startFromDraft() {
@@ -966,8 +1238,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
       const st = await mapi.startLive(created.id);
       liveId = st.meeting_id;
       livePaused = false;
-      // O retrato do backend (`record_only`) confirma logo depois; sem chave, só grava.
-      liveRecordOnly = !d.hasKey;
+      // O retrato do backend (`record_only`) confirma logo depois.
+      liveRecordOnly = ready ? ready.outcome !== "live" : false;
       livePartial = "";
       resetLiveClock();
       renderLiveNav();
@@ -986,18 +1258,21 @@ export function setupMeetings(hooks: MeetingsHooks) {
   async function askRetranscribe() {
     if (!current) return;
     const m = current.summary;
-    const [info, rec] = await Promise.all([loadTinfo(), mapi.getRecordingInfo(m.id).catch(() => null)]);
+    const [info, rec] = await Promise.all([loadTinfo(), mapi.getRecordingInfo(m.id).catch(() => null), loadReady()]);
     if (rec && !rec.has_recording) {
       hooks.alert("Sem gravação local", "Esta reunião não tem gravação neste computador para transcrever de novo.");
       return;
     }
     const engines = info?.engines ?? [];
     const usable = engines.filter((e) => e.available);
+    // Conta sem créditos: a OpenAI falharia; começa por um motor local, de preferência já baixado.
+    const broke = Boolean(ready?.no_credits);
+    const local = usable.filter((e) => e.id !== "openai");
     const pick =
-      usable.find((e) => e.recommended) ?? usable.find((e) => e.id === info?.settings.local_engine) ?? usable[0];
+      (broke ? (local.find((e) => e.downloaded) ?? local[0]) : undefined) ?? usable.find((e) => e.recommended) ?? usable.find((e) => e.id === info?.settings.local_engine) ?? usable[0];
     const d = dialog("retxDlg", "Transcrever de novo");
     d.querySelector(".dbody")!.innerHTML = engines.length
-      ? `${engineChoices(engines, "eng", pick?.id ?? null, (e) => (e.id === "openai" ? "" : e.downloaded ? "Baixado" : `Baixa ${e.approx_mb} MB`))}
+      ? `${engineChoices(engines, "eng", pick?.id ?? null, (e) => (e.id === "openai" ? (broke ? "Sem créditos" : "") : e.downloaded ? "Baixado" : `Baixa ${e.approx_mb} MB`))}
         <p class="dnote">As falas atuais só são trocadas quando a nova transcrição terminar.${m.minutes_approved ? " Aí a ata aprovada volta para rascunho, para você revisar com o texto novo." : ""}</p>`
       : `<p>Nenhum motor de transcrição disponível.</p>`;
     d.querySelector(".dfoot")!.innerHTML = `<button class="btn" type="button" data-x>Cancelar</button><button class="btn primary" type="button" id="retxGo"${pick ? "" : " disabled"}>Transcrever</button>`;
@@ -1006,8 +1281,17 @@ export function setupMeetings(hooks: MeetingsHooks) {
       const eng = d.querySelector<HTMLInputElement>("input[name=eng]:checked")?.value as EngineId | undefined;
       if (!eng) return;
       d.close();
-      // Só enfileira: a resposta é imediata e o andamento chega pelo evento da fila.
-      await mapi.transcribeRecording(m.id, eng).catch((e) => hooks.toast(`Não foi possível transcrever a gravação: ${errText(e)}`, "error"));
+      // Só enfileira: a resposta é imediata e o andamento chega pelo evento da fila. Motor
+      // ainda não baixado: o download entra antes, e a transcrição espera por ele.
+      try {
+        const e = engines.find((x) => x.id === eng)!;
+        if (e.id !== "openai" && !e.downloaded && !openDownload(e.id)) {
+          if (!(await offerDownload({ id: e.id, name: e.name, approx_mb: e.approx_mb }, " Em seguida a gravação é transcrita."))) return;
+        }
+        await mapi.transcribeRecording(m.id, eng);
+      } catch (e) {
+        hooks.toast(`Não foi possível transcrever a gravação: ${errText(e)}`, "error");
+      }
     };
     if (!d.open) d.showModal();
     $<HTMLButtonElement>("#retxGo", d).focus();
@@ -1027,7 +1311,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
   // ---------- fila de trabalhos ----------
   const pctOf = (j: Job) => (j.total ? Math.min(100, Math.floor((j.done / j.total) * 100)) : 0);
   const jobWhat = (j: Job) => {
-    if (j.kind === "download_model") return `Baixar ${engineName(j.arg)}`;
+    if (j.kind === "download_model") return `Baixar ${engineName(jobEngine(j))}`;
     const m = list.find((x) => x.id === j.meeting_id) ?? (current?.summary.id === j.meeting_id ? current.summary : null);
     return m ? m.client_name || m.title : "Reunião";
   };
@@ -1079,6 +1363,8 @@ export function setupMeetings(hooks: MeetingsHooks) {
     const q = document.getElementById("queueDlg") as HTMLDialogElement | null;
     if (q?.open) renderQueue();
     if (mode() === "meetings") renderList();
+    paintReady();
+    if (changed?.kind === "download_model" && !jobIsOpen(changed)) void downloadEnded(changed);
     if (mode() === "meeting" && current && step === "revisar") {
       const job = openJobFor(current.summary.id);
       const prog = document.getElementById("txProg");
@@ -1097,6 +1383,18 @@ export function setupMeetings(hooks: MeetingsHooks) {
     }
     if (current && changed.meeting_id === current.summary.id) void reloadCurrent();
     void refresh();
+  }
+
+  /** Baixou: avisa quantas gravações esperavam por um motor. O diálogo da transcrição, se
+   *  aberto, mostra o resultado nele mesmo. */
+  async function downloadEnded(j: Job) {
+    await Promise.all([loadTinfo(), loadPending()]);
+    if (document.querySelector("#transcDlg[open]")) return;
+    const name = engineName(jobEngine(j));
+    if (j.state === "failed") return hooks.toast(`Não foi possível baixar o ${name}: ${j.error ?? ""}`, "error");
+    if (j.state !== "done") return;
+    const n = pending?.items.length ?? 0;
+    hooks.toast(n ? `${name} baixado. ${n} ${n > 1 ? "gravações esperam" : "gravação espera"} transcrição na lista de reuniões.` : `${name} baixado.`);
   }
 
   function onLive(u: LiveUpdate) {
@@ -1446,7 +1744,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
   async function openTranscription() {
     const d = dialog("transcDlg", "Transcrição");
     const sideOf = (e: EngineInfo) => {
-      const job = jobs.find((j) => j.kind === "download_model" && jobIsOpen(j) && j.arg === e.id);
+      const job = openDownload(e.id);
       if (job) return job.state === "queued" ? "Na fila" : `<span class="num">${pctOf(job)}%</span>`;
       if (!e.available) return "";
       return e.downloaded ? "Baixado" : `<button class="link" type="button" data-dl="${e.id}">Baixar ${e.approx_mb} MB</button>`;
@@ -1458,23 +1756,29 @@ export function setupMeetings(hooks: MeetingsHooks) {
         if (changed.state === "done") hooks.toast("Motor de transcrição baixado.");
         void render(changed.state === "failed" ? `Não foi possível baixar: ${changed.error ?? ""}` : "");
       } else if (changed?.kind === "download_model") {
-        const slot = d.querySelector<HTMLElement>(`[data-side="${changed.arg}"]`);
-        const e = tinfo?.engines.find((x) => x.id === changed.arg);
+        const id = jobEngine(changed);
+        const slot = d.querySelector<HTMLElement>(`[data-side="${id}"]`);
+        const e = tinfo?.engines.find((x) => x.id === id);
         if (slot && e) slot.innerHTML = sideOf(e);
       }
     });
     d.addEventListener("close", () => offJobs(), { once: true });
     const render = async (msg = "") => {
-      const [t, s] = await Promise.all([loadTinfo(), mapi.getOpenAiStatus().catch(() => null)]);
+      const [t, s] = await Promise.all([loadTinfo(), mapi.getOpenAiStatus().catch(() => null), loadMic()]);
       if (!t) return showErr("Não foi possível ler as preferências de transcrição.");
       const st = t.settings;
-      const locals = t.engines.filter((e) => e.id !== "openai");
+      // Entre os locais, o primeiro desta versão é o recomendado, com ou sem chave da OpenAI.
+      const local = t.engines.filter((e) => e.id !== "openai");
+      const best = local.find((e) => e.available);
+      const locals = local.map((e) => ({ ...e, recommended: e === best }));
       d.querySelector(".dbody")!.innerHTML = `
+        <p class="dsub">Microfone</p>
+        <div class="mic-line" id="micPref">${micPrefHtml()}</div>
         <p class="dsub">Ao vivo</p>
         <p class="muted">OpenAI, ${s?.has_key ? "conectada" : "sem chave"}. <button class="link" type="button" id="toOpenAi">OpenAI e custos…</button></p>
         <p class="dsub">Motor local</p>
         ${engineChoices(locals, "loc", st.local_engine, sideOf)}
-        <p class="dnote">Usado em “Transcrever de novo” e nas reuniões gravadas sem a OpenAI. <button class="link" type="button" id="remeasure">Medir de novo</button></p>
+        <p class="dnote">Usado em “Transcrever de novo” e nas reuniões gravadas sem a OpenAI. A velocidade é medida neste computador a cada transcrição.</p>
         <label class="check"><input type="checkbox" id="onlyOthers"${st.live_only_others ? " checked" : ""} /><span>Ao vivo, só a outra parte<small>O canal Eu fica na gravação e é transcrito ao encerrar. Metade do áudio vai à OpenAI.</small></span></label>
         ${msg ? `<p class="err-line">${esc(msg)}</p>` : ""}`;
       d.querySelector(".dfoot")!.innerHTML = `<button class="btn primary" type="button" data-x>Fechar</button>`;
@@ -1483,7 +1787,6 @@ export function setupMeetings(hooks: MeetingsHooks) {
         d.close();
         void openOpenAi();
       };
-      $("#remeasure", d).onclick = () => hooks.toast("Medir o desempenho deste computador chega em breve.");
       const save = async (next: typeof st) => {
         try {
           tinfo = await mapi.setTranscriptionSettings(next);
@@ -1495,7 +1798,7 @@ export function setupMeetings(hooks: MeetingsHooks) {
       };
       d.querySelectorAll<HTMLInputElement>("input[name=loc]").forEach((r) => {
         r.onchange = async () => {
-          if (await save({ ...st, local_engine: r.value as LocalEngineId })) hooks.toast("Motor local trocado.");
+          if (await save({ ...(tinfo?.settings ?? st), local_engine: r.value as LocalEngineId })) hooks.toast("Motor local trocado.");
         };
       });
       $<HTMLInputElement>("#onlyOthers", d).onchange = async (e) => {
@@ -1505,18 +1808,11 @@ export function setupMeetings(hooks: MeetingsHooks) {
         b.onclick = async (ev) => {
           ev.preventDefault();
           const e = locals.find((x) => x.id === b.dataset.dl)!;
-          const ok = await openNoticeDialog({
-            title: "Baixar o motor de transcrição",
-            lead: `O Pauta vai baixar o ${e.name} (cerca de ${e.approx_mb} MB) do repositório público do projeto. Depois disso a transcrição local funciona sem internet.`,
-            details: [],
-            safeLabel: "Agora não",
-            actionLabel: "Baixar",
-          });
-          if (!ok) return;
-          // O download vale para o motor local escolhido: escolhe este e põe na fila.
-          if ((tinfo?.settings.local_engine ?? st.local_engine) !== e.id && !(await save({ ...(tinfo?.settings ?? st), local_engine: e.id as LocalEngineId }))) return;
-          await mapi.downloadLocalModel().catch((err) => render(`Não foi possível baixar: ${errText(err)}`));
-          await render();
+          try {
+            if (await offerDownload({ id: e.id as LocalEngineId, name: e.name, approx_mb: e.approx_mb })) await render();
+          } catch (err) {
+            await render(`Não foi possível baixar: ${errText(err)}`);
+          }
         };
       });
     };

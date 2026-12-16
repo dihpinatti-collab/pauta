@@ -2,7 +2,7 @@
 
 O **Pauta** reúne em uma única caixa de entrada desktop os e-mails de três contas (Hotmail/Outlook pessoal, Gmail e IMAP corporativo/próprio), mostrando cada mensagem exatamente como chegou — sem IA no conteúdo, sem resumo automático, sem telemetria e sem servidor próprio.
 
-Desde a `0.4.0`, a seção **Reuniões** é *local-first*: o áudio é gravado cifrado neste computador, a transcrição pode ser feita aqui mesmo (whisper.cpp) e a Ata pode ser escrita pelo Claude da sua assinatura via MCP (`docs/MCP.md`). A OpenAI vira opção, não requisito.
+Desde a `0.4.0`, a seção **Reuniões** é *local-first*: o áudio é gravado cifrado neste computador, a transcrição pode ser feita aqui mesmo (Parakeet ou whisper.cpp) e a Ata pode ser escrita pelo Claude da sua assinatura via MCP (`docs/MCP.md`). A OpenAI vira opção, não requisito.
 
 - **Versão atual (`main`):** `v1` (`0.2.0`) consolidada — leitura somente-leitura na sincronização (`EXAMINE` + `BODY.PEEK`), envio explícito via SMTP (`Responder`, `Encaminhar` com anexos e `Novo e-mail`), `Arquivar`/`Excluir` seguros (`UID MOVE` / `UIDPLUS` sem `EXPUNGE` global), diálogos nativos do app, caixa de entrada com indicador de não lido e carimbo de recebimento (data, hora e conta), sem numeração sequencial inventada.
 - **Histórico de branches:** `main` → `fix/v0-revisao` → `feat/v1-envio` → `fix/v1-revisao` → avanço em `main` via fast-forward.
@@ -72,7 +72,7 @@ npm run tauri build        # gera .msi e .exe em src-tauri\target\release\bundle
 | Banco SQLite (cache local de mensagens, anexos e reuniões) | `%APPDATA%\Pauta\pauta.db` (+ `pauta.db-wal` e `pauta.db-shm`) | Schema versionado (`PRAGMA user_version = 4`); exclusões no servidor limpam o cache local correspondente em transação. Modo WAL: as gravações entram primeiro no `pauta.db-wal` e só passam ao `pauta.db` no checkpoint, por isso a data de modificação do `.db` pode não mudar durante o uso |
 | Falas, perguntas, respostas e atas das reuniões | Colunas `*_enc` do `pauta.db` | Cifradas com DPAPI por coluna; apagadas automaticamente 90 dias depois (na abertura e a cada 6 h) |
 | Áudio gravado das reuniões | `%APPDATA%\Pauta\recordings\<id da reunião>\eu` e `\outros` | Uma trilha por canal, em blocos de ~30 s (`000001.blk`…) cifrados com DPAPI; apagado com a reunião e pela retenção de 90 dias |
-| Modelos do whisper (motor local) | `%APPDATA%\Pauta\models\ggml-<modelo>.bin` | Baixados só com consentimento (Preferências › Transcrição); dado público, sem cifra |
+| Modelos dos motores locais | `%APPDATA%\Pauta\models\` (`parakeet-tdt-0.6b-v3-int8\` e `ggml-<modelo>.bin`) | Baixados só com consentimento (Preferências › Transcrição); dado público, sem cifra |
 | Logs do app (sem chaves; rotação de 5 MB) | `%LOCALAPPDATA%\br.com.pauta.desktop\logs` | Menu Ajuda → Abrir pasta de logs |
 | Chave da OpenAI | `%APPDATA%\Pauta\secrets\openai.bin` | Cifrada com DPAPI; a interface mostra só `sk-…` e os 4 últimos caracteres |
 | Chave das respostas (opcional) | `%APPDATA%\Pauta\secrets\respostas.bin` | Só quando as respostas usam endereço próprio, como o 9Router. Cifrada com DPAPI; a chave da OpenAI nunca é enviada a esse endereço |
@@ -171,9 +171,13 @@ O **painel da bandeja** (clique no ícone, menu Nova gravação ou `Ctrl+Alt+G`)
 - **Dois canais:** Eu (microfone do diretor) e Outros (áudio do computador). Só falas do canal Outros viram pergunta do cliente.
 - **Aviso obrigatório:** a reunião só é criada com a caixa "Avisei os participantes…" marcada. O texto muda com o motor: com o local, diz que o áudio não sai do computador; com a OpenAI, que o áudio também vai à OpenAI (EUA). Os dois dizem que áudio e transcrição ficam cifrados por 90 dias e podem ser excluídos.
 - **Gravação local:** sempre ligada. O áudio de cada canal vai primeiro para a gravação cifrada e só depois para a transcrição, que nunca segura a captura. Se a transcrição cair (rede, créditos, chave), a reunião continua gravando; ao final, **Transcrever de novo** (Revisar) refaz as falas a partir da gravação, com o motor escolhido; as falas atuais só são trocadas quando a nova transcrição termina.
-- **Sem chave da OpenAI:** a reunião só grava. Ao encerrar, o motor local transcreve a gravação sozinho.
+- **Sem chave da OpenAI ou sem créditos:** a reunião só grava. Ao encerrar, o motor local transcreve a gravação sozinho, se o modelo dele estiver baixado; senão, a gravação fica na lista como "sem transcrição".
+- **Antes de gravar:** a tela diz o que vai acontecer com a transcrição e, se não houver nenhuma, oferece baixar o motor local ali mesmo. A OpenAI não informa o saldo, então o Pauta confere os créditos com uma chamada mínima (um vetor de uma palavra, muito abaixo de um centavo, que entra no teto), no máximo a cada 10 minutos. "Testar" mede o microfone e o som do computador pelo mesmo caminho da gravação, sem gravar nada.
+- **Gravações sem transcrição:** a lista de reuniões mostra quantas são e transcreve todas de uma vez quando há um motor pronto (o local primeiro; pela OpenAI, só depois de confirmar, porque é paga).
 - **Motores de transcrição** (Preferências › Transcrição: "Ao vivo" é a OpenAI; "Motor local" é uma lista com o recomendado e "Baixar" por linha), atrás da interface `TranscriptionEngine`:
-  - **Local (whisper.cpp, `whisper-rs`)**: idioma `pt`, `initial_prompt` com o vocabulário tributário, sem custo e sem enviar áudio. Precisa do modelo baixado (base 148 MB, small 488 MB, medium 1,5 GB ou large-v3-turbo q5_0 574 MB, o de melhor qualidade em português e o mais lento em CPU, indicado para "Transcrever depois"). O instalador oficial já vem com ele e é o motor padrão.
+  - **Local (Parakeet TDT 0.6b v3, sherpa-onnx)**: o recomendado, sem custo e sem enviar áudio. Modelo da NVIDIA (CC-BY-4.0), 671 MB, baixado do Hugging Face numa revisão fixa. Num áudio de teste em português de 4 min 50 s, num PC de 12 núcleos lógicos: 21 s e 13% de palavras erradas, contra 91 s e 20% do whisper `small`. As siglas novas (CBS, IBS) ainda saem erradas nos dois.
+  - **Local (whisper.cpp, `whisper-rs`)**: idioma `pt`, `initial_prompt` com o vocabulário tributário. Precisa do modelo baixado (base 148 MB, small 488 MB, medium 1,5 GB ou large-v3-turbo q5_0 574 MB, o de melhor qualidade em português e o mais lento em CPU, indicado para "Transcrever de novo"). O instalador oficial já vem com os dois motores. A tela mostra a velocidade medida neste computador na última transcrição de cada um.
+  - A placa de vídeo não é usada: nos testes, o whisper com CUDA numa GT 1030 levou 53 s no mesmo áudio, mais que o Parakeet no processador, e exigiria centenas de MB de bibliotecas.
   - **OpenAI Realtime**: `session.update` tipo `transcription`, PCM 24 kHz, idioma `pt` e dica de vocabulário. Cerca de US$ 1,02 por hora por canal ao vivo.
   - O fim de cada fala vem do silêncio local. Um filtro descarta no canal Outros o eco da fala do diretor.
 - **Economia:** "Transcrever ao vivo só a outra parte" manda ao vivo só o canal Outros; o canal Eu é transcrito da gravação no fim da reunião e encaixado pelo horário.
@@ -186,17 +190,17 @@ O **painel da bandeja** (clique no ícone, menu Nova gravação ou `Ctrl+Alt+G`)
 - **Base de normas:** importa PDF, DOCX, XLSX, TXT e MD com limite real de bytes. Tudo entra **pendente**. Só depois de conferir o texto na fonte o diretor marca "Conferi hoje". A base de exemplo própria (LC 214/2025, EC 132/2023, orientação RFB) também entra pendente, porque os trechos são resumos e não texto literal. O `seed.json` do Diego Copilot só pode ser importado depois da autorização do autor.
 - **Treinamento:** exercícios ligados à base, com correção local por conceitos. Os de mais lacunas aparecem primeiro.
 
-### Motor local: build com whisper
-O motor local fica na feature `whisper` do Cargo. O CI do instalador compila e testa com ela (passo obrigatório). O `whisper-rs` compila o whisper.cpp e precisa de CMake e do `libclang` (LLVM). Sem `GGML_NATIVE=OFF`, o whisper.cpp seria otimizado para a CPU de quem compila e poderia travar ("instrução ilegal") em outras máquinas; com ele, usa a base AVX/AVX2/FMA, presente em todo PC com Windows 11. Build local igual ao do CI:
+### Motores locais: build com whisper e Parakeet
+Os motores locais ficam nas features `whisper` e `parakeet` do Cargo. O CI do instalador compila e testa com as duas (passo obrigatório), e transcreve um áudio de exemplo com o modelo do Parakeet de verdade. A feature `parakeet` baixa no build a biblioteca pronta do sherpa-onnx (release oficial no GitHub, 130 MB); o CI confere o SHA-256 dela antes. O `whisper-rs` compila o whisper.cpp e precisa de CMake e do `libclang` (LLVM). Sem `GGML_NATIVE=OFF`, o whisper.cpp seria otimizado para a CPU de quem compila e poderia travar ("instrução ilegal") em outras máquinas; com ele, usa a base AVX/AVX2/FMA, presente em todo PC com Windows 11. Build local igual ao do CI:
 
 ```powershell
 winget install LLVM.LLVM Kitware.CMake
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 $env:GGML_NATIVE = "OFF"
-npm run tauri build -- --features whisper
+npm run tauri build -- --features whisper,parakeet
 ```
 
-Sem a feature (`npm run tauri build` puro), o app funciona igual, mas Preferências › Transcrição oferece só a OpenAI.
+Sem as features (`npm run tauri build` puro), o app funciona igual, mas Preferências › Transcrição oferece só a OpenAI.
 
 O `.cargo/config.toml` da raiz liga o runtime C/C++ estático (`+crt-static` e `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`). Sem isso, o whisper.cpp faz o `pauta.exe` exigir `MSVCP140.dll` (Visual C++ Redistributable) e o app trava na abertura em PCs sem ele, como o Windows Sandbox. O CI confere as dependências do exe com `dumpbin /dependents`.
 
@@ -206,7 +210,7 @@ O `.cargo/config.toml` da raiz liga o runtime C/C++ estático (`+crt-static` e `
 - **Telas:** conferidas no navegador (`npm run dev`, dados de exemplo).
 - **Captura ligada à reunião ao vivo:** **Iniciar reunião** abre o microfone e a saída do PC (WASAPI loopback) e envia cada canal à transcrição. Na reunião presencial só há microfone, e o áudio dele vai para o canal Outros, para as perguntas do cliente serem detectadas.
 - **Novos testes da 0.4.0:** servidor que fecha logo após abrir vira erro com o motivo, reconecta e a reunião não cai; falha permanente desliga só a transcrição; gravação continua durante a queda e "Transcrever depois" refaz as falas; reunião só gravada guarda o motivo; duração e status "Interrompida"; motor local sem a feature recusa com mensagem clara; MCP com banco em memória.
-- **Não testado:** o motor local com um modelo de verdade (latência e qualidade em CPU) e a gravação com dispositivos reais. Roteiro: `docs/HOMOLOGACAO-WINDOWS.md`.
+- **Não testado:** a velocidade do Parakeet dentro do app no Windows (medida só fora dele, num contêiner Linux no mesmo PC) e a gravação com headset de verdade. Roteiro: `docs/HOMOLOGACAO-WINDOWS.md`.
 - **Não testado:** o ramo Windows da captura (`wasapi`) não compila no Docker Linux. Ele só é compilado no workflow `windows-latest` e só funciona de fato no Windows 11, com dispositivos reais.
 
 ### Homologação real (só com autorização do diretor; gasta crédito da OpenAI)

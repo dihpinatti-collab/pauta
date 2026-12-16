@@ -24,6 +24,8 @@ desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-log", "dep:
 # Motor de transcrição local (whisper.cpp). Fora do `default` porque precisa de CMake e
 # libclang no build; o instalador oficial liga com `--features whisper` (ver CI e README).
 whisper = ["dep:whisper-rs"]
+# Motor local Parakeet: baixa no build a biblioteca pronta do sherpa-onnx (GitHub k2-fsa).
+parakeet = ["dep:sherpa-onnx"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
@@ -64,6 +66,8 @@ zip = { version = "2.2", default-features = false, features = ["deflate"] }
 quick-xml = "0.37"
 pdf-extract = "0.7"
 whisper-rs = { version = "0.16", optional = true }
+# Parakeet (NVIDIA) pelo sherpa-onnx, com a biblioteca estática oficial do projeto k2-fsa.
+sherpa-onnx = { version = "=2.0.4", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6", features = ["windows-native"] }

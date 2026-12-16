@@ -319,6 +319,8 @@ where
     let mut tick = tokio::time::interval(cfg.budget_tick);
     tick.tick().await;
     let mut blocked_reason: Option<String> = cfg.transcription_off_reason.clone();
+    // A primeira fala transcrita (no começo e depois de um erro) prova que há créditos.
+    let mut credits_confirmed = false;
 
     let bill = |db: &Database, billed: &mut u64| -> PautaResult<()> {
         let now_bytes = bytes.load(Ordering::SeqCst);
@@ -365,8 +367,16 @@ where
                 None => break,
                 Some((origin, ChannelSignal::Reconnected)) => on_update(LiveUpdate::Reconnected { origin }),
                 Some((origin, ChannelSignal::Event(RealtimeEvent::Partial { text, .. }))) => on_update(LiveUpdate::Partial { origin, text }),
-                Some((_, ChannelSignal::Event(RealtimeEvent::Error { message }))) => on_update(LiveUpdate::Error { message }),
+                Some((_, ChannelSignal::Event(RealtimeEvent::Error { message }))) => {
+                    credits_confirmed = false;
+                    let _ = db.note_openai_result(Some(&message));
+                    on_update(LiveUpdate::Error { message });
+                }
                 Some((origin, ChannelSignal::Event(RealtimeEvent::Final { text, .. }))) => {
+                    if !credits_confirmed {
+                        credits_confirmed = true;
+                        let _ = db.note_openai_result(None);
+                    }
                     if !echo.accept(origin, &text, Instant::now()) {
                         continue;
                     }
@@ -473,6 +483,9 @@ pub(crate) fn group_for_local(
 }
 
 
+/// Começo da mensagem de uma gravação sem voz: transcrever de novo não muda nada.
+pub const NO_VOICE_IN_RECORDING: &str = "Nenhuma voz foi captada nesta reunião";
+
 /// Transcreve a gravação local da reunião, fala por fala e em ordem de horário, e grava
 /// cada fala assim que sai (horário = início da reunião + posição na gravação).
 ///
@@ -518,9 +531,9 @@ pub async fn transcribe_recording(
     }
     if all.is_empty() {
         return match only {
-            None => Err(crate::error::PautaError::NoVoice(
-                "Nenhuma voz foi captada nesta reunião, então não há o que transcrever. Confira o microfone e a saída de áudio do Windows antes da próxima.".into(),
-            )),
+            None => Err(crate::error::PautaError::NoVoice(format!(
+                "{NO_VOICE_IN_RECORDING}, então não há o que transcrever. Confira o microfone e a saída de áudio do Windows antes da próxima."
+            ))),
             Some(_) => Ok(0),
         };
     }

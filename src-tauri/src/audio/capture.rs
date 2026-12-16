@@ -178,6 +178,11 @@ pub fn list_input_devices() -> PautaResult<Vec<AudioDeviceInfo>> {
     platform::list_input_devices()
 }
 
+/// Nome da entrada que a gravação abriria agora com esta escolha (`None` = não há entrada).
+pub fn input_in_use(mic_device_id: Option<&str>) -> Option<String> {
+    platform::input_in_use(mic_device_id)
+}
+
 /// Lista os dispositivos de saída ativos disponíveis para WASAPI Loopback.
 pub fn list_output_devices() -> PautaResult<Vec<AudioDeviceInfo>> {
     platform::list_output_devices()
@@ -250,7 +255,22 @@ mod platform {
         list_devices_for(Direction::Render)
     }
 
+    pub fn input_in_use(mic_device_id: Option<&str>) -> Option<String> {
+        let _ = wasapi::initialize_mta();
+        let dev = open_device(TurnOrigin::Diretor, mic_device_id).ok()?;
+        Some(dev.get_friendlyname().unwrap_or_else(|_| "Dispositivo de áudio".into()))
+    }
+
+    /// Abre o dispositivo escolhido. Desconectado, usa o padrão do Windows: a reunião não
+    /// pode deixar de ser gravada (a tela avisa a troca antes de gravar).
     fn open_device(origin: TurnOrigin, device_id: Option<&str>) -> PautaResult<Device> {
+        match open_exact_device(origin, device_id) {
+            Err(_) if device_id.is_some() => open_exact_device(origin, None),
+            r => r,
+        }
+    }
+
+    fn open_exact_device(origin: TurnOrigin, device_id: Option<&str>) -> PautaResult<Device> {
         let direction = match origin {
             TurnOrigin::Diretor => Direction::Capture,
             TurnOrigin::Outros => Direction::Render,
@@ -482,7 +502,7 @@ mod platform {
         let mut resampler = PcmResampler::new(input_fmt)?;
         let mut gate = VoiceGate::new(gate_cfg.clone());
         let mut raw_buf = Vec::<u8>::new();
-        let mut last_default_check = Instant::now();
+        let mut last_device_check = Instant::now();
         let mut was_paused = false;
 
         let res = loop {
@@ -570,14 +590,14 @@ mod platform {
                 }
             }
 
-            // Se o usuário usa o dispositivo padrão, verifica a cada 2,5 s se ele mudou no Windows.
-            if device_id.is_none() && last_default_check.elapsed() >= Duration::from_millis(2_500) {
-                last_default_check = Instant::now();
-                if let Ok(current_default) = open_device(origin, None) {
-                    if current_default.get_id().ok() != active_id {
+            // A cada 2,5 s: o padrão do Windows mudou, ou o microfone escolhido voltou?
+            if last_device_check.elapsed() >= Duration::from_millis(2_500) {
+                last_device_check = Instant::now();
+                if let Ok(current) = open_device(origin, device_id) {
+                    if current.get_id().ok() != active_id {
                         let _ = audio_client.stop_stream();
                         return Err(PautaError::Internal(
-                            "Dispositivo padrão de áudio foi alterado no Windows.".into(),
+                            "O dispositivo de áudio em uso mudou no Windows.".into(),
                         ));
                     }
                 }
@@ -598,6 +618,10 @@ mod platform {
             id: None,
             name: "Padrão do Windows".into(),
         }])
+    }
+
+    pub fn input_in_use(_mic_device_id: Option<&str>) -> Option<String> {
+        None
     }
 
     pub fn list_output_devices() -> PautaResult<Vec<AudioDeviceInfo>> {

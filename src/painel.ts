@@ -22,6 +22,8 @@ import {
   type LiveSnapshot,
   type MeetingQuestion,
   type MeetingTurn,
+  type MicrophoneInfo,
+  type Readiness,
   type TurnOrigin,
 } from "./meetingsApi";
 
@@ -89,6 +91,10 @@ const S = {
   // Sem gravação
   client: "",
   notice: "",
+  /** O microfone que a gravação vai usar. */
+  mic: null as MicrophoneInfo | null,
+  /** O que vai acontecer com a transcrição da próxima gravação. */
+  ready: null as Readiness | null,
   starting: false,
   startError: "",
   jobs: "",
@@ -193,9 +199,33 @@ function convoHtml(): string {
 }
 
 function emptyText(): string {
-  if (S.snap.record_only) return "Sem a transcrição ao vivo, a reunião só grava; a transcrição sai ao encerrar.";
+  if (S.snap.record_only) return "Só gravando: sem a transcrição ao vivo, as perguntas não aparecem.";
   if (S.snap.paused) return "Pausada: nada é gravado nem enviado.";
   return "As perguntas do cliente aparecem aqui.";
+}
+
+function micHtml(): string {
+  if (!S.mic) return "";
+  return `<p class="notice">Microfone: ${esc(S.mic.in_use ?? "nenhum")}</p>${S.mic.warning ? `<p class="error" role="alert">${esc(S.mic.warning)} A escolha fica em Preferências › Transcrição, na janela do Pauta.</p>` : ""}`;
+}
+
+function readyHtml(): string {
+  const r = S.ready;
+  if (!r?.message) return "";
+  return r.outcome === "none"
+    ? `<p class="error" role="alert">${esc(r.message)} <button class="link" type="button" data-act="prepare">Resolver no Pauta</button></p>`
+    : `<p class="notice">${esc(r.message)}</p>`;
+}
+
+/** Redesenha só os trechos do microfone e da checagem, para não tirar o foco de quem digita
+ *  o cliente. */
+async function loadMic() {
+  const [mic, ready] = await Promise.all([mapi.getMicrophoneInfo().catch(() => null), mapi.getReadiness().catch(() => null)]);
+  if (JSON.stringify([mic, ready]) === JSON.stringify([S.mic, S.ready])) return;
+  S.mic = mic;
+  S.ready = ready;
+  const el = document.getElementById("mic");
+  if (el) el.innerHTML = micHtml() + readyHtml();
 }
 
 function render() {
@@ -215,6 +245,7 @@ function render() {
   if (S.phase === "idle") {
     root.innerHTML = `<div class="idle">
       <label class="field">Cliente<input id="clientIn" value="${esc(S.client)}" placeholder="Nome do cliente" maxlength="120"></label>
+      <div class="mic" id="mic">${micHtml()}${readyHtml()}</div>
       <p class="notice">Avise os participantes que a reunião será gravada (LGPD). ${esc(S.notice)}</p>
       ${S.startError ? `<p class="error" role="alert">${esc(S.startError)}</p>` : ""}
       <div><button class="btn def" type="button" data-act="start"${S.starting ? " disabled" : ""}>${S.starting ? "Começando…" : "Gravar"}</button></div></div>
@@ -482,6 +513,9 @@ document.addEventListener("click", (e) => {
       S.phase = "idle";
       S.done = null;
       return render();
+    case "prepare":
+      void mapi.openNewRecording(null);
+      return hide();
     case "openMain":
       return void mapi.showMainWindow();
   }
@@ -593,6 +627,13 @@ void mapi.getLgpdNotice().then((n) => {
   S.notice = n;
   render();
 }, () => {});
+
+// Microfone: confere ao abrir o painel e, enquanto ele está em uso, a cada 3 s.
+void loadMic();
+window.addEventListener("focus", () => void loadMic());
+window.setInterval(() => {
+  if (S.phase === "idle" && document.hasFocus()) void loadMic();
+}, 3000);
 
 // Fila, discreta, só quando há trabalho: "Transcrevendo Cliente 40%".
 const clients = new Map<string, string>();

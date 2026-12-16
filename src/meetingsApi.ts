@@ -155,7 +155,7 @@ export interface OpenAiStatus {
 
 export type WhisperModel = "base" | "small" | "medium" | "large_v3_turbo";
 /** Motor de transcrição. A OpenAI é o motor ao vivo; os outros rodam neste computador. */
-export type EngineId = "openai" | "whisper_cpu" | "whisper_gpu" | "parakeet";
+export type EngineId = "openai" | "parakeet" | "whisper_cpu";
 export type LocalEngineId = Exclude<EngineId, "openai">;
 
 export interface TranscriptionSettings {
@@ -174,8 +174,24 @@ export interface EngineInfo {
   downloaded: boolean;
   approx_mb: number;
   recommended: boolean;
-  /** Ex.: "~1 min por 10 min de áudio". */
+  /** Velocidade medida neste computador ou, antes da primeira transcrição, o que esperar. */
   speed_hint?: string | null;
+}
+
+export interface AudioDevice {
+  /** Nulo = padrão do Windows. */
+  id: string | null;
+  name: string;
+}
+
+export interface MicrophoneInfo {
+  devices: AudioDevice[];
+  /** Nulo = segue o padrão do Windows. */
+  chosen: { id: string; name: string } | null;
+  chosen_connected: boolean;
+  /** Nome da entrada que a gravação usará agora; nulo se não há nenhuma. */
+  in_use: string | null;
+  warning: string | null;
 }
 
 export interface TranscriptionInfo {
@@ -185,6 +201,30 @@ export interface TranscriptionInfo {
   model: { model: WhisperModel; downloaded: boolean; approx_mb: number; path: string };
   cost_per_hour_local: number;
   cost_per_hour_openai: number;
+}
+
+/** Checagem antes de gravar: o que vai acontecer com a transcrição. */
+export interface Readiness {
+  /** `live` = ao vivo; `after` = o motor local transcreve ao encerrar; `none` = só grava. */
+  outcome: "live" | "after" | "none";
+  message: string | null;
+  /** Motor local a oferecer para baixar. */
+  download: { engine: LocalEngineId; name: string; approx_mb: number } | null;
+  no_credits: boolean;
+}
+
+/** Nível do teste de som, de 0 a 1. `computer` nulo = reunião presencial. */
+export interface SoundLevel {
+  mic: number;
+  computer: number | null;
+  done: boolean;
+}
+
+/** Gravações que ficaram sem transcrição e o motor que as transcreveria agora. */
+export interface PendingRecordings {
+  items: { meeting_id: string; client_name: string; title: string; started_at: string }[];
+  engine: EngineId | null;
+  billed: boolean;
 }
 
 export interface RecordingInfo {
@@ -313,8 +353,21 @@ export interface MeetingsApi {
   transcribeRecording(meetingId: string, engine?: EngineId): Promise<string>;
   getTranscriptionInfo(): Promise<TranscriptionInfo>;
   setTranscriptionSettings(settings: TranscriptionSettings): Promise<TranscriptionInfo>;
-  /** Põe o download do modelo local na fila (só depois do consentimento). Devolve o id do trabalho. */
-  downloadLocalModel(): Promise<string>;
+  getMicrophoneInfo(): Promise<MicrophoneInfo>;
+  /** Microfone das gravações; nulo volta ao padrão do Windows. */
+  chooseMicrophone(deviceId: string | null): Promise<MicrophoneInfo>;
+  /** Põe o download de um motor local na fila (só depois do consentimento). Devolve o id do trabalho. */
+  downloadLocalModel(engine: LocalEngineId): Promise<string>;
+  getReadiness(): Promise<Readiness>;
+  /** Confere os créditos na OpenAI (uma chamada mínima) e devolve a checagem atualizada. */
+  checkCredits(): Promise<Readiness>;
+  /** Mede microfone e som do computador por até 20 s; os níveis chegam em `onSoundLevel`. */
+  startSoundTest(mode: MeetingMode): Promise<void>;
+  stopSoundTest(): Promise<void>;
+  onSoundLevel(handler: (l: SoundLevel) => void): Promise<UnlistenFn>;
+  getPendingRecordings(): Promise<PendingRecordings>;
+  /** Põe todas as gravações sem transcrição na fila. Devolve quantas entraram. */
+  transcribePending(): Promise<number>;
   listJobs(): Promise<Job[]>;
   cancelJob(jobId: string): Promise<Job>;
   /** Cada trabalho alterado (evento `pauta://jobs`). Para a lista inteira, use `onJobs`. */
@@ -377,7 +430,16 @@ const realApi: MeetingsApi = {
   transcribeRecording: (meetingId, engine) => invoke("transcribe_recording", { meetingId, engine: engine ?? null }),
   getTranscriptionInfo: () => invoke("get_transcription_info"),
   setTranscriptionSettings: (settings) => invoke("set_transcription_settings", { settings }),
-  downloadLocalModel: () => invoke("download_local_model"),
+  getMicrophoneInfo: () => invoke("get_microphone_info"),
+  chooseMicrophone: (deviceId) => invoke("choose_microphone", { deviceId }),
+  downloadLocalModel: (engine) => invoke("download_local_model", { engine }),
+  getReadiness: () => invoke("get_recording_readiness"),
+  checkCredits: () => invoke("check_openai_credits"),
+  startSoundTest: (mode) => invoke("start_sound_test", { mode }),
+  stopSoundTest: () => invoke("stop_sound_test"),
+  onSoundLevel: (handler) => listen<SoundLevel>("pauta://sound-level", (e) => handler(e.payload)),
+  getPendingRecordings: () => invoke("get_pending_recordings"),
+  transcribePending: () => invoke("transcribe_pending_recordings"),
   listJobs: () => invoke("list_jobs"),
   cancelJob: (jobId) => invoke("cancel_job", { jobId }),
   onJob: (handler) => listen<Job>("pauta://jobs", (e) => handler(e.payload)),
@@ -525,12 +587,56 @@ function createMock(): MeetingsApi {
     stateHandler?.({ ...mockState, paused_ms: mockState.paused_ms + (mockPausedAt ? now - mockPausedAt : 0) });
   };
   let tSettings: TranscriptionSettings = { local_engine: "parakeet", local_model: "small", live_only_others: false };
-  const ENGINES: EngineInfo[] = [
-    { id: "openai", name: "OpenAI", available: true, downloaded: true, approx_mb: 0, recommended: false, speed_hint: "Na nuvem, cerca de US$ 1 por hora" },
-    { id: "whisper_cpu", name: "Whisper no processador", available: true, downloaded: true, approx_mb: 574, recommended: false, speed_hint: "~6 min por 10 min de áudio" },
-    { id: "whisper_gpu", name: "Whisper na placa de vídeo", available: false, unavailable_reason: "Nenhuma placa de vídeo compatível neste computador", downloaded: false, approx_mb: 574, recommended: false, speed_hint: "~2 min por 10 min de áudio" },
-    { id: "parakeet", name: "Parakeet", available: true, downloaded: false, approx_mb: 640, recommended: true, speed_hint: "~1 min por 10 min de áudio" },
+  // Demonstração: o padrão do Windows é a Mixagem estéreo, para mostrar o aviso.
+  const MIX = "Mixagem estéreo (Realtek Audio)";
+  const MICS: AudioDevice[] = [
+    { id: null, name: "Padrão do Windows" },
+    { id: "mix", name: MIX },
+    { id: "headset", name: "Microfone (Headset USB)" },
   ];
+  let micId: string | null = null;
+  const micInfo = (): MicrophoneInfo => {
+    const chosen = MICS.find((m) => m.id !== null && m.id === micId);
+    const in_use = chosen?.name ?? MIX;
+    return {
+      devices: MICS,
+      chosen: chosen ? { id: chosen.id!, name: chosen.name } : null,
+      chosen_connected: true,
+      in_use,
+      warning: in_use === MIX ? "Esta entrada grava o som do computador, não a sua voz. Escolha outro microfone." : null,
+    };
+  };
+  const ENGINES: EngineInfo[] = [
+    { id: "openai", name: "OpenAI", available: true, downloaded: true, approx_mb: 0, recommended: false, speed_hint: "Em tempo real, na nuvem." },
+    { id: "parakeet", name: "Parakeet", available: true, downloaded: false, approx_mb: 671, recommended: true, speed_hint: "O mais rápido e o mais preciso dos locais." },
+    { id: "whisper_cpu", name: "Whisper no processador", available: true, downloaded: false, approx_mb: 465, recommended: false, speed_hint: "Mais lento." },
+  ];
+  // Demonstração: conta sem créditos e nenhum motor local baixado, o pior caso da checagem.
+  const mockReady = (): Readiness => {
+    const local = ENGINES.find((e) => e.id !== "openai" && e.downloaded);
+    return local
+      ? { outcome: "after", message: `A conta da OpenAI está sem créditos. A reunião só grava, sem perguntas ao vivo, e o ${local.name.split(" ")[0]} transcreve ao encerrar.`, download: null, no_credits: true }
+      : {
+          outcome: "none",
+          message: "Esta reunião vai ficar sem transcrição. A conta da OpenAI está sem créditos. O motor local ainda não foi baixado. A gravação fica guardada para transcrever depois.",
+          download: { engine: "parakeet", name: "Parakeet", approx_mb: 671 },
+          no_credits: true,
+        };
+  };
+  const mockPending = (): PendingRecordings => {
+    const items = details
+      .filter((d) => d.summary.ended_at && !d.summary.turns_count && !jobs.some((j) => j.meeting_id === d.summary.id && jobIsOpen(j)))
+      .map((d) => ({ meeting_id: d.summary.id, client_name: d.summary.client_name, title: d.summary.title, started_at: d.summary.started_at }));
+    return { items, engine: ENGINES.find((e) => e.id !== "openai" && e.downloaded)?.id ?? null, billed: false };
+  };
+  let soundHandler: ((l: SoundLevel) => void) | null = null;
+  let soundTimer = 0;
+  const endSound = (mode: MeetingMode = "remota") => {
+    if (!soundTimer) return;
+    window.clearInterval(soundTimer);
+    soundTimer = 0;
+    soundHandler?.({ mic: 0, computer: mode === "remota" ? 0 : null, done: true });
+  };
   // Fila simulada: um trabalho por vez, com progresso e cancelamento. As falas novas só
   // substituem as atuais quando a transcrição termina.
   const jobs: Job[] = [];
@@ -571,7 +677,7 @@ function createMock(): MeetingsApi {
   const enqueue = (kind: JobKind, meetingId: string | null, arg: string | null): string => {
     const open = jobs.find((x) => jobIsOpen(x) && x.kind === kind && x.meeting_id === meetingId && x.arg === arg);
     if (open) return open.id;
-    const j: Job = { id: `j${Date.now()}`, kind, meeting_id: meetingId, state: "queued", done: 0, total: 0, error: null, created_at: new Date().toISOString(), arg, started_at: null };
+    const j: Job = { id: `j${Date.now()}-${jobs.length}`, kind, meeting_id: meetingId, state: "queued", done: 0, total: 0, error: null, created_at: new Date().toISOString(), arg, started_at: null };
     jobs.push(j);
     emitJob(j);
     void runJobs();
@@ -759,7 +865,35 @@ function createMock(): MeetingsApi {
       tSettings = { ...st };
       return tInfo();
     },
-    downloadLocalModel: async () => enqueue("download_model", null, tSettings.local_engine),
+    getMicrophoneInfo: async () => micInfo(),
+    chooseMicrophone: async (id) => {
+      micId = id;
+      return micInfo();
+    },
+    downloadLocalModel: async (engine) => enqueue("download_model", null, engine),
+    getReadiness: async () => mockReady(),
+    checkCredits: async () => (await sleep(600), mockReady()),
+    // Demonstração: só o microfone capta; o som do computador fica mudo.
+    startSoundTest: async (mode) => {
+      endSound(mode);
+      let n = 0;
+      soundTimer = window.setInterval(() => {
+        if (++n > 80) return endSound(mode);
+        soundHandler?.({ mic: n % 25 < 15 ? 0.02 + 0.08 * Math.abs(Math.sin(n / 3)) : 0, computer: mode === "remota" ? 0 : null, done: false });
+      }, 100);
+    },
+    stopSoundTest: async () => endSound(),
+    onSoundLevel: async (h) => {
+      soundHandler = h;
+      return () => (soundHandler = null);
+    },
+    getPendingRecordings: async () => mockPending(),
+    transcribePending: async () => {
+      const p = mockPending();
+      if (!p.engine) return fail("Nenhum motor de transcrição está pronto. Baixe o motor local em Preferências.");
+      p.items.forEach((i) => enqueue("transcribe_recording", i.meeting_id, p.engine));
+      return p.items.length;
+    },
     listJobs: async () => jobs.map((j) => ({ ...j })),
     cancelJob: async (id) => {
       const j = jobs.find((x) => x.id === id)!;

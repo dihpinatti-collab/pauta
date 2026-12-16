@@ -10,6 +10,7 @@
 //! - Respostas usam `store: false`: a OpenAI não guarda a conversa.
 
 pub mod budget;
+pub mod credits;
 pub mod realtime;
 
 use std::path::{Path, PathBuf};
@@ -265,6 +266,10 @@ impl OpenAiClient {
             .map_err(|e| PautaError::Api(format!("resposta ilegível ({status}): {}", e.without_url())))?;
         if !status.is_success() {
             let msg = value["error"]["message"].as_str().unwrap_or("erro sem mensagem");
+            let code = value["error"]["code"].as_str().or_else(|| value["error"]["type"].as_str()).unwrap_or("");
+            if credits::is_no_credits(&format!("({code})")) {
+                return Err(PautaError::Api(friendly_error(code, msg)));
+            }
             return Err(PautaError::Api(format!("{status}: {msg}")));
         }
         Ok(value)

@@ -131,6 +131,7 @@ pub fn run() {
         .plugin(tauri_plugin_positioner::init())
         .manage(state)
         .manage(commands_meetings::LiveState::default())
+        .manage(crate::audio::sound_test::SoundTest::default())
         .setup(move |app| {
             // Só aqui o plugin de log já está ativo; antes disso as linhas se perdem.
             log::info!("Pauta {} iniciado", env!("CARGO_PKG_VERSION"));
@@ -290,6 +291,14 @@ pub fn run() {
             commands_meetings::transcribe_recording,
             commands_meetings::get_transcription_info,
             commands_meetings::set_transcription_settings,
+            commands_meetings::get_microphone_info,
+            commands_meetings::choose_microphone,
+            commands_meetings::start_sound_test,
+            commands_meetings::stop_sound_test,
+            commands_meetings::get_recording_readiness,
+            commands_meetings::check_openai_credits,
+            commands_meetings::get_pending_recordings,
+            commands_meetings::transcribe_pending_recordings,
             commands_meetings::download_local_model,
             commands_meetings::list_jobs,
             commands_meetings::cancel_job,

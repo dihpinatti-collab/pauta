@@ -21,6 +21,11 @@ jobs:
       # Nunca otimizar para a CPU do runner: o instalador roda em outras máquinas. Com
       # GGML_NATIVE=OFF o ggml usa a base AVX/AVX2/FMA/F16C, presente em todo PC com Windows 11.
       GGML_NATIVE: "OFF"
+      # Biblioteca do Parakeet (sherpa-onnx), conferida antes de entrar no executável: o build
+      # do crate a baixaria do GitHub sem conferir. Mudou a versão no Cargo.toml? Mude aqui.
+      SHERPA_ONNX_ARCHIVE_DIR: ${{ github.workspace }}\sherpa
+      SHERPA_ARCHIVE: sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2
+      SHERPA_SHA256: e20324f24f74efd6977b7b17bd21f0304e019c49f57f03fc81b40302c29a2be3
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,11 +39,33 @@ jobs:
         run: |
           npm run build
           cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
-      - name: Testar o motor local (whisper)
+      - name: Baixar e conferir a biblioteca do Parakeet
         shell: bash
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features whisper transcription
+        run: |
+          mkdir -p sherpa
+          curl -fsSL --retry 3 -o "sherpa/$SHERPA_ARCHIVE" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/$SHERPA_ARCHIVE"
+          echo "$SHERPA_SHA256  sherpa/$SHERPA_ARCHIVE" | sha256sum -c -
+      - name: Modelo do Parakeet (cache)
+        id: parakeet
+        uses: actions/cache@v4
+        with:
+          path: parakeet-model
+          key: parakeet-tdt-0.6b-v3-int8-47ae16ff
+      - name: Baixar o modelo do Parakeet
+        if: steps.parakeet.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p parakeet-model && cd parakeet-model
+          base=https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0
+          for f in tokens.txt joiner.int8.onnx decoder.int8.onnx encoder.int8.onnx; do curl -fsSL --retry 3 -o "$f" "$base/$f"; done
+          curl -fsSL --retry 3 -o en.wav "$base/test_wavs/en.wav"
+      - name: Testar os motores locais (whisper e Parakeet, este com o modelo de verdade)
+        shell: bash
+        env:
+          PAUTA_PARAKEET_DIR: ${{ github.workspace }}\parakeet-model
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features whisper,parakeet transcription -- --include-ignored --nocapture
       - name: Compilar o executável
-        run: npm run tauri build -- --no-bundle --features whisper
+        run: npm run tauri build -- --no-bundle --features whisper,parakeet
       - name: Conferir que o pauta.exe não depende do Visual C++ Redistributable
         # O whisper.cpp é C++: sem runtime estático (.cargo/config.toml) o exe passa a exigir
         # MSVCP140.dll e trava na abertura em PCs sem o redistribuível (e no Windows Sandbox).
@@ -78,7 +105,7 @@ jobs:
         run: cp signed-app/pauta.exe src-tauri/target/release/pauta.exe
 
       - name: Gerar instaladores .msi e .exe (Tauri 2)
-        run: npm run tauri bundle -- --features whisper
+        run: npm run tauri bundle -- --features whisper,parakeet
 
       - name: Enviar instaladores para assinar
         id: unsigned-installers
